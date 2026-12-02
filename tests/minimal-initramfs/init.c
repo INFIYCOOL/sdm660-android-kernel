@@ -1,7 +1,7 @@
 /* Minimal static init for a mainline boot test. MUST be built for aarch64 (aarch64-linux-gnu-gcc -static).
  *
- * Not Android and not postmarketOS. It proves two things only: the bootloader accepted the appended DTB
- * (msm-id/board-id match) and the kernel reached userspace.
+ * After entering userspace, report which Android partition labels the kernel sees
+ * on internal eMMC. Read sysfs only, since this ramdisk has no Android ueventd.
  *
  * The phone has no serial console, so the result is kept in three places:
  *   - the screen (/dev/console and /dev/tty0), repeated for 60 seconds so it can be read or photographed
@@ -13,7 +13,9 @@
  * The initramfs holds only this binary, so /dev, /proc and /sys do not exist and are created here.
  * (Without that the mounts fail, /dev/console cannot be opened, and the program prints nothing.)
  */
+#include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -59,6 +61,69 @@ static void say_file(const char *label, const char *path)
 	say(out);
 }
 
+/* Use the card type to exclude removable SD and match children of that disk. */
+static void report_storage(const char *block_class)
+{
+	struct dirent *entry, *partition;
+	DIR *disks = opendir(block_class);
+	int found = 0;
+
+	if (!disks) {
+		say("STORAGE: block sysfs unavailable");
+		return;
+	}
+	while ((entry = readdir(disks))) {
+		char path[PATH_MAX], line[256], extra;
+		unsigned int index;
+		int system = 0, vendor = 0, super = 0, userdata = 0;
+		DIR *children;
+		FILE *fp;
+
+		if (sscanf(entry->d_name, "mmcblk%u%c", &index, &extra) != 1)
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/device/type", block_class, entry->d_name);
+		fp = fopen(path, "r");
+		if (!fp)
+			continue;
+		int emmc = fgets(line, sizeof(line), fp) && !strcmp(line, "MMC\n");
+		fclose(fp);
+		if (!emmc)
+			continue;
+		found = 1;
+		snprintf(path, sizeof(path), "%s/%s", block_class, entry->d_name);
+		children = opendir(path);
+		if (!children) {
+			say("STORAGE: eMMC present, partition list unavailable");
+			continue;
+		}
+		while ((partition = readdir(children))) {
+			const char *name = partition->d_name;
+			size_t prefix = strlen(entry->d_name);
+
+			if (strncmp(name, entry->d_name, prefix) || name[prefix] != 'p')
+				continue;
+			snprintf(path, sizeof(path), "%s/%s/%s/uevent", block_class, entry->d_name, name);
+			fp = fopen(path, "r");
+			if (!fp)
+				continue;
+			while (fgets(line, sizeof(line), fp)) {
+				system |= !strcmp(line, "PARTNAME=system\n");
+				vendor |= !strcmp(line, "PARTNAME=vendor\n");
+				super |= !strcmp(line, "PARTNAME=super\n");
+				userdata |= !strcmp(line, "PARTNAME=userdata\n");
+			}
+			fclose(fp);
+		}
+		closedir(children);
+		snprintf(line, sizeof(line), "STORAGE: eMMC mmcblk%u system=%d vendor=%d super=%d userdata=%d",
+			 index, system, vendor, super, userdata);
+		say(line);
+	}
+	closedir(disks);
+	if (!found)
+		say("STORAGE: waiting for internal eMMC");
+}
+
 int main(void)
 {
 	char msg[96];
@@ -82,6 +147,8 @@ int main(void)
 		snprintf(msg, sizeof(msg), "MAINLINE BOOT OK - restarting in %d s", i);
 #endif
 		say(msg);
+		if (i % 5 == 0 || i == 1)
+			report_storage("/sys/class/block");
 		sleep(1);
 	}
 
