@@ -39,6 +39,7 @@ jobs:
           set -euo pipefail
           mkdir -p out-neutron/initramfs
           aarch64-linux-gnu-gcc -static -Os -Wno-unused-result -o out-neutron/initramfs/init tests/minimal-initramfs/init.c
+          LC_ALL=C readelf -h out-neutron/initramfs/init | grep -Eq 'Machine:[[:space:]]+AArch64$'
           (cd out-neutron/initramfs && find . | cpio -o -H newc | gzip -9) > out-neutron/initramfs.cpio.gz
           bash scripts/make-bootimg.sh --kernel out-neutron/Image.gz --dtb out-neutron/sdm636-xiaomi-tulip.dtb \
             --ramdisk out-neutron/initramfs.cpio.gz --out out-neutron/boot-tulip-test.img
