@@ -27,10 +27,10 @@ index fed47c767..6b7b09377 100644
 +obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
 new file mode 100644
-index 000000000..c6b21f1b3
+index 000000000..160bf95eb
 --- /dev/null
 +++ b/drivers/misc/uid_sys_stats.c
-@@ -0,0 +1,656 @@
+@@ -0,0 +1,651 @@
 +/* drivers/misc/uid_sys_stats.c
 + *
 + * Copyright (C) 2014 - 2015 Google, Inc.
@@ -232,8 +232,7 @@ index 000000000..c6b21f1b3
 +		uid = from_kuid_munged(user_ns, task_uid(task));
 +		lock_uid(uid);
 +
-+		if (!uid_entry || uid_entry->uid != uid)
-+			uid_entry = find_or_register_uid(uid);
++		uid_entry = find_or_register_uid(uid);
 +		if (!uid_entry) {
 +			rcu_read_unlock();
 +			unlock_uid(uid);
@@ -293,7 +292,7 @@ index 000000000..c6b21f1b3
 +	char uids[128] = "0";
 +	char *start_uid, *end_uid = NULL;
 +	uid_t uid_start = 0, uid_end = 0;
-+	u64 uid;
++	u32 bkt;
 +
 +	if (count >= sizeof(uids))
 +		count = sizeof(uids) - 1;
@@ -313,18 +312,15 @@ index 000000000..c6b21f1b3
 +		return -EINVAL;
 +	}
 +
-+	/* Also remove uids from /proc/uid_time_in_state */
-+
-+	for (uid = uid_start; uid <= uid_end; uid++) {
-+		lock_uid(uid_start);
-+		hash_for_each_possible_safe(hash_table, uid_entry, tmp,
-+							hash, uid) {
-+			if (uid == uid_entry->uid) {
-+				hash_del(&uid_entry->hash);
-+				kfree(uid_entry);
-+			}
++	for (bkt = 0; bkt < HASH_SIZE(hash_table); bkt++) {
++		lock_uid_by_bkt(bkt);
++		hlist_for_each_entry_safe(uid_entry, tmp, &hash_table[bkt], hash) {
++			if (uid_entry->uid < uid_start || uid_entry->uid > uid_end)
++				continue;
++			hash_del(&uid_entry->hash);
++			kfree(uid_entry);
 +		}
-+		unlock_uid(uid_start);
++		unlock_uid_by_bkt(bkt);
 +	}
 +
 +	return count;
@@ -382,8 +378,7 @@ index 000000000..c6b21f1b3
 +	for_each_process_thread(temp, task) {
 +		uid = from_kuid_munged(user_ns, task_uid(task));
 +		lock_uid(uid);
-+		if (!uid_entry || uid_entry->uid != uid)
-+			uid_entry = find_or_register_uid(uid);
++		uid_entry = find_or_register_uid(uid);
 +		if (!uid_entry) {
 +			unlock_uid(uid);
 +			continue;
@@ -599,7 +594,7 @@ index 000000000..c6b21f1b3
 +	if (!trylock_uid(uid)) {
 +		struct update_stats_work *usw;
 +
-+		usw = kmalloc(sizeof(struct update_stats_work), GFP_KERNEL);
++		usw = kmalloc(sizeof(*usw), GFP_ATOMIC);
 +		if (usw) {
 +			usw->uid = uid;
 +			/*
