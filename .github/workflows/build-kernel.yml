@@ -27,6 +27,7 @@ jobs:
           python3 -m py_compile scripts/*.py
           shellcheck -S error scripts/*.sh android/device/generic/sdm660/shared/bin/*.sh
           bash tests/test-stage-firmware.sh
+          bash tests/test-boot-diagnostics.sh
 
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux

@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +34,7 @@
 #define STRESS_SECONDS 25
 
 static int failures;
-static volatile int stop;
+static atomic_int stop;
 
 static void check(int ok, const char *what)
 {
@@ -45,7 +46,7 @@ static void check(int ok, const char *what)
 static int slurp(const char *path, char *buf, size_t size)
 {
 	int fd = open(path, O_RDONLY);
-	ssize_t n, total = 0;
+	ssize_t n = 0, total = 0;
 
 	if (fd < 0)
 		return -1;
@@ -53,7 +54,7 @@ static int slurp(const char *path, char *buf, size_t size)
 		total += n;
 	close(fd);
 	buf[total] = 0;
-	return (int)total;
+	return n < 0 ? -1 : (int)total;
 }
 
 static int put(const char *path, const char *text)
@@ -65,7 +66,7 @@ static int put(const char *path, const char *text)
 		return -1;
 	n = write(fd, text, strlen(text));
 	close(fd);
-	return n < 0 ? -1 : 0;
+	return n == (ssize_t)strlen(text) ? 0 : -1;
 }
 
 /* Sum of the last two numbers on the line for this uid in /proc/uid_io/stats (the fsync columns). */
@@ -124,10 +125,10 @@ static void test_fsync_counter(void)
 	if (fd < 0)
 		return;
 	for (i = 0; i < 20; i++) {
-		if (write(fd, "x", 1) != 1)
+		if (write(fd, "x", 1) != 1 || fsync(fd))
 			break;
-		fsync(fd);
 	}
+	check(i == 20, "completed 20 writes and fsyncs");
 	close(fd);
 	after = fsync_total(0);
 	printf("INFO: uid 0 fsync columns before=%lld after=%lld\n", before, after);
@@ -138,32 +139,39 @@ static void *churn(void *arg)
 {
 	unsigned int base = (unsigned int)(unsigned long)arg;
 	unsigned int n = 0;
+	int status;
+	pid_t pid;
 
-	while (!stop) {
-		pid_t pid = fork();
-
-		if (pid == 0) {
-			if (setuid(base + (n % 8)) != 0)
-				_exit(1);
-			_exit(0);
-		}
-		if (pid > 0)
-			waitpid(pid, NULL, 0);
+	while (!atomic_load(&stop)) {
+		pid = fork();
+		if (pid == 0)
+			_exit(setuid(base + (n % 8)) == 0 ? 0 : 1);
+		if (pid < 0)
+			return "fork failed";
+		pid_t waited;
+		do {
+			waited = waitpid(pid, &status, 0);
+		} while (waited < 0 && errno == EINTR);
+		if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status))
+			return "UID child did not finish successfully";
 		n++;
 	}
-	return NULL;
+	return n ? NULL : "no UID child ran";
 }
 
 static void *reader(void *arg)
 {
-	static char buf[1 << 16];
+	char buf[1 << 16];
+	unsigned int reads = 0;
 
 	(void)arg;
-	while (!stop) {
-		slurp("/proc/uid_io/stats", buf, sizeof(buf));
-		slurp("/proc/uid_cputime/show_uid_stat", buf, sizeof(buf));
+	while (!atomic_load(&stop)) {
+		if (slurp("/proc/uid_io/stats", buf, sizeof(buf)) <= 0 ||
+		    slurp("/proc/uid_cputime/show_uid_stat", buf, sizeof(buf)) <= 0)
+			return "UID stats read failed";
+		reads++;
 	}
-	return NULL;
+	return reads ? NULL : "no UID stats read completed";
 }
 
 static void *poker(void *arg)
@@ -172,15 +180,16 @@ static void *poker(void *arg)
 	char cmd[64];
 
 	(void)arg;
-	while (!stop) {
+	while (!atomic_load(&stop)) {
 		snprintf(cmd, sizeof(cmd), "%u %u", 20000 + (n % 8), n & 1);
-		put("/proc/uid_procstat/set", cmd);
-		if (n % 16 == 0)
-			put("/proc/uid_cputime/remove_uid_range", "20000-20007");
+		if (put("/proc/uid_procstat/set", cmd))
+			return "UID state write failed";
+		if (n % 16 == 0 && put("/proc/uid_cputime/remove_uid_range", "20000-20007"))
+			return "UID range removal failed";
 		n++;
 		usleep(2000);
 	}
-	return NULL;
+	return n ? NULL : "no UID state write completed";
 }
 
 static void test_stress(void)
@@ -188,16 +197,26 @@ static void test_stress(void)
 	pthread_t t[5];
 	void *(*fn[5])(void *) = { churn, churn, reader, reader, poker };
 	void *arg[5] = { (void *)(unsigned long)20000, (void *)(unsigned long)20000, NULL, NULL, NULL };
-	int i;
+	int started = 0;
 
-	printf("INFO: stress for %d s: forks exiting under several uids + concurrent proc readers/writers\n", STRESS_SECONDS);
-	for (i = 0; i < 5; i++)
-		pthread_create(&t[i], NULL, fn[i], arg[i]);
+	printf("INFO: running five UID stress workers for %d seconds\n", STRESS_SECONDS);
+	for (; started < 5; started++) {
+		int err = pthread_create(&t[started], NULL, fn[started], arg[started]);
+		if (err) {
+			printf("INFO: pthread_create: %s\n", strerror(err));
+			break;
+		}
+	}
+	check(started == 5, "started all UID stress workers");
 	sleep(STRESS_SECONDS);
-	stop = 1;
-	for (i = 0; i < 5; i++)
-		pthread_join(t[i], NULL);
-	check(1, "stress finished without a hang (kernel BUG/WARN/lockdep output is judged from the console log)");
+	atomic_store(&stop, 1);
+	for (int i = 0; i < started; i++) {
+		void *result = NULL;
+		int err = pthread_join(t[i], &result);
+		if (err || result)
+			printf("INFO: worker %d: %s\n", i, err ? strerror(err) : (char *)result);
+		check(!err && !result, "UID stress worker completed its operations");
+	}
 }
 
 int main(void)
