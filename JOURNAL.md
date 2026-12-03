@@ -84,3 +84,16 @@
   whyred DTBs identical to v9. Both boot images PASS verify-bootimg.py.
 - CI: build-kernel 45538355221 (GCC) and build-kernel-neutron 45538359182 (clang, success).
 - Published v10-testing as a pre-release.
+
+## 2026-12-03 - v11: three ways to get the log off the phone
+- Merged mainline-android-port (3 commits, ff to 7626956): uid_sys_stats locking fixes
+  (re-lookup instead of cached pointer, bucket-walk in uid_remove_write, GFP_ATOMIC in the
+  exit probe); both workflows cross-compile the init for aarch64 and check readelf
+  (the GCC workflow had been building an x86-64 init); init reports eMMC partition labels.
+- v11 init: CDC-ACM gadget 1d6b:0104 (kernel log to /dev/ttyGS0 every 10 s), SD-card log
+  (type SD only, vfat/exfat, mainline-boot.log), on-screen error summary, 180 s countdown.
+- Fixed 3 -Wformat-truncation warnings with explicit precision; -Wall -Wextra clean.
+- Build: Neutron 06092026, 0 warnings, Image.gz 13,240,312 B, 688 modules, DTBs identical
+  to v10 (no DTS change), boot images 13,639,680 B, both PASS verify-bootimg.
+- CI: clang 47027761773 success; GCC 47027757652 run on the same commit.
+- Published v11-testing as a pre-release.

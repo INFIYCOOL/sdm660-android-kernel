@@ -430,3 +430,34 @@ fallback in `make-bootimg.sh`; the output is byte-identical to what `mkbootimg` 
   `build-kernel` (45538355221) passed the GCC build, both on the same commit.
 - Published `v10-testing` as a **pre-release**, with the build assets, release notes,
   first-boot procedure and this transcript.
+
+---
+
+# Session 5 — v11 (2026-12-03)
+
+## Turn 20
+
+**User:**
+
+> NEW FILES ADDED: mainline-port-v11 (1).zip
+>
+> mainline-port-v11.zip
+
+**Assistant (summary):**
+
+- Both zips are byte-identical. They contain a patch against the `mainline-android-port`
+  branch (`tests/minimal-initramfs/init.c`, `docs/GETTING_THE_LOG.md`), a review of that
+  branch, and no kernel changes.
+- Reviewed the three branch commits (uid_sys_stats locking, ARM64 init cross-compile +
+  readelf guard, eMMC partition report) and fast-forwarded `main` to them. The readelf
+  guard fixes a real v10 defect: the GCC workflow had been packing an x86-64 init.
+- Applied v11 and fixed three `-Wformat-truncation` warnings in the new code with explicit
+  precision; `-Wall -Wextra` is now clean.
+- Rebuilt with Neutron Clang 06092026: 0 warnings, 688 modules, `Image.gz` 13,240,312 B.
+  DTBs are byte-identical to v10, as expected (no DTS change).
+- Packed both boot images (13,639,680 B) and confirmed both PASS `verify-bootimg.py`;
+  confirmed the packed init is AArch64 and matches the built binary.
+- CI: clang run 47027761773 succeeded and reproduced the build; GCC run 47027757652 was
+  started on the same commit.
+- Published `v11-testing` as a **pre-release** with the build assets, release notes,
+  `GETTING_THE_LOG.md`, the branch review, and this transcript.
