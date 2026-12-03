@@ -6,8 +6,12 @@ set -euo pipefail
 kernel="${1:?kernel image}"; initrd="${2:?initramfs}"; log="${3:-qemu-console.log}"
 timeout 300 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2G -nographic -no-reboot \
   -kernel "$kernel" -initrd "$initrd" \
-  -append "console=ttyAMA0 panic=-1 loglevel=7 rdinit=/init" > "$log" 2>&1 || true
+  -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init" > "$log" 2>&1 || true
 echo "console log: $log ($(wc -l < "$log") lines)"
+if [ ! -s "$log" ]; then
+  echo "no console output at all: check CONFIG_SERIAL_AMBA_PL011_CONSOLE in the debug fragment" >&2
+  exit 1
+fi
 patterns='BUG:|WARNING:|Oops|Kernel panic|possible (circular|recursive) locking|inconsistent lock state|scheduling while atomic|sleeping function called from invalid context|KASAN:|UBSAN:|use-after-free|kmemleak'
 bad=0
 if grep -a -E "$patterns" "$log" > "$log.problems"; then

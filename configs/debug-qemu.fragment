@@ -19,3 +19,8 @@ CONFIG_DETECT_HUNG_TASK=y
 CONFIG_WQ_WATCHDOG=y
 CONFIG_PANIC_ON_OOPS=y
 CONFIG_PANIC_TIMEOUT=-1
+
+# QEMU "virt" console. The sdm660 defconfig has no PL011 driver, so without these the guest
+# boots blind and the harness sees an empty log (this happened on the first run).
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
