@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Boot a debug-built kernel in QEMU with the feature-exercising init and judge the console log.
+# usage: tests/qemu/run-qemu.sh <Image|Image.gz> <initramfs.cpio.gz> [log_file]
+# Fails (non-zero) on any kernel BUG/WARNING/lockdep/KASAN/UBSAN/sleep-in-atomic message or if the init did not report OK.
+set -euo pipefail
+kernel="${1:?kernel image}"; initrd="${2:?initramfs}"; log="${3:-qemu-console.log}"
+timeout 300 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2G -nographic -no-reboot \
+  -kernel "$kernel" -initrd "$initrd" \
+  -append "console=ttyAMA0 panic=-1 loglevel=7 rdinit=/init" > "$log" 2>&1 || true
+echo "console log: $log ($(wc -l < "$log") lines)"
+patterns='BUG:|WARNING:|Oops|Kernel panic|possible (circular|recursive) locking|inconsistent lock state|scheduling while atomic|sleeping function called from invalid context|KASAN:|UBSAN:|use-after-free|kmemleak'
+bad=0
+if grep -a -E "$patterns" "$log" > "$log.problems"; then
+  echo "== kernel problems found =="; head -40 "$log.problems"; bad=1
+fi
+if grep -a -q 'ANDROID-FEATURES: OK' "$log"; then
+  echo "init reported OK"
+else
+  echo "init did NOT report OK"; grep -a 'ANDROID-FEATURES\|FAIL' "$log" | head -20 || true; bad=1
+fi
+exit "$bad"

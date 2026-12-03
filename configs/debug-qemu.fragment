@@ -1,0 +1,21 @@
+# Bug-finding build for QEMU (arm64 "virt"). Merge AFTER sdm660_android_defconfig:
+#   scripts/kconfig/merge_config.sh -m .config configs/debug-qemu.fragment && make olddefconfig
+# These options turn silent kernel bugs into loud console messages.
+CONFIG_DEBUG_KERNEL=y
+CONFIG_PROVE_LOCKING=y
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DEBUG_SPINLOCK=y
+CONFIG_DEBUG_MUTEXES=y
+CONFIG_DEBUG_LIST=y
+CONFIG_BUG_ON_DATA_CORRUPTION=y
+CONFIG_KASAN=y
+CONFIG_KASAN_GENERIC=y
+CONFIG_KASAN_INLINE=y
+CONFIG_UBSAN=y
+CONFIG_UBSAN_BOUNDS=y
+CONFIG_SLUB_DEBUG=y
+CONFIG_DEBUG_KMEMLEAK=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_WQ_WATCHDOG=y
+CONFIG_PANIC_ON_OOPS=y
+CONFIG_PANIC_TIMEOUT=-1

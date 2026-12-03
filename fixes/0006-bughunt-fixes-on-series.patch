@@ -1,0 +1,41 @@
+diff --git a/android/device/generic/sdm660/shared/bin/start_remoteprocs.sh b/android/device/generic/sdm660/shared/bin/start_remoteprocs.sh
+index c1771a0..de9947d 100644
+--- a/android/device/generic/sdm660/shared/bin/start_remoteprocs.sh
++++ b/android/device/generic/sdm660/shared/bin/start_remoteprocs.sh
+@@ -1,4 +1,4 @@
+-#!/vendor/bin/sh
++#!/system/bin/sh
+ # Start every remoteproc that is still offline (modem, adsp, ...). The mainline drivers can probe before
+ # /vendor/firmware is mounted and do not always retry, so init runs this after the vendor partition is up.
+ # Not index-based: remoteproc numbering depends on probe order.
+diff --git a/android/device/generic/sdm660/shared/hals/liblight/lights.c b/android/device/generic/sdm660/shared/hals/liblight/lights.c
+index c085051..c04dc7f 100644
+--- a/android/device/generic/sdm660/shared/hals/liblight/lights.c
++++ b/android/device/generic/sdm660/shared/hals/liblight/lights.c
+@@ -87,7 +87,10 @@ write_brightness(int value)
+     if (fd < 0)
+         return -errno;
+     char buffer[32];
+-    int length = snprintf(buffer, sizeof(buffer), "%d\n", (int)((int64_t)value * maximum / 255));
++    int scaled = (int)((int64_t)value * maximum / 255);
++    if (value > 0 && scaled == 0)
++        scaled = 1; /* a non-zero request must never switch the panel off */
++    int length = snprintf(buffer, sizeof(buffer), "%d\n", scaled);
+     ssize_t written = write(fd, buffer, length);
+     int result = written < 0 ? -errno : (written == length ? 0 : -EIO);
+     close(fd);
+diff --git a/android/device/generic/sdm660/tulip/BoardConfig.mk b/android/device/generic/sdm660/tulip/BoardConfig.mk
+index 59ff809..8625fef 100644
+--- a/android/device/generic/sdm660/tulip/BoardConfig.mk
++++ b/android/device/generic/sdm660/tulip/BoardConfig.mk
+@@ -1,6 +1,10 @@
+ include device/generic/sdm660/shared/BoardConfig.mk
+ 
++# Bring-up stays permissive (inherited from shared/BoardConfig.mk). The sepolicy is still the SDM845 one plus a few
++# tulip genfscon lines, so enforcing will block services until it is audited. Opt in with TULIP_SELINUX_ENFORCING=true.
++ifeq ($(TULIP_SELINUX_ENFORCING),true)
+ BOARD_KERNEL_CMDLINE := $(filter-out androidboot.selinux=permissive,$(BOARD_KERNEL_CMDLINE))
++endif
+ BOARD_SEPOLICY_DIRS += device/generic/sdm660/tulip/sepolicy
+ 
+ TARGET_BOOTLOADER_BOARD_NAME := tulip

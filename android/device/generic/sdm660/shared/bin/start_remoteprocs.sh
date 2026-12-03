@@ -1,4 +1,4 @@
-#!/vendor/bin/sh
+#!/system/bin/sh
 # Start every remoteproc that is still offline (modem, adsp, ...). The mainline drivers can probe before
 # /vendor/firmware is mounted and do not always retry, so init runs this after the vendor partition is up.
 # Not index-based: remoteproc numbering depends on probe order.

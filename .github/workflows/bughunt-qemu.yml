@@ -1,0 +1,49 @@
+name: bughunt-qemu
+
+# Boots a debug-instrumented build of the Android kernel in QEMU and runs the feature-exercising init.
+# Catches the class of bug that static review missed once already (sleeping allocation in an atomic tracepoint probe).
+on:
+  workflow_dispatch:
+
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
+            device-tree-compiler cpio qemu-system-arm git python3
+
+      - name: Prepare pinned kernel source
+        run: bash scripts/prepare-kernel.sh linux
+
+      - name: Build debug kernel (KASAN, lockdep, atomic-sleep checks)
+        run: |
+          set -euo pipefail
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+          cp configs/sdm660_android_defconfig linux/arch/arm64/configs/
+          cd linux
+          make sdm660_android_defconfig
+          scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
+          make olddefconfig
+          grep -E '^CONFIG_(KASAN|PROVE_LOCKING|DEBUG_ATOMIC_SLEEP|UID_SYS_STATS|NETFILTER_XT_MATCH_QUOTA2)=y' .config
+          make -j"$(nproc)" Image
+
+      - name: Build the QEMU test init
+        run: |
+          set -euo pipefail
+          mkdir -p out-qemu/rd
+          aarch64-linux-gnu-gcc -static -O1 -pthread -o out-qemu/rd/init tests/qemu/init.c
+          (cd out-qemu/rd && printf 'init\n' | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
+
+      - name: Run in QEMU and judge the console log
+        run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-bughunt
+          path: out-qemu/

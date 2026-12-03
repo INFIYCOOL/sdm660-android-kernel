@@ -87,7 +87,10 @@ write_brightness(int value)
     if (fd < 0)
         return -errno;
     char buffer[32];
-    int length = snprintf(buffer, sizeof(buffer), "%d\n", (int)((int64_t)value * maximum / 255));
+    int scaled = (int)((int64_t)value * maximum / 255);
+    if (value > 0 && scaled == 0)
+        scaled = 1; /* a non-zero request must never switch the panel off */
+    int length = snprintf(buffer, sizeof(buffer), "%d\n", scaled);
     ssize_t written = write(fd, buffer, length);
     int result = written < 0 ? -errno : (written == length ? 0 : -EIO);
     close(fd);
