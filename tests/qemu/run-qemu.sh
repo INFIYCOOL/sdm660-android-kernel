@@ -12,7 +12,8 @@ if [ ! -s "$log" ]; then
   echo "no console output at all: check CONFIG_SERIAL_AMBA_PL011_CONSOLE in the debug fragment" >&2
   exit 1
 fi
-patterns='BUG:|WARNING:|Oops|Kernel panic|possible (circular|recursive) locking|inconsistent lock state|scheduling while atomic|sleeping function called from invalid context|KASAN:|UBSAN:|use-after-free|kmemleak'
+# kmemleak's own "detector initialized" line is informational; real reports say "unreferenced object" or "BUG: memory leak".
+patterns='BUG:|WARNING:|Oops|Kernel panic|possible (circular|recursive) locking|inconsistent lock state|scheduling while atomic|sleeping function called from invalid context|KASAN:|UBSAN:|use-after-free|unreferenced object|BUG: memory leak'
 bad=0
 if grep -a -E "$patterns" "$log" > "$log.problems"; then
   echo "== kernel problems found =="; head -40 "$log.problems"; bad=1
