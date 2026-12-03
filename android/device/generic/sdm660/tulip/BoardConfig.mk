@@ -1,5 +1,8 @@
 include device/generic/sdm660/shared/BoardConfig.mk
 
+BOARD_KERNEL_CMDLINE := $(filter-out androidboot.selinux=permissive,$(BOARD_KERNEL_CMDLINE))
+BOARD_SEPOLICY_DIRS += device/generic/sdm660/tulip/sepolicy
+
 TARGET_BOOTLOADER_BOARD_NAME := tulip
 TARGET_BOARD_PLATFORM := sdm660
 TARGET_SCREEN_DENSITY := 440

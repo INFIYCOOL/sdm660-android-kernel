@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build the mainline Android kernel for SDM636 (tulip/whyred) with Neutron Clang (LLVM=1).
 # usage: scripts/build-kernel-clang.sh
-# env:   KDIR (default linux)  OUT (default out-neutron)  NEUTRON_DIR  JOBS (default nproc)  BRANCH (default qcom-sdm660-7.2.y)
+# env:   KDIR (default linux)  OUT (default out-neutron)  NEUTRON_DIR  JOBS (default nproc)
 # Layout expected: patches/000*.patch, configs/sdm660_android_defconfig (same as the GCC workflow).
 set -euo pipefail
 ROOT="$(pwd)"
-KDIR="${KDIR:-linux}"; OUT="${OUT:-out-neutron}"; BRANCH="${BRANCH:-qcom-sdm660-7.2.y}"
+KDIR="${KDIR:-linux}"; OUT="${OUT:-out-neutron}"
 NEUTRON_DIR="${NEUTRON_DIR:-$HOME/toolchains/neutron-clang}"
 JOBS="${JOBS:-$(nproc)}"
 export PATH="$NEUTRON_DIR/bin:$PATH"
@@ -13,11 +13,7 @@ export ARCH=arm64 LLVM=1
 export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-sdm660-port}" KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-github-actions}"
 command -v clang >/dev/null || { echo "ERROR: clang not found; run scripts/setup-neutron-clang.sh"; exit 1; }
 
-[ -d "$KDIR" ] || git clone --depth 1 --branch "$BRANCH" https://github.com/sdm660-mainline/linux.git "$KDIR"
-# apply the Android feature patches once
-if ! grep -q "NETFILTER_XT_MATCH_QUOTA2" "$KDIR/net/netfilter/Kconfig"; then
-  for p in "$ROOT"/patches/000*.patch; do ( cd "$KDIR" && git apply "$p" ); done
-fi
+bash "$ROOT/scripts/prepare-kernel.sh" "$KDIR"
 mkdir -p "$ROOT/$OUT"
 cp "$ROOT/configs/sdm660_android_defconfig" "$KDIR/arch/arm64/configs/"
 cd "$KDIR"

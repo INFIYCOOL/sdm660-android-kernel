@@ -23,8 +23,8 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
             device-tree-compiler zstd kmod cpio mkbootimg libarchive-tools curl xz-utils git python3
 
-      - name: Clone kernel
-        run: git clone --depth 1 --branch qcom-sdm660-7.2.y https://github.com/sdm660-mainline/linux.git linux
+      - name: Prepare pinned kernel source
+        run: bash scripts/prepare-kernel.sh linux
 
       - name: Set up Neutron Clang
         env:
@@ -49,8 +49,13 @@ jobs:
       - name: Verify test boot images
         run: |
           set -euo pipefail
-          python3 scripts/verify-bootimg.py out-neutron/boot-tulip-test.img --image out-neutron/Image.gz --expect-msm-id 0x159 --expect-board-id 0x40008
           python3 scripts/verify-bootimg.py out-neutron/boot-whyred-test.img --image out-neutron/Image.gz --expect-msm-id 0x159 --expect-board-id 0x30008
+
+      - name: Verify packed Tulip image and early transport
+        run: |
+          grep -Fx CONFIG_QRTR=y out-neutron/sdm660_android_defconfig.built
+          grep -Fx CONFIG_QRTR_SMD=y out-neutron/sdm660_android_defconfig.built
+          python3 scripts/verify-bootimg.py out-neutron/boot-tulip-test.img --image out-neutron/Image.gz --dtb dtbs/sdm636-xiaomi-tulip.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
 
       - name: Checksums
         run: cd out-neutron && sha256sum Image.gz Image.gz-dtb-tulip *.dtb modules.tar sdm660_android_defconfig.built boot-*-test.img > SHA256SUMS

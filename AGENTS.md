@@ -21,7 +21,7 @@ do not ask first. Stable promotion is a separate, explicit decision by the maint
 
 | Path | Command |
 |---|---|
-| GCC (fast iteration) | `.github/workflows/build-kernel.yml`, or `scripts/build-kernel.sh` |
+| GCC (fast iteration) | `.github/workflows/build-kernel.yml`, or `scripts/02-build-kernel.sh` |
 | Neutron Clang (release) | `.github/workflows/build-kernel-neutron.yml`, or `scripts/setup-neutron-clang.sh` then `scripts/build-kernel-clang.sh` |
 
 Both use the same sources, `patches/000*.patch` and

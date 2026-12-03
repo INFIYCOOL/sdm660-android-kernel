@@ -1,5 +1,4 @@
 diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
-index 390256ed9..a43b31e88 100644
 --- a/drivers/misc/Kconfig
 +++ b/drivers/misc/Kconfig
 @@ -651,4 +651,13 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
@@ -8,7 +7,7 @@ index 390256ed9..a43b31e88 100644
  source "drivers/misc/rp1/Kconfig"
 +config UID_SYS_STATS
 +	bool "Per-UID statistics"
-+	depends on TRACEPOINTS
++	depends on TRACEPOINTS && PROC_FS && TASK_XACCT && TASK_IO_ACCOUNTING
 +	help
 +	  Per UID based cpu time statistics exported to /proc/uid_cputime,
 +	  per UID I/O statistics exported to /proc/uid_io/stats and the
@@ -27,10 +26,10 @@ index fed47c767..6b7b09377 100644
 +obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
 new file mode 100644
-index 000000000..160bf95eb
+index 000000000..5fa8b3140
 --- /dev/null
 +++ b/drivers/misc/uid_sys_stats.c
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,597 @@
 +/* drivers/misc/uid_sys_stats.c
 + *
 + * Copyright (C) 2014 - 2015 Google, Inc.
@@ -52,7 +51,7 @@ index 000000000..160bf95eb
 +#include <linux/init.h>
 +#include <linux/kernel.h>
 +#include <linux/list.h>
-+#include <linux/llist.h>
++#include <linux/mutex.h>
 +#include <linux/mm.h>
 +#include <linux/proc_fs.h>
 +#include <linux/profile.h>
@@ -69,7 +68,9 @@ index 000000000..160bf95eb
 +/*
 + * uid_lock[bkt] ensure consistency of hash_table[bkt]
 + */
-+spinlock_t uid_lock[UID_HASH_NUMS];
++static spinlock_t uid_lock[UID_HASH_NUMS];
++/* Serialize multi-pass proc snapshots and UID removal/state changes. */
++static DEFINE_MUTEX(snapshot_lock);
 +
 +static struct proc_dir_entry *cpu_parent;
 +static struct proc_dir_entry *io_parent;
@@ -111,12 +112,6 @@ index 000000000..160bf95eb
 +	struct io_stats io[UID_STATE_SIZE];
 +	struct hlist_node hash;
 +};
-+
-+static inline int trylock_uid(uid_t uid)
-+{
-+	return spin_trylock(
-+		&uid_lock[hash_min(uid, HASH_BITS(hash_table))]);
-+}
 +
 +static inline void lock_uid(uid_t uid)
 +{
@@ -217,6 +212,7 @@ index 000000000..160bf95eb
 +	u32 bkt;
 +	uid_t uid;
 +
++	guard(mutex)(&snapshot_lock);
 +	for (bkt = 0, uid_entry = NULL; uid_entry == NULL &&
 +		bkt < HASH_SIZE(hash_table); bkt++) {
 +		lock_uid_by_bkt(bkt);
@@ -312,6 +308,7 @@ index 000000000..160bf95eb
 +		return -EINVAL;
 +	}
 +
++	guard(mutex)(&snapshot_lock);
 +	for (bkt = 0; bkt < HASH_SIZE(hash_table); bkt++) {
 +		lock_uid_by_bkt(bkt);
 +		hlist_for_each_entry_safe(uid_entry, tmp, &hash_table[bkt], hash) {
@@ -406,21 +403,28 @@ index 000000000..160bf95eb
 +	struct task_struct *task, *temp;
 +	struct user_namespace *user_ns = current_user_ns();
 +
++	lock_uid(uid_entry->uid);
 +	memset(&uid_entry->io[UID_STATE_TOTAL_CURR], 0,
 +		sizeof(struct io_stats));
++
++	unlock_uid(uid_entry->uid);
 +
 +	rcu_read_lock();
 +	for_each_process_thread(temp, task) {
 +		if (from_kuid_munged(user_ns, task_uid(task)) != uid_entry->uid)
 +			continue;
++		lock_uid(uid_entry->uid);
 +		add_uid_io_stats(uid_entry, task, UID_STATE_TOTAL_CURR);
++		unlock_uid(uid_entry->uid);
 +	}
 +	rcu_read_unlock();
 +
++	lock_uid(uid_entry->uid);
 +	compute_io_bucket_stats(&uid_entry->io[uid_entry->state],
 +				&uid_entry->io[UID_STATE_TOTAL_CURR],
 +				&uid_entry->io[UID_STATE_TOTAL_LAST],
 +				&uid_entry->io[UID_STATE_DEAD_TASKS]);
++	unlock_uid(uid_entry->uid);
 +}
 +
 +
@@ -429,6 +433,7 @@ index 000000000..160bf95eb
 +	struct uid_entry *uid_entry;
 +	u32 bkt;
 +
++	guard(mutex)(&snapshot_lock);
 +	update_io_stats_all();
 +	for (bkt = 0, uid_entry = NULL; uid_entry == NULL && bkt < HASH_SIZE(hash_table);
 +			bkt++) {
@@ -477,7 +482,7 @@ index 000000000..160bf95eb
 +	uid_t uid;
 +	int argc, state;
 +	char input[128] = "0";
-+	struct uid_entry uid_entry_tmp;
++
 +
 +	if (count >= sizeof(input))
 +		return -EINVAL;
@@ -494,6 +499,7 @@ index 000000000..160bf95eb
 +	if (state != UID_STATE_BACKGROUND && state != UID_STATE_FOREGROUND)
 +		return -EINVAL;
 +
++	guard(mutex)(&snapshot_lock);
 +	lock_uid(uid);
 +	uid_entry = find_or_register_uid(uid);
 +	if (!uid_entry) {
@@ -506,29 +512,11 @@ index 000000000..160bf95eb
 +		return count;
 +	}
 +
-+	/*
-+	 * Update_io_stats_uid_locked would take a long lock-time of uid_lock
-+	 * due to call do_each_thread to compute uid_entry->io, which would
-+	 * cause to lock competition sometime.
-+	 *
-+	 * Using uid_entry_tmp to get the result of Update_io_stats_uid,
-+	 * so that we can unlock_uid during update_io_stats_uid, in order
-+	 * to avoid the unnecessary lock-time of uid_lock.
-+	 */
-+	uid_entry_tmp = *uid_entry;
-+
 +	unlock_uid(uid);
-+	update_io_stats_uid(&uid_entry_tmp);
-+
++	/* snapshot_lock pins the entry while we walk the task list. */
++	update_io_stats_uid(uid_entry);
 +	lock_uid(uid);
-+	hlist_for_each_entry(uid_entry, &hash_table[hash_min(uid, HASH_BITS(hash_table))], hash) {
-+		if (uid_entry->uid == uid_entry_tmp.uid) {
-+			memcpy(uid_entry->io, uid_entry_tmp.io,
-+				sizeof(struct io_stats) * UID_STATE_SIZE);
-+			uid_entry->state = state;
-+			break;
-+		}
-+	}
++	uid_entry->state = state;
 +	unlock_uid(uid);
 +
 +	return count;
@@ -539,41 +527,6 @@ index 000000000..160bf95eb
 +	.proc_release	= single_release,
 +	.proc_write	= uid_procstat_write,
 +};
-+
-+struct update_stats_work {
-+	uid_t uid;
-+	struct task_io_accounting ioac;
-+	u64 utime;
-+	u64 stime;
-+	struct llist_node node;
-+};
-+
-+static LLIST_HEAD(work_usw);
-+
-+static void update_stats_workfn(struct work_struct *work)
-+{
-+	struct update_stats_work *usw, *t;
-+	struct uid_entry *uid_entry;
-+	struct task_entry *task_entry __maybe_unused;
-+	struct llist_node *node;
-+
-+	node = llist_del_all(&work_usw);
-+	llist_for_each_entry_safe(usw, t, node, node) {
-+		lock_uid(usw->uid);
-+		uid_entry = find_uid_entry(usw->uid);
-+		if (!uid_entry)
-+			goto next;
-+
-+		uid_entry->utime += usw->utime;
-+		uid_entry->stime += usw->stime;
-+
-+		__add_uid_io_stats(uid_entry, &usw->ioac, UID_STATE_DEAD_TASKS);
-+next:
-+		unlock_uid(usw->uid);
-+		kfree(usw);
-+	}
-+}
-+static DECLARE_WORK(update_stats_work, update_stats_workfn);
 +
 +/*
 + * Mainline removed profile_event_register(PROFILE_TASK_EXIT). The
@@ -591,23 +544,7 @@ index 000000000..160bf95eb
 +		return;
 +
 +	uid = from_kuid_munged(current_user_ns(), task_uid(task));
-+	if (!trylock_uid(uid)) {
-+		struct update_stats_work *usw;
-+
-+		usw = kmalloc(sizeof(*usw), GFP_ATOMIC);
-+		if (usw) {
-+			usw->uid = uid;
-+			/*
-+			 * Copy task->ioac since task might be destroyed before
-+			 * the work is later performed.
-+			 */
-+			usw->ioac = task->ioac;
-+			task_cputime_adjusted(task, &usw->utime, &usw->stime);
-+			llist_add(&usw->node, &work_usw);
-+			schedule_work(&update_stats_work);
-+		}
-+		return;
-+	}
++	lock_uid(uid);
 +
 +	uid_entry = find_or_register_uid(uid);
 +	if (!uid_entry) {
@@ -636,6 +573,8 @@ index 000000000..160bf95eb
 +
 +static int __init proc_uid_sys_stats_init(void)
 +{
++	int ret = -ENOMEM;
++
 +	init_hash_table_and_lock();
 +
 +	cpu_parent = proc_mkdir("uid_cputime", NULL);
@@ -645,10 +584,12 @@ index 000000000..160bf95eb
 +		goto err;
 +	}
 +
-+	proc_create_data("remove_uid_range", 0222, cpu_parent,
-+		&uid_remove_fops, NULL);
-+	proc_create_data("show_uid_stat", 0444, cpu_parent,
-+		&uid_cputime_fops, NULL);
++	if (!proc_create_data("remove_uid_range", 0222, cpu_parent,
++		&uid_remove_fops, NULL))
++		goto err;
++	if (!proc_create_data("show_uid_stat", 0444, cpu_parent,
++		&uid_cputime_fops, NULL))
++		goto err;
 +
 +	io_parent = proc_mkdir("uid_io", NULL);
 +	if (!io_parent) {
@@ -657,8 +598,9 @@ index 000000000..160bf95eb
 +		goto err;
 +	}
 +
-+	proc_create_data("stats", 0444, io_parent,
-+		&uid_io_fops, NULL);
++	if (!proc_create_data("stats", 0444, io_parent,
++		&uid_io_fops, NULL))
++		goto err;
 +
 +	proc_parent = proc_mkdir("uid_procstat", NULL);
 +	if (!proc_parent) {
@@ -667,18 +609,21 @@ index 000000000..160bf95eb
 +		goto err;
 +	}
 +
-+	proc_create_data("set", 0222, proc_parent,
-+		&uid_procstat_fops, NULL);
++	if (!proc_create_data("set", 0222, proc_parent,
++		&uid_procstat_fops, NULL))
++		goto err;
 +
-+	register_trace_sched_process_exit(process_exit_probe, NULL);
++	ret = register_trace_sched_process_exit(process_exit_probe, NULL);
++	if (ret)
++		goto err;
 +
 +	return 0;
 +
 +err:
-+	remove_proc_subtree("uid_cputime", NULL);
-+	remove_proc_subtree("uid_io", NULL);
-+	remove_proc_subtree("uid_procstat", NULL);
-+	return -ENOMEM;
++	proc_remove(cpu_parent);
++	proc_remove(io_parent);
++	proc_remove(proc_parent);
++	return ret;
 +}
 +
 +early_initcall(proc_uid_sys_stats_init);

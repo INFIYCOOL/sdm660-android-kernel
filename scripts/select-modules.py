@@ -16,7 +16,7 @@ ap.add_argument('--extra', default='', help='comma separated extra module names 
 a = ap.parse_args()
 
 # ---- 1. enabled compatibles from the dtb
-dts = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', a.dtb], capture_output=True, text=True).stdout
+dts = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dts', a.dtb], stdout=subprocess.PIPE, check=True, text=True).stdout
 stack, props = [], []          # props: (path, compat_list, enabled)
 node_info = {}
 cur = []
@@ -58,13 +58,12 @@ for root, _, files in os.walk(a.modroot):
             mods[name] = rel
 def aliases(rel):
     p = os.path.join(a.modroot, rel)
-    tmp = None
     if p.endswith('.zst'):
-        tmp = tempfile.NamedTemporaryFile(suffix='.ko', delete=False); tmp.close()
-        subprocess.run(['zstd', '-dqf', p, '-o', tmp.name], check=True); p = tmp.name
-    out = subprocess.run(['modinfo', '-F', 'alias', p], capture_output=True, text=True).stdout.split()
-    if tmp: os.unlink(tmp.name)
-    return out
+        with tempfile.NamedTemporaryFile(suffix='.ko') as tmp:
+            subprocess.run(['zstd', '-dqfc', p], stdout=tmp, check=True)
+            tmp.flush()
+            return subprocess.check_output(['modinfo', '-F', 'alias', tmp.name], text=True).split()
+    return subprocess.check_output(['modinfo', '-F', 'alias', p], text=True).split()
 mod_compat = {}
 for name, rel in mods.items():
     cs = set()

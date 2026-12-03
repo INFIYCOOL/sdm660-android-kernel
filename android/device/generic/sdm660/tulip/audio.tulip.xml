@@ -1,0 +1,93 @@
+<!-- Tulip mixer routes from sdm660-mainline/alsa-ucm-conf, ucm2/Xiaomi/tulip.
+     The pinned q6routing driver calls the internal capture port LPI_MI2S_TX_3. -->
+<audiohal>
+    <mixer card="0">
+        <init>
+            <ctl name="Digital RX1 Digital Volume" val="84" />
+            <ctl name="Digital RX2 Digital Volume" val="84" />
+            <ctl name="ADC2 Volume" val="8" />
+            <ctl name="Speaker Playback Volume" val="14" />
+        </init>
+    </mixer>
+    <device name="speaker">
+        <path name="on">
+            <ctl name="PRI_MI2S_RX Audio Mixer MultiMedia1" val="1" />
+        </path>
+        <path name="off">
+            <ctl name="PRI_MI2S_RX Audio Mixer MultiMedia1" val="0" />
+        </path>
+    </device>
+    <device name="earpiece">
+        <path name="on">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="1" />
+            <ctl name="Digital RX1 MIX1 INP1" val="RX1" />
+            <ctl name="RDAC2 MUX" val="RX1" />
+            <ctl name="EAR_S" val="Switch" />
+        </path>
+        <path name="off">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="0" />
+            <ctl name="Digital RX1 MIX1 INP1" val="ZERO" />
+            <ctl name="EAR_S" val="ZERO" />
+        </path>
+    </device>
+    <device name="headset">
+        <path name="on">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="1" />
+            <ctl name="Digital RX1 MIX1 INP1" val="RX1" />
+            <ctl name="Digital RX2 MIX1 INP1" val="RX2" />
+            <ctl name="RDAC2 MUX" val="RX2" />
+            <ctl name="HPHL" val="Switch" />
+            <ctl name="HPHR" val="Switch" />
+        </path>
+        <path name="off">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="0" />
+            <ctl name="Digital RX1 MIX1 INP1" val="ZERO" />
+            <ctl name="Digital RX2 MIX1 INP1" val="ZERO" />
+            <ctl name="HPHL" val="ZERO" />
+            <ctl name="HPHR" val="ZERO" />
+        </path>
+    </device>
+    <device name="headphone">
+        <path name="on">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="1" />
+            <ctl name="Digital RX1 MIX1 INP1" val="RX1" />
+            <ctl name="Digital RX2 MIX1 INP1" val="RX2" />
+            <ctl name="RDAC2 MUX" val="RX2" />
+            <ctl name="HPHL" val="Switch" />
+            <ctl name="HPHR" val="Switch" />
+        </path>
+        <path name="off">
+            <ctl name="LPI_MI2S_RX_0 Audio Mixer MultiMedia1" val="0" />
+            <ctl name="Digital RX1 MIX1 INP1" val="ZERO" />
+            <ctl name="Digital RX2 MIX1 INP1" val="ZERO" />
+            <ctl name="HPHL" val="ZERO" />
+            <ctl name="HPHR" val="ZERO" />
+        </path>
+    </device>
+    <device name="mic">
+        <path name="on">
+            <ctl name="MultiMedia2 Mixer LPI_MI2S_TX_3" val="1" />
+            <ctl name="Digital CIC1 MUX" val="AMIC" />
+            <ctl name="Digital DEC1 MUX" val="ADC1" />
+        </path>
+        <path name="off">
+            <ctl name="MultiMedia2 Mixer LPI_MI2S_TX_3" val="0" />
+            <ctl name="Digital DEC1 MUX" val="ZERO" />
+        </path>
+    </device>
+    <device name="headset_in">
+        <path name="on">
+            <ctl name="MultiMedia2 Mixer LPI_MI2S_TX_3" val="1" />
+            <ctl name="Digital CIC1 MUX" val="AMIC" />
+            <ctl name="Digital DEC1 MUX" val="ADC2" />
+            <ctl name="ADC2 MUX" val="INP2" />
+        </path>
+        <path name="off">
+            <ctl name="MultiMedia2 Mixer LPI_MI2S_TX_3" val="0" />
+            <ctl name="Digital DEC1 MUX" val="ZERO" />
+            <ctl name="ADC2 MUX" val="ZERO" />
+        </path>
+    </device>
+    <stream type="pcm" dir="out" card="0" device="0" />
+    <stream type="pcm" dir="in" card="0" device="1" />
+</audiohal>

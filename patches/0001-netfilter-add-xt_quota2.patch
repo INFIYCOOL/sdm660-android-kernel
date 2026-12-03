@@ -78,10 +78,10 @@ index 6bf74d488..da3102770 100644
  obj-$(CONFIG_NETFILTER_XT_MATCH_RECENT) += xt_recent.o
 diff --git a/net/netfilter/xt_quota2.c b/net/netfilter/xt_quota2.c
 new file mode 100644
-index 000000000..64d40704f
+index 000000000..d13965cc6
 --- /dev/null
 +++ b/net/netfilter/xt_quota2.c
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,413 @@
 +/*
 + * xt_quota2 - enhanced xt_quota that can count upwards and in packets
 + * as a minimal accounting match.
@@ -403,13 +403,13 @@ index 000000000..64d40704f
 +		 */
 +		if (!no_change)
 +			e->quota += charge;
-+		ret = true; /* note: does not respect inversion (bug??) */
++		ret = !ret;
 +	} else {
 +		if (e->quota > charge) {
 +			if (!no_change)
 +				e->quota -= charge;
 +			ret = !ret;
-+		} else if (e->quota) {
++		} else if (e->quota && !no_change) {
 +			/* We are transitioning, log that fact. */
 +			quota2_log(xt_hooknum(par),
 +				   skb,
@@ -461,12 +461,19 @@ index 000000000..64d40704f
 +#endif
 +
 +	proc_xt_quota = proc_mkdir("xt_quota", init_net.proc_net);
-+	if (proc_xt_quota == NULL)
-+		return -EACCES;
++	if (!proc_xt_quota) {
++		ret = -EACCES;
++		goto release_log;
++	}
 +
 +	ret = xt_register_matches(quota_mt2_reg, ARRAY_SIZE(quota_mt2_reg));
-+	if (ret < 0)
-+		remove_proc_entry("xt_quota", init_net.proc_net);
++	if (ret >= 0)
++		return ret;
++	proc_remove(proc_xt_quota);
++release_log:
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++	netlink_kernel_release(nflognl);
++#endif
 +	pr_debug("xt_quota2: init() %d", ret);
 +	return ret;
 +}
@@ -474,7 +481,10 @@ index 000000000..64d40704f
 +static void __exit quota_mt2_exit(void)
 +{
 +	xt_unregister_matches(quota_mt2_reg, ARRAY_SIZE(quota_mt2_reg));
-+	remove_proc_entry("xt_quota", init_net.proc_net);
++	proc_remove(proc_xt_quota);
++#ifdef CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
++	netlink_kernel_release(nflognl);
++#endif
 +}
 +
 +module_init(quota_mt2_init);

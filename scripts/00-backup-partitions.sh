@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Back up critical partitions over adb. Run with the phone in TWRP/OrangeFox recovery (adb root).
-# Output goes to ./backup-<date>/. Missing partitions are skipped.
-set -u
-OUT="backup-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$OUT"
-BASE=/dev/block/bootdevice/by-name
-PARTS="persist modemst1 modemst2 fsg modem dsp bluetooth boot recovery misc devinfo sec keystore oem cust splash"
-adb get-state >/dev/null 2>&1 || { echo "No adb device"; exit 1; }
-for p in $PARTS; do
-  if adb shell "[ -e $BASE/$p ]" 2>/dev/null; then
-    echo "Backing up $p"
-    adb exec-out "dd if=$BASE/$p bs=1M 2>/dev/null" > "$OUT/$p.img"
-  else
-    echo "Skipping $p (not found)"
-  fi
+# Read partition images over recovery adb and verify the byte count of each copy.
+set -euo pipefail
+out="$(mktemp -d "backup-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")"
+base=/dev/block/bootdevice/by-name
+adb get-state >/dev/null
+parts=(persist modemst1 modemst2 fsg modem dsp bluetooth boot recovery misc devinfo sec keystore oem cust splash)
+images=()
+for part in "${parts[@]}"; do
+  block="$base/$part"
+  size="$(adb shell "if [ -e '$block' ]; then blockdev --getsize64 '$block'; else echo missing; fi" | tr -d '\r')"
+  if [[ "$size" == missing ]]; then echo "Skipping $part (not found)"; continue; fi
+  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "Unknown size for $part" >&2; exit 1; }
+  echo "Backing up $part ($size bytes)"
+  adb exec-out "dd if='$block' bs=1M 2>/dev/null" > "$out/$part.partial"
+  [[ "$(stat -c %s "$out/$part.partial")" == "$size" ]] || { echo "Incomplete copy of $part" >&2; exit 1; }
+  mv "$out/$part.partial" "$out/$part.img"
+  images+=("$part.img")
 done
-( cd "$OUT" && sha256sum *.img > SHA256SUMS )
-echo "Done. Copy $OUT somewhere safe (not only this machine)."
+(( ${#images[@]} )) || { echo "No partitions copied" >&2; exit 1; }
+(cd "$out" && sha256sum -- "${images[@]}" > SHA256SUMS)
+echo "Backup complete: $out"

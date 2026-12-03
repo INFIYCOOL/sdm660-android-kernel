@@ -1,27 +1,44 @@
 #!/usr/bin/env bash
 # Download a kernel release from GitHub and install it into the Android device tree.
-# usage: scripts/fetch-prebuilt-kernel.sh [tag] [aosp_device_dir]
-#   tag              default v7.2.3-sdm660-r1
+# usage: scripts/fetch-prebuilt-kernel.sh [artifact_dir|release_tag] [aosp_device_dir]
+#   default source   ./out-neutron, or pass an extracted CI artifact directory
 #   aosp_device_dir  default ./android/device/generic/sdm660   (or $AOSP/device/generic/sdm660)
 # Needs: curl, tar, zstd, sha256sum. Does not compile anything.
 set -euo pipefail
-for t in curl tar zstd sha256sum; do
+for t in curl tar zstd sha256sum flock python3; do
   command -v "$t" >/dev/null || { echo "missing dependency: $t" >&2; exit 1; }
 done
-TAG="${1:-v7.2.3-sdm660-r1}"
+source="${1:-./out-neutron}"
+if [[ "$source" == */* && ! -d "$source" ]]; then echo "Missing artifact directory: $source" >&2; exit 1; fi
 DEV="${2:-android/device/generic/sdm660}"
 REPO="${REPO:-INFIYOP/sdm660-android-kernel}"
-BASE="https://github.com/$REPO/releases/download/$TAG"
+BASE="https://github.com/$REPO/releases/download/$source"
 OUT="$DEV/shared/prebuilt-kernel/android-mainline"
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$OUT/modules"
+parent="$(dirname "$OUT")"
+mkdir -p "$parent"
+exec {lock}<"$parent"
+flock "$lock"
+WORK="$(mktemp -d "$parent/.prebuilt.XXXXXXXX")"; trap 'rm -rf "$WORK"' EXIT
+stage="$WORK/new"
+mkdir "$stage"
+if [[ -d "$OUT" ]]; then
+  cp -a --reflink=auto "$OUT/." "$stage/"
+  rm -rf "$stage/modules"
+fi
+mkdir "$stage/modules"
 
 for f in SHA256SUMS Image.gz sdm636-xiaomi-tulip.dtb sdm636-xiaomi-whyred-tianma.dtb sdm636-xiaomi-whyred-shenchao.dtb modules.tar; do
-  echo "fetch $f"; curl -fsSL -o "$WORK/$f" "$BASE/$f"
+  if [[ -d "$source" ]]; then
+    cp "$source/$f" "$WORK/"
+  else
+    curl -fsSL -o "$WORK/$f" "$BASE/$f"
+  fi
 done
-( cd "$WORK" && grep -E ' (Image\.gz|sdm636-.*\.dtb|modules\.tar)$' SHA256SUMS | sha256sum -c - )
+for f in Image.gz sdm636-xiaomi-tulip.dtb sdm636-xiaomi-whyred-tianma.dtb sdm636-xiaomi-whyred-shenchao.dtb modules.tar; do
+  (cd "$WORK" && awk -v file="$f" '$2 == file {print; count++} END {exit count != 1}' SHA256SUMS | sha256sum -c -)
+done
 
-cp "$WORK"/Image.gz "$WORK"/sdm636-*.dtb "$OUT/"
+cp "$WORK"/Image.gz "$WORK"/sdm636-*.dtb "$stage/"
 mkdir -p "$WORK/m" && tar -xf "$WORK/modules.tar" -C "$WORK/m"
 MODROOT="$(dirname "$(find "$WORK/m" -name modules.dep | head -1)")"
 
@@ -31,8 +48,9 @@ for dev in tulip whyred; do
     [ -n "$name" ] || continue
     src="$(find "$MODROOT/kernel" \( -name "$name.ko.zst" -o -name "$name.ko" \) | head -1)"
     [ -n "$src" ] || { echo "MISSING module $name (needed by $dev)"; exit 1; }
-    case "$src" in *.zst) zstd -dqf "$src" -o "$OUT/modules/$name.ko" ;; *) cp "$src" "$OUT/modules/$name.ko" ;; esac
+    case "$src" in *.zst) zstd -dqf "$src" -o "$stage/modules/$name.ko" ;; *) cp "$src" "$stage/modules/$name.ko" ;; esac
   done < "$DEV/$dev/modules.all"
 done
+python3 "$(dirname "$0")/publish-tree.py" "$stage" "$OUT"
 echo "installed: $(ls "$OUT/modules" | wc -l) modules, kernel + dtbs in $OUT"
 echo "kernel release in the modules: $(basename "$MODROOT")"
