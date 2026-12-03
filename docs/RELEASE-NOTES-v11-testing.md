@@ -81,7 +81,10 @@ hash as the one built.
 
 CI run [47027761773](https://github.com/INFIYOP/sdm660-android-kernel/actions/runs/47027761773)
 reproduced the clang build on a clean clone: 0 warnings, both boot images PASS,
-`Image.gz` 13,240,246 B (timestamp-only difference from the local build).
+`Image.gz` 13,240,246 B (timestamp-only difference from the local build). The GCC workflow
+([47027757652](https://github.com/INFIYOP/sdm660-android-kernel/actions/runs/47027757652))
+also passed on the same commit, this time cross-compiling the init and checking `AArch64`
+before packing the boot images.
 
 ## How to test
 
