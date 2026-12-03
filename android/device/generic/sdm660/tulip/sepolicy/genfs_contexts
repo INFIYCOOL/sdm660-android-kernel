@@ -1,0 +1,4 @@
+# Platform devices described by the Tulip DTB.
+genfscon sysfs /devices/platform/85e00000.memory/rmtfs u:object_r:sysfs_rmtfs:s0
+genfscon sysfs /devices/platform/soc@0/15700000.remoteproc u:object_r:sysfs_remoteproc:s0
+genfscon sysfs /devices/platform/soc@0/5000000.gpu u:object_r:sysfs_gpu:s0

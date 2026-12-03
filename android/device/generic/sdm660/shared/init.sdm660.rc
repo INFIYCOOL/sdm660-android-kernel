@@ -24,10 +24,6 @@ on init
 on early-boot
     mount debugfs debugfs /sys/kernel/debug
     chmod 755 /sys/kernel/debug
-    chmod 755 /sys/kernel/debug/sync
-    chown graphics graphics /sys/kernel/debug/sync/sw_sync
-    chmod 777 /sys/kernel/debug/sync/sw_sync
-    chown graphics graphics /sys/kernel/debug/sync/info
 
 on zygote-start
     mkdir /data/vendor/wifi 0770 wifi wifi

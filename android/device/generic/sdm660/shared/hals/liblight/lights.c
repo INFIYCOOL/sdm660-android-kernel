@@ -47,7 +47,7 @@ static bool findFirstBacklightDevice(char *filename) {
     struct dirent *de;
     DIR *dir = opendir(BACKLIGHT_CLASS);
     if (dir == NULL)
-        return NULL;
+        return false;
     while((de = readdir(dir))) {
         if(de->d_name[0] == '.' &&
            (de->d_name[1] == '\0' ||
@@ -66,31 +66,32 @@ write_brightness(int value)
 {
     int fd;
     char brightness_path[PATH_MAX];
-    char filename[NAME_MAX];
+    char filename[NAME_MAX + 1];
     if (!findFirstBacklightDevice(filename)) {
         ALOGE("Couldn't find backlight brightness path");
         return -EINVAL;
     }
 
-    ALOGI("Opening backlight device: %s", filename);
-    snprintf(brightness_path, PATH_MAX, BACKLIGHT_CLASS_FSTRING, filename);
-    fd = open(brightness_path, O_WRONLY);
-    if (fd >= 0) {
-        char buffer[20];
-        ssize_t amt;
-        size_t bytes = snprintf(buffer, sizeof(buffer), "%d\n", value);
-        if(bytes < sizeof(buffer)) {
-            amt = write(fd, buffer, bytes);
-        } else {
-            amt = -1;
-            errno = -EINVAL;
-        }
-        close(fd);
-        return amt == -1 ? -errno : 0;
-    } else {
-        ALOGE("write_brightness failed to open %s, fd = %d, errno = %d\n", brightness_path, fd, errno);
+    snprintf(brightness_path, sizeof(brightness_path), BACKLIGHT_CLASS "/%s/max_brightness", filename);
+    FILE *max_file = fopen(brightness_path, "r");
+    if (!max_file)
         return -errno;
-    }
+    int maximum;
+    int parsed = fscanf(max_file, "%d", &maximum);
+    fclose(max_file);
+    if (parsed != 1 || maximum <= 0)
+        return -EINVAL;
+
+    snprintf(brightness_path, sizeof(brightness_path), BACKLIGHT_CLASS_FSTRING, filename);
+    fd = open(brightness_path, O_WRONLY);
+    if (fd < 0)
+        return -errno;
+    char buffer[32];
+    int length = snprintf(buffer, sizeof(buffer), "%d\n", (int)((int64_t)value * maximum / 255));
+    ssize_t written = write(fd, buffer, length);
+    int result = written < 0 ? -errno : (written == length ? 0 : -EIO);
+    close(fd);
+    return result;
 }
 
 static int
@@ -105,16 +106,9 @@ static int
 set_light_backlight(struct light_device_t* dev,
         struct light_state_t const* state)
 {
-    if(!dev) {
-        return -1;
-    }
-
-    int brightness = rgb_to_brightness(state) << 2; // Scale up to 1020
-    ALOGI("CA:: Writing brightness: %d\n", brightness);
-    brightness = brightness ?: 1 << 2; // Don't allow 0 brightness
-    write_brightness(brightness);
-
-    return 0;
+    if (!dev || !state)
+        return -EINVAL;
+    return write_brightness(rgb_to_brightness(state));
 }
 
 /** Close the lights device */
@@ -135,7 +129,8 @@ close_lights(struct light_device_t *dev)
 static int open_lights(const struct hw_module_t* module, char const* name,
         struct hw_device_t** device)
 {
-    (void)name;
+    if (!name || strcmp(name, LIGHT_ID_BACKLIGHT) != 0)
+        return -EINVAL;
 
     struct light_device_t *dev = malloc(sizeof(struct light_device_t));
 
