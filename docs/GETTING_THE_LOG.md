@@ -56,6 +56,10 @@ scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-a
 
 For a prepared bundle, run `scripts/capture-tulip-adb-log.sh` on the PC, then boot the
 matching image yourself with USB connected. The helper restarts the PC's ADB server,
-waits for USB serial number `tulip-diag`, and saves a new `out/tulip-adb/tulip-kernel-*.log`.
+waits for USB serial number `tulip-diag`, and prints the path of the captured
+`out/tulip-adb/tulip-kernel-*.log`. Leave it running through the countdown.
+Each new snapshot updates that file atomically. If the kernel ring buffer wraps,
+the helper starts another file and retains the earlier one. Ctrl+C ends capture
+at any time. After the first save, it retries a lost connection for 25 seconds.
 It stops its temporary session on exit. The next normal ADB command starts the usual server.
 With an already authorized ADB server, use `adb -s tulip-diag pull /run/kernel.log` directly.
