@@ -3,6 +3,9 @@
 Nothing in this repo has booted on hardware. This is the procedure for the first attempt and what each outcome would mean.
 Needs the v10 changes: patch 0005 (ramoops layout), the rewritten test init, and the new default kernel command line.
 
+If pstore produced nothing on the first attempt, `docs/GETTING_THE_LOG.md` describes the three
+routes the v11 test image adds: USB serial, an SD-card file, and a photo-friendly summary.
+
 ## Before
 - Battery above 50%, bootloader unlocked, USB cable to a PC with fastboot.
 - Keep your original stock boot.img safe (the one you uploaded). Know the fastboot key combo (Volume Down + Power).
