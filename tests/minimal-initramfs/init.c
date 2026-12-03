@@ -4,7 +4,7 @@
  * on internal eMMC. Read sysfs only, since this ramdisk has no Android ueventd.
  *
  * The phone has no serial console, so the result is kept in three places:
- *   - the screen (/dev/console and /dev/tty0), repeated for 60 seconds so it can be read or photographed
+ *   - the screen (/dev/console and /dev/tty0), repeated during the countdown so it can be read or photographed
  *   - the kernel log (/dev/kmsg), which the ramoops/pstore console buffer also captures
  *   - after the countdown the phone RESTARTS (warm reset) instead of powering off, so RAM is preserved and
  *     the normal OS that boots next can read the mainline kernel log from /sys/fs/pstore/console-ramoops-0
@@ -15,19 +15,21 @@
  *
  * Getting the log out (docs/GETTING_THE_LOG.md), three independent ways, because pstore alone did not work:
  *   1. USB serial: a CDC-ACM gadget (/dev/ttyGS0 here, /dev/ttyACM0 on a Linux PC) receives the full kernel log every 10 s.
- *   2. SD card: the log is saved as mainline-boot.log on the first partition of a card the kernel reports as type SD.
+ *   2. SD card: each snapshot is saved in a new mainline-boot*.log file on the first partition of a card the kernel reports as type SD.
  *      It never touches the internal eMMC. Build with -DNO_SD_LOG to disable.
  *   3. Screen: a summary of the last lines containing fail/error/warn/timeout/defer, easy to photograph.
  * The countdown is COUNTDOWN_SECONDS (default 180) so there is time to attach a serial terminal.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include <sys/klog.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -38,14 +40,14 @@ static void say(const char *msg)
 {
 	static const char *const sinks[] = { "/dev/kmsg", "/dev/console", "/dev/tty0" };
 	char line[512];
-	int i, fd, n;
+	int i, fd;
 
 	for (i = 0; i < 3; i++) {
 		fd = open(sinks[i], O_WRONLY | O_NOCTTY);
 		if (fd < 0)
 			continue;
-		n = snprintf(line, sizeof(line), "%s%s\n", i == 0 ? "<5>init: " : "", msg);
-		if (write(fd, line, n) < 0) { /* nothing useful to do */ }
+		snprintf(line, sizeof(line), "%s%s\n", i == 0 ? "<5>init: " : "", msg);
+		if (write(fd, line, strnlen(line, sizeof(line))) < 0) { /* nothing useful to do */ }
 		close(fd);
 	}
 }
@@ -168,7 +170,7 @@ static int write_file(const char *path, const char *val)
 		return -1;
 	n = write(fd, val, strlen(val));
 	close(fd);
-	return n < 0 ? -1 : 0;
+	return n == (ssize_t)strlen(val) ? 0 : -1;
 }
 
 /* CDC-ACM serial gadget through configfs. Returns 0 when bound to a UDC. */
@@ -179,8 +181,10 @@ static int usb_serial_up(void)
 	DIR *d;
 
 	mkdir("/sys/kernel/config", 0755);
-	if (mount("configfs", "/sys/kernel/config", "configfs", 0, NULL) < 0)
-		say("USB: configfs mount failed (maybe already mounted), continuing");
+	if (mount("configfs", "/sys/kernel/config", "configfs", 0, NULL) < 0 && errno != EBUSY) {
+		say("USB: configfs mount failed");
+		return -1;
+	}
 	if (mkdir(GADGET, 0755) < 0 && access(GADGET, F_OK) != 0) {
 		say("USB: cannot create gadget (configfs or USB_CONFIGFS missing)");
 		return -1;
@@ -222,27 +226,48 @@ static int usb_serial_up(void)
 	return 0;
 }
 
-/* Best effort: if no host has the port open, give up after about one second. */
-static void serial_write(const char *buf, size_t len)
+/* Bound the entire frame so a slow or disconnected host cannot stall PID 1. */
+static long long monotonic_ms(void)
 {
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts))
+		return -1;
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void serial_log(const char *log, size_t len)
+{
+	static const char begin[] = "\n===== KERNEL LOG BEGIN =====\n";
+	static const char end[] = "\n===== KERNEL LOG END =====\n";
+	const char *parts[] = { begin, log, end };
+	size_t sizes[] = { sizeof(begin) - 1, len, sizeof(end) - 1 };
+	long long start = monotonic_ms();
 	int fd = open("/dev/ttyGS0", O_WRONLY | O_NOCTTY | O_NONBLOCK);
-	size_t off = 0;
-	int tries = 0;
 
 	if (fd < 0)
 		return;
-	while (off < len && tries < 200) {
-		size_t chunk = len - off > 512 ? 512 : len - off;
-		ssize_t n = write(fd, buf + off, chunk);
+	for (size_t i = 0; i < 3; i++) {
+		size_t off = 0;
+		while (off < sizes[i]) {
+			long long now = monotonic_ms();
+			ssize_t n;
 
-		if (n > 0) {
-			off += (size_t)n;
-			tries = 0;
-		} else {
-			tries++;
-			usleep(5000);
+			if (start < 0 || now < 0 || now - start >= 1000)
+				goto done;
+			n = write(fd, parts[i] + off, sizes[i] - off);
+			if (n > 0) {
+				off += (size_t)n;
+			} else if (n < 0 && errno == EINTR) {
+				continue;
+			} else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+				usleep(5000);
+			} else {
+				goto done;
+			}
 		}
 	}
+done:
 	close(fd);
 }
 
@@ -334,16 +359,61 @@ static int find_sd_disk(char *disk, size_t size)
 	closedir(d);
 	return found;
 }
+/* Allocate a fresh filename even when early userspace has no wall clock. */
+static int save_snapshot(const char *directory, const char *log, size_t len,
+			 char *filename, size_t capacity)
+{
+	int dir = open(directory, O_RDONLY | O_DIRECTORY);
+	int fd = -1, error = 0;
+	size_t off = 0;
+
+	if (dir < 0)
+		return -1;
+	for (unsigned int i = 0; i <= 9999; i++) {
+		int n = i ? snprintf(filename, capacity, "mainline-boot-%04u.log", i)
+			  : snprintf(filename, capacity, "mainline-boot.log");
+		if (n < 0 || (size_t)n >= capacity) {
+			error = ENAMETOOLONG;
+			break;
+		}
+		fd = openat(dir, filename, O_WRONLY | O_CREAT | O_EXCL, 0644);
+		if (fd >= 0 || errno != EEXIST)
+			break;
+	}
+	if (fd < 0) {
+		if (!error)
+			error = errno;
+	} else {
+		while (off < len) {
+			ssize_t n = write(fd, log + off, len - off);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0) {
+				error = n < 0 ? errno : EIO;
+				break;
+			}
+			off += (size_t)n;
+		}
+		if (!error && fsync(fd))
+			error = errno;
+		if (close(fd) && !error)
+			error = errno;
+		if (error)
+			unlinkat(dir, filename, 0);
+	}
+	close(dir);
+	errno = error;
+	return error ? -1 : 0;
+}
 #endif
 
 static void save_log_to_sd(const char *log, size_t len)
 {
 #ifndef NO_SD_LOG
 	static const char *const fstypes[] = { "vfat", "exfat" };
-	char disk[32], dev[64], msg[160];
+	char disk[32], dev[64], msg[192], filename[40];
 	const char *cands[2];
 	unsigned int c, f;
-	int fd;
 
 	if (!find_sd_disk(disk, sizeof(disk))) {
 		say("SD LOG: no SD card found");
@@ -365,25 +435,17 @@ static void save_log_to_sd(const char *log, size_t len)
 		for (f = 0; f < sizeof(fstypes) / sizeof(fstypes[0]); f++) {
 			if (mount(cands[c], "/mnt", fstypes[f], MS_NOATIME, NULL) != 0)
 				continue;
-			fd = open("/mnt/mainline-boot.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-			if (fd >= 0) {
-				size_t off = 0;
-
-				while (off < len) {
-					ssize_t n = write(fd, log + off, len - off);
-
-					if (n <= 0)
-						break;
-					off += (size_t)n;
-				}
-				fsync(fd);
-				close(fd);
-				snprintf(msg, sizeof(msg), "SD LOG: saved %zu bytes to %s as mainline-boot.log", off, cands[c]);
+			int result = save_snapshot("/mnt", log, len, filename, sizeof(filename));
+			int saved_errno = errno;
+			if (umount("/mnt") < 0) {
+				say("SD LOG: card unmount failed; snapshot persistence unconfirmed");
+			} else if (result < 0) {
+				snprintf(msg, sizeof(msg), "SD LOG: save failed: %s", strerror(saved_errno));
 				say(msg);
 			} else {
-				say("SD LOG: mounted the card but could not create the file");
+				snprintf(msg, sizeof(msg), "SD LOG: saved %zu bytes to %s as %s", len, cands[c], filename);
+				say(msg);
 			}
-			umount("/mnt");
 			return;
 		}
 	}
@@ -397,7 +459,7 @@ static void save_log_to_sd(const char *log, size_t len)
 int main(void)
 {
 	char msg[96];
-	int i, usb;
+	int i, usb = -1;
 
 	mkdir("/dev", 0755);
 	mkdir("/proc", 0555);
@@ -409,7 +471,6 @@ int main(void)
 	say("MAINLINE BOOT OK - kernel reached userspace");
 	say_file("version", "/proc/version");
 	say_file("cmdline", "/proc/cmdline");
-	usb = usb_serial_up();
 
 	for (i = COUNTDOWN_SECONDS; i > 0; i--) {
 #ifdef POWER_OFF_AT_END
@@ -422,15 +483,16 @@ int main(void)
 			report_storage("/sys/class/block");
 		if (i % 10 == 0) {
 			size_t len = 0;
-			char *log = read_kernel_log(&len);
+			char *log;
+
+			if (usb < 0)
+				usb = usb_serial_up();
+			log = read_kernel_log(&len);
 
 			if (log) {
 				show_errors(log);
-				if (usb == 0) {
-					serial_write("\n===== KERNEL LOG BEGIN =====\n", 30);
-					serial_write(log, len);
-					serial_write("\n===== KERNEL LOG END =====\n", 28);
-				}
+				if (usb == 0)
+					serial_log(log, len);
 				if (i == COUNTDOWN_SECONDS - 10 || i == 10)
 					save_log_to_sd(log, len);
 				free(log);
