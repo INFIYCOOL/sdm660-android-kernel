@@ -9,6 +9,9 @@ Image.gz, that an appended DTB is present, and that its qcom,msm-id / qcom,board
 start with the expected cells. Exits non-zero on any mismatch.
 """
 import argparse
+import gzip
+import stat
+from pathlib import Path
 import struct
 import sys
 
@@ -17,7 +20,7 @@ FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
 
 
 def parse_header(data):
-    if data[:8] != b"ANDROID!":
+    if len(data) < 1632 or data[:8] != b"ANDROID!":
         sys.exit("not a boot image: missing ANDROID! magic")
     (ksize, kaddr, rsize, raddr, ssize, saddr, tags, page) = struct.unpack("<8I", data[8:40])
     dt_size, unused = struct.unpack("<2I", data[40:48])
@@ -26,9 +29,54 @@ def parse_header(data):
         sys.exit(f"implausible page size {page}")
     if page + ksize > len(data):
         sys.exit(f"kernel area runs past end of file ({ksize} B at page {page})")
-    return dict(kernel_size=ksize, kernel_addr=kaddr, ramdisk_size=rsize,
+    if dt_size != 0:
+        sys.exit(f"expected boot header v0, got {dt_size}")
+    ramdisk_offset = page + ((ksize + page - 1) // page) * page
+    if not rsize or ramdisk_offset + rsize > len(data):
+        sys.exit("missing or truncated boot ramdisk")
+    second_offset = ramdisk_offset + ((rsize + page - 1) // page) * page
+    if ssize and second_offset + ssize > len(data):
+        sys.exit("truncated second stage")
+    return dict(ramdisk_offset=ramdisk_offset, kernel_size=ksize, kernel_addr=kaddr, ramdisk_size=rsize,
                 ramdisk_addr=raddr, second_size=ssize, tags=tags, page=page,
                 header_version=dt_size, cmdline=cmdline)
+
+
+def verify_test_init(ramdisk):
+    archive = gzip.decompress(ramdisk)
+    pos = 0
+    found = False
+    while pos + 110 <= len(archive):
+        header = archive[pos:pos + 110]
+        if header[:6] != b"070701":
+            raise ValueError("invalid newc header")
+        fields = [int(header[i:i + 8], 16) for i in range(6, 110, 8)]
+        mode, size, namesize = fields[1], fields[6], fields[11]
+        name_end = pos + 110 + namesize
+        start = (name_end + 3) & ~3
+        if not namesize or start + size > len(archive) or archive[name_end - 1] != 0:
+            raise ValueError("invalid newc entry bounds")
+        name = archive[pos + 110:name_end - 1]
+        if name == b"TRAILER!!!":
+            if not found:
+                raise ValueError("test ramdisk lacks /init")
+            return
+        if name in (b"./init", b"init"):
+            elf = archive[start:start + size]
+            if found or not stat.S_ISREG(mode) or not mode & 0o111:
+                raise ValueError("invalid test init entry")
+            if len(elf) < 64 or elf[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", elf, 18)[0] != 183:
+                raise ValueError("test init must be a 64-bit ARM executable")
+            phoff = struct.unpack_from("<Q", elf, 32)[0]
+            stride, count = struct.unpack_from("<HH", elf, 54)
+            if stride < 56 or phoff + count * stride > size:
+                raise ValueError("invalid ELF program headers")
+            types = {struct.unpack_from("<I", elf, phoff + i * stride)[0] for i in range(count)}
+            if 1 not in types or 3 in types:
+                raise ValueError("test init must run without a dynamic linker")
+            found = True
+        pos = (start + size + 3) & ~3
+    raise ValueError("incomplete test ramdisk")
 
 
 def find_dtb(blob):
@@ -92,6 +140,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bootimg")
     ap.add_argument("--image")
+    ap.add_argument("--dtb", help="require exactly this DTB after Image.gz")
+    ap.add_argument("--test-init", action="store_true")
+    ap.add_argument("--exact-ids", action="store_true")
     ap.add_argument("--expect-msm-id")
     ap.add_argument("--expect-board-id")
     ap.add_argument("--expect-page", type=int)
@@ -117,12 +168,22 @@ def main():
         else:
             print(f"  kernel area starts with {a.image} ({len(image)} B) - ok")
 
-    found = find_dtb(kernel)
+    if a.test_init:
+        offset = h["ramdisk_offset"]
+        try:
+            verify_test_init(data[offset:offset + h["ramdisk_size"]])
+        except (ValueError, OSError, EOFError, struct.error) as exc:
+            errors.append(str(exc))
+    if a.dtb and (not a.image or kernel[len(image):] != Path(a.dtb).read_bytes()):
+        errors.append("expected Image.gz followed by the specified DTB")
+    found = find_dtb(kernel[len(image):] if a.image else kernel)
     if not found:
         errors.append("no appended DTB found in the kernel area")
         props = {}
     else:
         off, dtb = found
+        if a.image:
+            off += len(image)
         props = root_props(dtb)
         print(f"  appended DTB at {h['page'] + off:#x}, {len(dtb)} B")
 
@@ -143,7 +204,7 @@ def main():
         shown = " ".join(f"{v:#x}" for v in actual)
         if expect:
             want = parse_expect(expect)
-            if actual[:len(want)] != want:
+            if (actual if a.exact_ids else actual[:len(want)]) != want:
                 errors.append(f"{key} = <{shown}> does not start with "
                               f"<{' '.join(f'{v:#x}' for v in want)}>")
             else:
