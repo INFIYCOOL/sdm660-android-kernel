@@ -37,3 +37,25 @@ Photograph it. Also photograph the "STORAGE:" lines.
 ## Why pstore likely failed (unverified)
 Possible causes: the restart was a cold reset, the normal kernel does not have ramoops enabled with the same layout, the bootloader reuses that RAM, or the normal OS had no root at that moment.
 These routes avoid depending on any of that.
+
+## Tulip USB ADB log image
+
+The separately built `boot-tulip-adb.img` accepts a PC's ADB key. During the countdown,
+the diagnostic init publishes the last kernel ring-buffer snapshot in RAM every ten
+seconds. The USB daemon runs as UID 2000 inside a small filesystem containing that
+snapshot. Its only shell command is `dmesg`.
+
+To build from an existing Neutron artifact on a PC with the AArch64 GCC cross compiler:
+
+```sh
+mkdir -p -m 700 out/tulip-adb
+# Generate once; keep the private key on the PC for subsequent builds.
+test -f out/tulip-adb/adbkey || adb keygen out/tulip-adb/adbkey
+scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-adb/boot-tulip-adb.img
+```
+
+For a prepared bundle, run `scripts/capture-tulip-adb-log.sh` on the PC, then boot the
+matching image yourself with USB connected. The helper restarts the PC's ADB server,
+waits for USB serial number `tulip-diag`, and saves a new `out/tulip-adb/tulip-kernel-*.log`.
+It stops its temporary session on exit. The next normal ADB command starts the usual server.
+With an already authorized ADB server, use `adb -s tulip-diag pull /run/kernel.log` directly.

@@ -142,6 +142,11 @@ static void report_storage(const char *block_class)
 
 #define GADGET "/sys/kernel/config/usb_gadget/g1"
 
+#ifdef TULIP_DIAGNOSTIC_ADB
+int prepare_adb(void);
+void publish_adb_log(const char *log, size_t length);
+#endif
+
 /* Screen only (not /dev/kmsg), so summaries do not get appended to the kernel log they summarise. */
 static void say_screen(const char *msg)
 {
@@ -189,12 +194,21 @@ static int usb_serial_up(void)
 		say("USB: cannot create gadget (configfs or USB_CONFIGFS missing)");
 		return -1;
 	}
+#ifdef TULIP_DIAGNOSTIC_ADB
+	write_file(GADGET "/idVendor", "0x18d1");
+	write_file(GADGET "/idProduct", "0x4ee7");
+#else
 	write_file(GADGET "/idVendor", "0x1d6b");
 	write_file(GADGET "/idProduct", "0x0104");
+#endif
 	mkdir(GADGET "/strings/0x409", 0755);
 	write_file(GADGET "/strings/0x409/manufacturer", "sdm660-port");
 	write_file(GADGET "/strings/0x409/product", "SDM636 mainline test");
+#ifdef TULIP_DIAGNOSTIC_ADB
+	write_file(GADGET "/strings/0x409/serialnumber", "tulip-diag");
+#else
 	write_file(GADGET "/strings/0x409/serialnumber", "0001");
+#endif
 	mkdir(GADGET "/configs/c.1", 0755);
 	mkdir(GADGET "/configs/c.1/strings/0x409", 0755);
 	write_file(GADGET "/configs/c.1/strings/0x409/configuration", "serial");
@@ -217,10 +231,17 @@ static int usb_serial_up(void)
 		say("USB: no UDC found (dwc3 gadget did not probe)");
 		return -1;
 	}
+#ifdef TULIP_DIAGNOSTIC_ADB
+	int adb_ready = prepare_adb();
+#endif
 	if (write_file(GADGET "/UDC", udc) < 0) {
 		say("USB: binding the UDC failed");
 		return -1;
 	}
+#ifdef TULIP_DIAGNOSTIC_ADB
+	say(adb_ready ? "ADB: USB configured; use adb pull /run/kernel.log" :
+			"ADB: setup failed; USB serial available");
+#endif
 	snprintf(m, sizeof(m), "USB: serial gadget bound to %s (PC: /dev/ttyACM0 or a COM port)", udc);
 	say(m);
 	return 0;
@@ -490,6 +511,9 @@ int main(void)
 			log = read_kernel_log(&len);
 
 			if (log) {
+#ifdef TULIP_DIAGNOSTIC_ADB
+				publish_adb_log(log, len);
+#endif
 				show_errors(log);
 				if (usb == 0)
 					serial_log(log, len);
