@@ -113,7 +113,7 @@ both passed on the series merge; both now run the packed-image verification.
 | `toolchain-config.txt` | 105 | `f663c59e5f8d58b7` |
 | `boot-tulip-test.img` | 13,656,064 | `8232ee6883ec6b35` |
 | `boot-whyred-test.img` | 13,651,968 | `4b1f271fc7541040` |
-| `qemu-console.log` | 19,830 | `4716be25b99840ae` |
+| `qemu-console-v12.log` | 19,830 | `4716be25b99840ae` |
 | `SHA256SUMS` | — | full digests |
 
 ## How to test
