@@ -1,0 +1,312 @@
+[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x000f0510]
+[    0.000000] Linux version 7.2.3-sdm660+ (runner@ip-10-0-133-248) (aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP PREEMPT Thu Dec  3 10:33:05 UTC 2026
+[    0.000000] KASLR enabled
+[    0.000000] random: crng init done
+[    0.000000] Machine model: linux,dummy-virt
+[    0.000000] earlycon: pl11 at MMIO 0x0000000009000000 (options '')
+[    0.000000] printk: legacy bootconsole [pl11] enabled
+[    0.000000] efi: UEFI not found.
+[    0.000000] OF: reserved mem: Reserved memory: No reserved-memory node in the DT
+[    0.000000] cma: Reserved 32 MiB at 0x00000000bda00000
+[    0.000000] KernelAddressSanitizer initialized (generic)
+[    0.000000] psci: probing for conduit method from DT.
+[    0.000000] psci: PSCIv1.1 detected in firmware.
+[    0.000000] psci: Using standard PSCI v0.2 function IDs
+[    0.000000] psci: Trusted OS migration not required
+[    0.000000] psci: SMC Calling Convention v1.0
+[    0.000000] Zone ranges:
+[    0.000000]   DMA      [mem 0x0000000040000000-0x00000000bfffffff]
+[    0.000000]   DMA32    empty
+[    0.000000]   Normal   empty
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000040000000-0x00000000bfffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000040000000-0x00000000bfffffff]
+[    0.000000] percpu: Embedded 35 pages/cpu s102480 r8192 d32688 u143360
+[    0.000000] Detected PIPT I-cache on CPU0
+[    0.000000] CPU features: detected: Address authentication (architected QARMA5 algorithm)
+[    0.000000] CPU features: detected: Spectre-v4
+[    0.000000] CPU features: detected: Spectre-BHB
+[    0.000000] alternatives: applying boot alternatives
+[    0.000000] Kernel command line: console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rd_nit=/init
+[    0.000000] Unknown kernel command line parameters "rd_nit=/init", will be passed to user space.
+[    0.000000] printk: log buffer data + meta data: 131072 + 458752 = 589824 bytes
+[    0.000000] Dentry cache hash table entries: 262144 (order: 9, 2097152 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 131072 (order: 8, 1048576 bytes, linear)
+[    0.000000] software IO TLB: SWIOTLB bounce buffer size adjusted to 2MB
+[    0.000000] software IO TLB: area num 2.
+[    0.000000] software IO TLB: mapped [mem 0x00000000aa500000-0x00000000aa700000] (2MB)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 524288
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] stackdepot: allocating hash table via alloc_large_system_hash
+[    0.000000] stackdepot hash table entries: 1048576 (order: 12, 16777216 bytes, linear)
+[    0.000000] stackdepot: allocating space for 8192 stack pools via memblock
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+[    0.000000] ftrace: allocating 60060 entries in 240 pages
+[    0.000000] ftrace: allocated 240 pages with 4 groups
+[    0.000000] Running RCU self tests
+[    0.000000] Running RCU synchronous self tests
+[    0.000000] rcu: Preemptible hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU lockdep checking is enabled.
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=8 to nr_cpu_ids=2.
+[    0.000000] 	Trampoline variant of Tasks RCU enabled.
+[    0.000000] 	Rude variant of Tasks RCU enabled.
+[    0.000000] 	Tracing variant of Tasks RCU enabled.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+[    0.000000] Running RCU synchronous self tests
+[    0.000000] RCU Tasks: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+[    0.000000] RCU Tasks Rude: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] Root IRQ handler: gic_handle_irq
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.000000] arch_timer: cp15 timer running at 62.50MHz (virt).
+[    0.000000] clocksource: arch_sys_counter: mask: 0x1ffffffffffffff max_cycles: 0x1cd42e208c, max_idle_ns: 881590405314 ns
+[    0.000099] sched_clock: 57 bits at 63MHz, resolution 16ns, wraps every 4398046511096ns
+[    0.067641] Console: colour dummy device 80x25
+[    0.074507] Lock dependency validator: Copyright (c) 2006 Red Hat, Inc., Ingo Molnar
+[    0.075642] ... MAX_LOCKDEP_SUBCLASSES:  8
+[    0.076232] ... MAX_LOCK_DEPTH:          48
+[    0.076815] ... MAX_LOCKDEP_KEYS:        8192
+[    0.077392] ... CLASSHASH_SIZE:          4096
+[    0.077975] ... MAX_LOCKDEP_ENTRIES:     32768
+[    0.078559] ... MAX_LOCKDEP_CHAINS:      65536
+[    0.079511] ... CHAINHASH_SIZE:          32768
+[    0.080107]  memory used by lock dependency info: 6429 kB
+[    0.080716]  memory used for stack traces: 16896 kB
+[    0.081306]  per task-struct memory footprint: 1920 bytes
+[    0.087548] Calibrating delay loop (skipped), value calculated using timer frequency.. 125.00 BogoMIPS (lpj=250000)
+[    0.090283] pid_max: default: 32768 minimum: 301
+[    0.160465] Yama: becoming mindful.
+[    0.163015] SELinux:  Initializing.
+[    0.278966] LSM support for eBPF active
+[    0.317094] Mount-cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.318346] Mountpoint-cache hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.412270] VFS: Finished mounting rootfs on nullfs
+[    0.621949] Running RCU synchronous self tests
+[    0.623596] Running RCU synchronous self tests
+[    0.723956] cacheinfo: Unable to detect cache hierarchy for CPU 0
+[    0.988469] rcu: Hierarchical SRCU implementation.
+[    0.989197] rcu: 	Max phase no-delay instances is 1000.
+[    1.058396] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+[    1.352673] EFI services will not be available.
+[    1.399702] smp: Bringing up secondary CPUs ...
+[    1.528637] Detected PIPT I-cache on CPU1
+[    1.537960] CPU1: Booted secondary processor 0x0000000001 [0x000f0510]
+[    1.563014] smp: Brought up 1 node, 2 CPUs
+[    1.564290] SMP: Total of 2 processors activated.
+[    1.566948] CPU: All CPU(s) started at EL1
+[    1.567679] CPU features: detected: Branch Target Identification
+[    1.568356] CPU features: detected: 32-bit EL0 Support
+[    1.568983] CPU features: detected: ARMv8.4 Translation Table Level
+[    1.570367] CPU features: detected: Data cache clean to the PoU not required for I/D coherence
+[    1.571149] CPU features: detected: Common not Private translations
+[    1.571834] CPU features: detected: CRC32 instructions
+[    1.572440] CPU features: detected: Data independent timing control (DIT)
+[    1.573098] CPU features: detected: E0PD
+[    1.576292] CPU features: detected: Enhanced Privileged Access Never
+[    1.576993] CPU features: detected: Enhanced Virtualization Traps
+[    1.577630] CPU features: detected: Fine Grained Traps
+[    1.579456] CPU features: detected: Generic authentication (architected QARMA5 algorithm)
+[    1.580218] CPU features: detected: RCpc load-acquire (LDAPR)
+[    1.580906] CPU features: detected: 52-bit Virtual Addressing for KVM (LPA2)
+[    1.581560] CPU features: detected: LSE atomic instructions
+[    1.582219] CPU features: detected: Memory Copy and Memory Set instructions
+[    1.583411] CPU features: detected: Privileged Access Never
+[    1.584099] CPU features: detected: PMUv3
+[    1.584698] CPU features: detected: RAS Extension Support
+[    1.585453] CPU features: detected: RASv1p1 Extension Support
+[    1.586110] CPU features: detected: Random Number Generator
+[    1.586740] CPU features: detected: Speculation barrier (SB)
+[    1.587921] CPU features: detected: Stage-2 Force Write-Back
+[    1.588573] CPU features: detected: Trap EL0 IMPLEMENTATION DEFINED functionality
+[    1.589243] CPU features: detected: TLB range maintenance instructions
+[    1.589921] CPU features: detected: XNX
+[    1.590642] CPU features: detected: Scalable Matrix Extension
+[    1.591280] CPU features: detected: FA64
+[    1.592410] CPU features: detected: Speculative Store Bypassing Safe (SSBS)
+[    1.593080] CPU features: detected: Scalable Vector Extension
+[    1.626586] alternatives: applying system-wide alternatives
+[    1.655816] CPU features: detected: Hardware dirty bit management on CPU0-1
+[    1.658049] SVE: maximum available vector length 256 bytes per vector
+[    1.659438] SVE: default vector length 64 bytes per vector
+[    1.660283] SME: minimum available vector length 16 bytes per vector
+[    1.661008] SME: maximum available vector length 256 bytes per vector
+[    1.661719] SME: default vector length 32 bytes per vector
+[    1.786175] Memory: 1582844K/2097152K available (53504K kernel code, 15786K rwdata, 13244K rodata, 21568K init, 28093K bss, 471920K reserved, 32768K cma-reserved)
+[    2.000950] devtmpfs: initialized
+[    3.659511] Running RCU synchronous self tests
+[    3.666208] Running RCU synchronous self tests
+[    3.707685] Running RCU Tasks wait API self tests
+[    3.724323] Running RCU Tasks Rude wait API self tests
+[    3.725034] Running RCU Tasks Trace wait API self tests
+[    3.781324] posixtimers hash table entries: 1024 (order: 5, 73728 bytes, linear)
+[    3.790435] futex hash table entries: 512 (65536 bytes on 1 NUMA nodes, total 64 KiB, linear).
+[    3.795917] Callback from call_rcu_tasks_trace() invoked.
+[    3.834830] 2G module region forced by RANDOMIZE_MODULE_REGION_FULL
+[    3.835629] 0 pages in range for non-PLT usage
+[    3.836017] 491184 pages in range for PLT usage
+[    4.243828] 
+[    4.244798] *************************************************************
+[    4.245439] **     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **
+[    4.246102] **                                                         **
+[    4.246747] **  IOMMU DebugFS SUPPORT HAS BEEN ENABLED IN THIS KERNEL  **
+[    4.247921] **                                                         **
+[    4.248574] ** This means that this kernel is built to expose internal **
+[    4.249228] ** IOMMU data structures, which may compromise security on **
+[    4.249872] ** your system.                                            **
+[    4.250522] **                                                         **
+[    4.251167] ** If you see this message and you are not debugging the   **
+[    4.252281] ** kernel, report this immediately to your vendor!         **
+[    4.252945] **                                                         **
+[    4.253582] **     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **
+[    4.254237] *************************************************************
+[    4.302036] DMI: not present or invalid.
+[    4.346255] Callback from call_rcu_tasks() invoked.
+[    4.443921] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    4.666496] DMA: preallocated 256 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    4.685154] audit: initializing netlink subsys (disabled)
+[    4.724309] audit: type=2000 audit(4.104:1): state=initialized audit_enabled=0 res=1
+[    4.963873] thermal_sys: Registered thermal governor 'fair_share'
+[    4.964580] thermal_sys: Registered thermal governor 'bang_bang'
+[    4.965865] thermal_sys: Registered thermal governor 'step_wise'
+[    4.966550] thermal_sys: Registered thermal governor 'user_space'
+[    4.983145] cpuidle: using governor menu
+[    5.070417] NET: Registered PF_QIPCRTR protocol family
+[    5.115797] hw-breakpoint: found 6 breakpoint and 4 watchpoint registers.
+[    5.121682] ASID allocator initialised with 65536 entries
+[    5.233959] Serial: AMBA PL011 UART driver
+[    6.966248] 9000000.pl011: ttyAMA0 at MMIO 0x9000000 (irq = 13, base_baud = 0) is a PL011 rev1
+[    6.977972] printk: console [ttyAMA0] enabled
+[    6.977972] printk: console [ttyAMA0] enabled
+[    6.985448] printk: legacy bootconsole [pl11] disabled
+[    6.985448] printk: legacy bootconsole [pl11] disabled
+[    7.703482] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+[    7.704969] HugeTLB: 0 KiB vmemmap can be freed for a 1.00 GiB page
+[    7.705439] HugeTLB: registered 32.0 MiB page size, pre-allocated 0 pages
+[    7.705598] HugeTLB: 0 KiB vmemmap can be freed for a 32.0 MiB page
+[    7.705797] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    7.705947] HugeTLB: 0 KiB vmemmap can be freed for a 2.00 MiB page
+[    7.706134] HugeTLB: registered 64.0 KiB page size, pre-allocated 0 pages
+[    7.706282] HugeTLB: 0 KiB vmemmap can be freed for a 64.0 KiB page
+[    8.401603] raid6: using neon recovery algorithm
+[    8.477052] raid6: int64x1  gen()  1311 MB/s
+[    8.553588] raid6: int64x2  gen()  1740 MB/s
+[    8.630172] raid6: int64x4  gen()  1881 MB/s
+[    8.706742] raid6: int64x8  gen()  1296 MB/s
+[    8.783564] raid6: neonx1   gen()   361 MB/s
+[    8.860128] raid6: neonx2   gen()   390 MB/s
+[    8.937858] raid6: neonx4   gen()   385 MB/s
+[    9.014650] raid6: neonx8   gen()   398 MB/s
+[    9.015745] raid6: using algorithm int64x4 gen() 1881 MB/s
+[    9.090562] raid6: .... xor() 1181 MB/s, rmw enabled
+[    9.292577] iommu: Default domain type: Translated
+[    9.293269] iommu: DMA domain TLB invalidation policy: strict mode
+[    9.457072] SCSI subsystem initialized
+[    9.524555] usbcore: registered new interface driver usbfs
+[    9.547452] usbcore: registered new interface driver hub
+[    9.564640] usbcore: registered new device driver usb
+[    9.691703] pps_core: LinuxPPS API ver. 1 registered
+[    9.695769] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    9.706276] PTP clock support registered
+[   10.052421] Advanced Linux Sound Architecture Driver Initialized.
+[   10.407861] clocksource: Switched to clocksource arch_sys_counter
+[   10.679818] VFS: Disk quotas dquot_6.6.0
+[   10.689290] VFS: Dquot-cache hash table entries: 512 (4096 bytes)
+[   13.139583] NET: Registered PF_INET protocol family
+[   13.161370] IP idents hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[   13.340738] tcp_listen_portaddr_hash hash table entries: 1024 (order: 5, 73728 bytes, linear)
+[   13.350448] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[   13.362232] TCP established hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[   13.401645] TCP bind hash table entries: 16384 (order: 10, 2359296 bytes, linear)
+[   13.549469] TCP: Hash tables configured (established 16384 bind 16384)
+[   13.567553] UDP hash table entries: 1024 (order: 6, 262144 bytes, linear)
+[   13.618574] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[   13.708721] Trying to unpack rootfs image as initramfs...
+[   13.963430] Freeing initrd memory: 320K
+[   14.072617] Initialise system trusted keyrings
+[   14.107195] workingset: timestamp_bits=46 (anon: 41) max_order=19 bucket_order=0 (anon: 0)
+[   14.358837] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[   14.404785] fuse: init (API version 7.45)
+[   14.455128] SGI XFS with ACLs, security attributes, no debug enabled
+[   15.168635] cryptd: max_cpu_qlen set to 1000
+[   15.931743] async_tx: api initialized (async)
+[   15.933526] Key type asymmetric registered
+[   15.935460] Asymmetric key parser 'x509' registered
+[   15.955649] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 242)
+[   15.991059] io scheduler mq-deadline registered
+[   15.991641] io scheduler kyber registered
+[   16.006990] xor: measuring software checksum speed
+[   16.058560]    eor3            :    69 MB/sec
+[   16.064221]    32regs          :  1092 MB/sec
+[   16.068544]    8regs           :   892 MB/sec
+[   16.069018] xor: using function: 32regs (1092 MB/sec)
+[   16.575115] ledtrig-cpu: registered to indicate activity on CPUs
+[   18.104055] msm_serial: driver initialized
+[   21.660387] brd: module loaded
+[   23.618365] loop: module loaded
+[   29.073587] zram: Added device: zram0
+[   29.780826] tun: Universal TUN/TAP device driver, 1.6
+[   30.031780] usbcore: registered new interface driver usb-storage
+[   30.422838] usbcore: registered new interface driver xpad
+[   30.539451] i2c_dev: i2c /dev entries driver
+[   30.861291] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[   31.129406] hid: raw HID events driver (C) Jiri Kosina
+[   31.229342] usbcore: registered new interface driver usbhid
+[   31.230269] usbhid: USB HID core driver
+[   31.466598] hw perfevents: enabled with armv8_pmuv3 PMU driver, 7 (0,8000003f) counters available
+[   31.560910] gnss: GNSS driver registered with major 235
+[   31.708840] Mirror/redirect action on
+[   31.715306] u32 classifier
+[   31.715715]     input device check on
+[   31.716026]     Actions configured
+[   31.780302] nf_conntrack_irc: The irc conntrack helper is scheduled for removal.
+[   31.780302] Please contact the netfilter-devel mailing list if you still need this.
+[   31.783460] The pptp conntrack helper is scheduled for removal.
+[   31.783460] Please contact the netfilter-devel mailing list if you still need this.
+[   31.861408] xt_time: kernel timezone is -0000
+[   31.867668] gre: GRE over IPv4 demultiplexer driver
+[   31.868173] IPv4 over IPsec tunneling driver
+[   32.059404] Initializing XFRM netlink socket
+[   32.064979] IPsec XFRM device driver
+[   32.101066] NET: Registered PF_INET6 protocol family
+[   32.363791] Segment Routing with IPv6
+[   32.373485] In-situ OAM (IOAM) with IPv6
+[   32.390870] mip6: Mobile IPv6
+[   32.762607] NET: Registered PF_PACKET protocol family
+[   32.765333] PFKEY is deprecated and scheduled to be removed in 2027, please contact the netdev mailing list
+[   32.771007] NET: Registered PF_KEY protocol family
+[   38.861015] registered taskstats version 1
+[   38.907463] Loading compiled-in X.509 certificates
+[   39.195824] Loaded X.509 cert 'Build time autogenerated kernel key: 032d59e526f9423702ad63f8c1d2b112359980ab'
+[   51.412019] kmemleak: Kernel memory leak detector initialized (mem pool available: 15640)
+[   51.416475] kmemleak: Automatic memory scanning thread started
+[   51.468992] Key type .fscrypt registered
+[   51.469478] Key type fscrypt-provisioning registered
+[   52.486665] Btrfs loaded, zoned=no, fsverity=yes
+[   52.683351] clk: Disabling unused clocks
+[   52.685436] PM: genpd: Disabling unused power domains
+[   52.687619] ALSA device list:
+[   52.690512]   No soundcards found.
+[   57.363917] Freeing unused kernel memory: 21568K
+[   57.369134] Run /init as init process
+ANDROID-FEATURES: start
+PASS: /proc/uid_io/stats exists
+PASS: /proc/uid_cputime/show_uid_stat exists
+PASS: /proc/uid_procstat/set exists
+PASS: /proc/net/xt_quota exists (xt_quota2 initialised)
+PASS: memfd_create
+PASS: memfd ftruncate
+PASS: memfd write
+PASS: memfd seals incl. F_SEAL_FUTURE_WRITE
+PASS: memfd read back
+PASS: uid_io/stats has a line for uid 0
+PASS: create /tmp/fsync-test
+INFO: uid 0 fsync columns before=0 after=20
+PASS: fsync counter rose by at least 20 (patch 0003)
+INFO: stress for 25 s: forks exiting under several uids + concurrent proc readers/writers
+[   62.926896] platform gpio-keys: deferred probe pending: gpio-keys: failed to get gpio
+PASS: stress finished without a hang (kernel BUG/WARN/lockdep output is judged from the console log)
+ANDROID-FEATURES: OK (0 failures)
+[   84.374876] reboot: Power down

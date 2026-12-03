@@ -97,3 +97,19 @@
   to v10 (no DTS change), boot images 13,639,680 B, both PASS verify-bootimg.
 - CI: clang 47027761773 success; GCC 47027757652 run on the same commit.
 - Published v11-testing as a pre-release.
+
+## 2026-12-03 - v12: QEMU bug hunt, pinned source, three fixes
+- Merged the 5-commit series (eef3268): uid_sys_stats snapshot_lock, xt_quota2 flags,
+  QRTR built in, pinned kernel 5690ded61 with idempotent patch application, packed-image
+  verification (--dtb/--test-init/--exact-ids), Android bring-up (backlight, labels, audio,
+  fstab.logical, genfscon, transactional firmware staging).
+- Applied fixes/0006: /system/bin/sh shebang, permissive SELinux stays default (opt-in
+  TULIP_SELINUX_ENFORCING), non-zero brightness never scales to 0.
+- Added the QEMU harness (tests/qemu, configs/debug-qemu.fragment, bughunt-qemu.yml).
+- First QEMU run: empty log - the sdm660 defconfig has no PL011, so the guest was blind.
+  Added SERIAL_AMBA_PL011(_CONSOLE) + earlycon and an empty-log guard.
+- Second run: kernel clean, init 13 PASS / 0 FAIL, but judged failed on kmemleak's
+  "detector initialized" banner; narrowed the pattern to "unreferenced object"/"BUG: memory leak".
+- Build: 0 warnings, Image.gz 13,253,791 B, 688 modules, modules.tar 147,435,520 B
+  (smaller: QRTR is built in now), DTBs unchanged, boot images PASS the new checks.
+- CI: clang 47074478362 and GCC 47074472339 success.

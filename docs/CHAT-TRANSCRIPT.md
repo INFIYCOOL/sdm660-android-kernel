@@ -461,3 +461,33 @@ fallback in `make-bootimg.sh`; the output is byte-identical to what `mkbootimg` 
   started on the same commit.
 - Published `v11-testing` as a **pre-release** with the build assets, release notes,
   `GETTING_THE_LOG.md`, the branch review, and this transcript.
+
+---
+
+# Session 6 — v12 (2026-12-03)
+
+## Turn 21
+
+**User:**
+
+> NEW FILES ADDED: mainline-port-v12.zip
+
+**Assistant (summary):**
+
+- v12 is not a patch on main: it is a bug-hunt harness plus three fixes for the
+  `mainline-android-port` series (`7626956..eef3268`). Merged that series first.
+- Reviewed the series: uid_sys_stats snapshot_lock rewrite, xt_quota2 flags, QRTR built in,
+  pinned kernel source with idempotent patch application, packed-image verification, and the
+  Android bring-up commits.
+- Applied `fixes/0006`: `/system/bin/sh` shebang, permissive SELinux stays the default with
+  `TULIP_SELINUX_ENFORCING=true` to opt in, non-zero brightness never scales to 0.
+- Rebuilt the phone kernel: 0 warnings, `Image.gz` 13,253,791 B, 688 modules,
+  `modules.tar` 147,435,520 B (smaller because QRTR is built in), DTBs unchanged, both boot
+  images PASS the new `--dtb`/`--test-init`/`--exact-ids` checks.
+- Ran the QEMU harness. First run produced a 0-byte log: the sdm660 defconfig has no PL011
+  driver, so the guest was blind. Added the console and an empty-log guard. Second run was
+  clean but judged failed because `kmemleak: ... initialized` matched the `kmemleak` pattern;
+  narrowed it to real leak reports. Third run: 13 PASS, 0 FAIL, 0 kernel problems.
+- CI: clang 47074478362, GCC 47074472339, QEMU 47083880097, all success.
+- Published `v12-testing` as a **pre-release** with the build assets, the QEMU console log
+  and the docs.
