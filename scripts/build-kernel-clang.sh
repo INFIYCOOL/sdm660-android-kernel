@@ -26,7 +26,7 @@ log="$ROOT/$OUT/build-clang.log"
 {
   clang --version | head -2
   make -j"$JOBS" Image.gz modules
-  make -j"$JOBS" qcom/sdm636-xiaomi-tulip.dtb qcom/sdm636-xiaomi-whyred-tianma.dtb qcom/sdm636-xiaomi-whyred-shenchao.dtb
+  make -j"$JOBS" qcom/sdm636-xiaomi-tulip.dtb qcom/sdm636-xiaomi-tulip-shenchao.dtb qcom/sdm636-xiaomi-whyred-tianma.dtb qcom/sdm636-xiaomi-whyred-shenchao.dtb
 } 2>&1 | tee "$log"
 
 # Warnings are findings: summarise them so the source can be fixed (do not silence them).

@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Reuse an existing Neutron/GCC kernel artifact and add a PC-keyed USB diagnostic ramdisk.
 set -euo pipefail
-if [[ $# != 3 ]]; then
-    echo "Usage: $0 KERNEL_ARTIFACT_DIR ADB_PUBLIC_KEY OUTPUT.img" >&2
+if (( $# < 3 || $# > 4 )); then
+    echo "Usage: $0 KERNEL_ARTIFACT_DIR ADB_PUBLIC_KEY OUTPUT.img [tianma|shenchao]" >&2
     exit 2
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 kernel=$(realpath "$1")
 key=$(realpath "$2")
 out=$(realpath -m "$3")
+case "${4:-tianma}" in
+    tianma) dtb="$kernel/sdm636-xiaomi-tulip.dtb" ;;
+    shenchao) dtb="$kernel/sdm636-xiaomi-tulip-shenchao.dtb" ;;
+    *) echo "Unknown Tulip panel: $4" >&2; exit 2 ;;
+esac
+[[ -s $dtb ]] || { echo "Missing panel DTB: $dtb" >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
 stage=$(mktemp -d "$(dirname "$out")/.tulip-adb.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
@@ -70,9 +76,9 @@ chmod 0755 "$ramdisk/init" "$jail/bin/log-reader"
     find . -print0 | LC_ALL=C sort -z | cpio --null --quiet -o -H newc --owner=0:0 | gzip -n -9
 ) > "$stage/ramdisk.cpio.gz"
 TMPDIR="$stage" bash "$repo/scripts/make-bootimg.sh" --kernel "$kernel/Image.gz" \
-    --dtb "$kernel/sdm636-xiaomi-tulip.dtb" --ramdisk "$stage/ramdisk.cpio.gz" --out "$stage/boot.img"
+    --dtb "$dtb" --ramdisk "$stage/ramdisk.cpio.gz" --out "$stage/boot.img"
 python3 "$repo/scripts/verify-bootimg.py" "$stage/boot.img" --image "$kernel/Image.gz" \
-    --dtb "$kernel/sdm636-xiaomi-tulip.dtb" --test-init --expect-page 4096 \
+    --dtb "$dtb" --test-init --expect-page 4096 \
     --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
 mv -- "$stage/boot.img" "$out"
 sha256sum "$out"
