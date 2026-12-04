@@ -62,6 +62,18 @@ fetch() {
 fetch sdbd-arm64.tgz \
     https://github.com/openbfdev/sdbd/releases/download/nightly/sdbd-linux-aarch64.tar.gz \
     8bb8ef926706ab62bea1285757e69a10eba813fd3a16c9eb76983cf70b2b4932
+# Both the vendor A509 table and mainline request these two A530 microcode files.
+fw_base=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/e08b01ffbcfea57ec1ce97ed20f11520cc09a906
+fetch a530_pm4.fw "$fw_base/qcom/a530_pm4.fw" 6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f
+fetch a530_pfp.fw "$fw_base/qcom/a530_pfp.fw" 7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286
+fetch LICENSE.qcom "$fw_base/LICENSES/LICENSE.qcom" be904cd28cb292b80cdb6cf412ab0d9159d431671e987ad433c1f62e0988a9bc
+fetch NOTICE.qcom "$fw_base/LICENSES/NOTICE.qcom" fa43e1b9a13b341a07adca9dbe73d0f9072d7966fdfe811c01f0dd2872d7309a
+fw_dir="$ramdisk/lib/firmware/qcom"
+install -d "$fw_dir"
+install -m 0644 "$stage"/a530_{pm4,pfp}.fw "$fw_dir/"
+install -m 0644 "$stage/LICENSE.qcom" "$fw_dir/LICENSE.qcom.txt"
+install -m 0644 "$stage/NOTICE.qcom" "$fw_dir/NOTICE.qcom.txt"
+
 tar -xzOf "$stage/sdbd-arm64.tgz" ./bin/sdbd > "$jail/bin/sdbd"
 chmod 0755 "$jail/bin/sdbd"
 "${CC:-aarch64-linux-gnu-gcc}" -static -Os -DTULIP_DIAGNOSTIC_ADB -o "$ramdisk/init" \

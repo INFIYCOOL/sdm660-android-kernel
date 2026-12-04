@@ -51,6 +51,9 @@ copy_set '' mba.mbn
 copy_set '' modem.mdt 'modem.b[0-9][0-9]'
 copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
 copy_set '' a512_zap.mbn
+if [[ $dev == tulip ]]; then
+  copy_set qcom a530_pm4.fw a530_pfp.fw
+fi
 copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
 for file in wlanmdsp.mbn board-2.bin firmware-5.bin; do
   copy_set ath10k/WCN3990/hw1.0 "$file"

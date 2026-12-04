@@ -8,6 +8,7 @@ your own images. Kernel search path is /vendor/firmware (cmdline `firmware_class
 |---|---|---|---|---|
 | Modem (remoteproc_mss) | `mba.mbn`, `modem.mdt` (+ `modem.bNN`) | `firmware-name` in tulip.dts / whyred-common.dtsi | firmware_mnt/image (NON-HLOS) | verified in dts |
 | ADSP (adsp_pil) | `adsp.mdt` (+ `adsp.bNN`) | default in `qcom_q6v5_pas.c` (`adsp_resource_init`) | firmware_mnt/image | dts sets no override |
+| Tulip Adreno 509 command processor | `qcom/a530_pm4.fw`, `qcom/a530_pfp.fw` | A509 entry in mainline `a5xx_catalog.c` and Xiaomi 4.19 `adreno-gpulist.h` | vendor/firmware | The keyed diagnostic includes the linux-firmware copies and license in its ramdisk for early probe. |
 | GPU zap shader | `a512_zap.mbn` | `&adreno_gpu_zap firmware-name` | vendor/firmware | stock often has `a512_zap.mdt` + `.bNN` instead of one `.mbn`. UNVERIFIED: if only split files exist, try copying `a512_zap.mdt` to the `.mbn` name and read dmesg |
 | Venus video | `qcom/venus-4.4/venus.mdt` (+ `.bNN`) | `&venus firmware-name` | vendor/firmware/venus.* | verified in dts |
 | Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | UNVERIFIED which of the three the driver needs on this board. Stock board data (bdwlan.*) is not the same format as `board-2.bin`; ath10k firmware is also available from linux-firmware. Read dmesg |

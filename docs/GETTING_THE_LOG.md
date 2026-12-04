@@ -5,7 +5,7 @@ The init has since been cross-compiled for aarch64 (0 warnings under `-Wall -Wex
 
 ## 1. USB serial (live, most complete)
 The phone should appear on the PC as a serial device (USB id 1d6b:0104, name "SDM636 mainline test") a few seconds after the kernel starts.
-The init retries gadget setup every 10 seconds while the USB controller is starting. Each serial transfer gets up to one second. Use the most recent block with both its begin and end markers.
+The init retries gadget setup every 10 seconds while the USB controller is starting. Serial writes get up to one second. A single background sender handles the tty drain on close, so the countdown and ADB snapshots can continue. Use the most recent block with both its begin and end markers.
 
 Linux / macOS: stop ModemManager first on Linux (`sudo systemctl stop ModemManager`) or it may grab the port. Then one line:
 ```
@@ -52,6 +52,13 @@ mkdir -p -m 700 out/tulip-adb
 # Generate once; keep the private key on the PC for subsequent builds.
 test -f out/tulip-adb/adbkey || adb keygen out/tulip-adb/adbkey
 scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-adb/boot-tulip-adb.img
+```
+
+For a Tulip whose bootloader names `mdss_dsi_nt36672a_e7t_shenchao_fhdplus_video`,
+use the Shenchao DTB from the same Neutron build as the kernel:
+
+```sh
+scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-adb/boot-tulip-shenchao-adb.img shenchao
 ```
 
 For a prepared bundle, run `scripts/capture-tulip-adb-log.sh` on the PC, then boot the
