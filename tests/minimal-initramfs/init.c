@@ -75,11 +75,49 @@ static void say_file(const char *label, const char *path)
 }
 
 /* Use the card type to exclude removable SD and match children of that disk. */
+/* Identify candidate Android partitions without mounting them or replaying a
+ * journal. Retrofit logical partitions can occupy a GPT partition named system.
+ */
+static const char *partition_signature(int fd)
+{
+	unsigned char magic[4];
+
+	/* liblp keeps duplicate geometry blocks at 4096 and 8192 bytes. */
+	for (off_t pos = 4096; pos <= 8192; pos += 4096)
+		if (pread(fd, magic, 4, pos) == 4 && !memcmp(magic, "gDla", 4))
+			return "Android LP geometry";
+	if (pread(fd, magic, 4, 1024) == 4 &&
+	    !memcmp(magic, "\xe2\xe1\xf5\xe0", 4))
+		return "EROFS";
+	if (pread(fd, magic, 2, 1080) == 2 && !memcmp(magic, "\x53\xef", 2))
+		return "ext-family";
+	return "unrecognized or unreadable";
+}
+
+static void report_partition(const char *node, const char *label, int *reported)
+{
+	char path[PATH_MAX], line[384];
+	int fd;
+
+	if (*reported)
+		return;
+	snprintf(path, sizeof(path), "/dev/%s", node);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return; /* devtmpfs may still be creating the node */
+	snprintf(line, sizeof(line), "STORAGE: %s=/dev/%s signature=%s",
+		 label, node, partition_signature(fd));
+	close(fd);
+	say(line);
+	*reported = 1;
+}
+
 static void report_storage(const char *block_class)
 {
 	struct dirent *entry, *partition;
 	DIR *disks = opendir(block_class);
 	int found = 0;
+	static int reported_system, reported_vendor, reported_super;
 
 	if (!disks) {
 		say("STORAGE: block sysfs unavailable");
@@ -120,9 +158,18 @@ static void report_storage(const char *block_class)
 			if (!fp)
 				continue;
 			while (fgets(line, sizeof(line), fp)) {
-				system |= !strcmp(line, "PARTNAME=system\n");
-				vendor |= !strcmp(line, "PARTNAME=vendor\n");
-				super |= !strcmp(line, "PARTNAME=super\n");
+				if (!strcmp(line, "PARTNAME=system\n")) {
+					system = 1;
+					report_partition(name, "system", &reported_system);
+				}
+				if (!strcmp(line, "PARTNAME=vendor\n")) {
+					vendor = 1;
+					report_partition(name, "vendor", &reported_vendor);
+				}
+				if (!strcmp(line, "PARTNAME=super\n")) {
+					super = 1;
+					report_partition(name, "super", &reported_super);
+				}
 				userdata |= !strcmp(line, "PARTNAME=userdata\n");
 			}
 			fclose(fp);

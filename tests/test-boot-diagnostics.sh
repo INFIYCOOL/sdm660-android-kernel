@@ -18,6 +18,18 @@ int main(int argc, char **argv)
 	struct rlimit limit = { 2, 2 };
 
 	assert(argc == 2);
+	char backing[PATH_MAX];
+	snprintf(backing, sizeof(backing), "%s/system", argv[1]);
+	int fd = open(backing, O_CREAT | O_RDWR, 0600);
+	assert(fd >= 0);
+	assert(!strcmp(partition_signature(fd), "unrecognized or unreadable"));
+	assert(pwrite(fd, "\x53\xef", 2, 1080) == 2);
+	assert(!strcmp(partition_signature(fd), "ext-family"));
+	assert(pwrite(fd, "\xe2\xe1\xf5\xe0", 4, 1024) == 4);
+	assert(!strcmp(partition_signature(fd), "EROFS"));
+	assert(pwrite(fd, "gDla", 4, 8192) == 4);
+	assert(!strcmp(partition_signature(fd), "Android LP geometry"));
+	close(fd);
 	assert(save_snapshot(argv[1], "early", 5, first, sizeof(first)) == 0);
 	assert(save_snapshot(argv[1], "late", 4, second, sizeof(second)) == 0);
 	assert(strcmp(first, second));
