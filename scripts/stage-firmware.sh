@@ -21,12 +21,17 @@ rm -rf "$out"
 mkdir "$out"
 missing=0
 
+# Match only stock input, even when the staging destination is below ROOT.
+stock_matches() {
+  find "$ROOT" \( -path "$parent" -o -path "$work" \) -prune -o -type f -name "$1" -print0 | sort -z
+}
+
 # Match a group of files in the directory containing its header.
 copy_set() {
   local dest="$1" pattern="$2" first dir sibling
   shift 2
   local -a matches
-  find "$ROOT" \( -path "$parent" -o -path "$work" \) -prune -o -type f -name "$pattern" -print0 | sort -z > "$work/matches"
+  stock_matches "$pattern" > "$work/matches"
   if ! IFS= read -r -d '' first < "$work/matches"; then
     echo "MISSING  $pattern"
     missing=$((missing + 1))
@@ -50,7 +55,18 @@ copy_set() {
 copy_set '' mba.mbn
 copy_set '' modem.mdt 'modem.b[0-9][0-9]'
 copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
-copy_set '' a512_zap.mbn
+# Tulip vendor dumps can label the combined, signed ELF as .elf. Prefer the
+# canonical file if the dump carries both names. An MDT alone is incomplete.
+stock_matches a512_zap.mbn > "$work/zap-mbn"
+if [[ $dev == tulip && ! -s "$work/zap-mbn" ]]; then
+  stock_matches a512_zap.elf > "$work/zap-elf"
+fi
+if [[ -s "$work/zap-elf" ]]; then
+  IFS= read -r -d '' zap < "$work/zap-elf"
+  cp -- "$zap" "$out/a512_zap.mbn"
+else
+  copy_set '' a512_zap.mbn
+fi
 if [[ $dev == tulip ]]; then
   copy_set qcom a530_pm4.fw a530_pfp.fw
 fi

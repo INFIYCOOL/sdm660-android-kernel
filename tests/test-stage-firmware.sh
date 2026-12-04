@@ -54,6 +54,14 @@ done
 grep -q '^MISSING' <<<"$out" && bad "unexpected MISSING with a complete tree" || ok "no MISSING with complete tree"
 grep -q 'staged 17 files' <<<"$out" && ok "17 files staged" || { echo "$out"; bad "unexpected staged count"; }
 
+echo "run: Tulip combined ELF is staged under the DT name"
+mv "$STOCK/vendor/firmware/a512_zap.mbn" "$STOCK/vendor/firmware/a512_zap.elf"
+bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
+cmp "$VF/a512_zap.mbn" "$STOCK/vendor/firmware/a512_zap.elf"
+mk "$STOCK/vendor/firmware/a512_zap.mbn" canonical-zap
+bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
+cmp "$VF/a512_zap.mbn" "$STOCK/vendor/firmware/a512_zap.mbn"
+
 echo "run: empty tree (whyred, everything missing)"
 mkdir -p "$TMP/empty"
 ADIR2="$TMP/android2/device/generic/sdm660"
