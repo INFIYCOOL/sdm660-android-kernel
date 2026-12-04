@@ -34,6 +34,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/reboot.h>
+#include <sys/wait.h>
 #include <linux/reboot.h>
 
 static void say(const char *msg)
@@ -247,7 +248,7 @@ static int usb_serial_up(void)
 	return 0;
 }
 
-/* Bound the entire frame so a slow or disconnected host cannot stall PID 1. */
+/* Bound writes. The gadget driver may still wait for buffered bytes on close. */
 static long long monotonic_ms(void)
 {
 	struct timespec ts;
@@ -290,6 +291,22 @@ static void serial_log(const char *log, size_t len)
 	}
 done:
 	close(fd);
+}
+
+/* Only one serial dump may be in flight. gs_close can drain for 15 seconds. */
+static void start_serial_log(const char *log, size_t len)
+{
+	static pid_t writer;
+	if (writer > 0) {
+		pid_t done = waitpid(writer, NULL, WNOHANG);
+		if (!done || (done < 0 && errno != ECHILD))
+			return;
+	}
+	writer = fork();
+	if (writer == 0) {
+		serial_log(log, len);
+		_exit(0);
+	}
 }
 
 static char *read_kernel_log(size_t *len)
@@ -516,7 +533,7 @@ int main(void)
 #endif
 				show_errors(log);
 				if (usb == 0)
-					serial_log(log, len);
+					start_serial_log(log, len);
 				if (i == COUNTDOWN_SECONDS - 10 || i == 10)
 					save_log_to_sd(log, len);
 				free(log);
