@@ -1,0 +1,24 @@
+From: SDM660 port maintainers
+Subject: [PATCH] arm64: dts: qcom: match Tulip bootloader eMMC numbering
+
+LK passes a verity backing device on mmcblk0p61. The SoC aliases
+register the soldered eMMC as mmc1 and the card slot as mmc2 on
+Tulip. Number these hosts explicitly at the board level so both panel
+variants expose the internal storage at the bootloader's device index.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -14,6 +14,12 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <dt-bindings/sound/qcom,q6asm.h>
+ 
++&{/aliases} {
++	/delete-property/ mmc2;
++	mmc0 = &sdhc_1;
++	mmc1 = &sdhc_2;
++};
++
+ /delete-node/ &zap_shader_region;
+ 
+ / {
