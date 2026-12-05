@@ -37,10 +37,12 @@ dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek=1 conv=notrunc status=n
 dd if="$work/vendor.ext4" of="$work/disk.img" bs=1M seek=25 conv=notrunc status=none
 log="$out/android-first-stage.log"
 status=0
+# Android 16 classifies a UUID-selected boot disk by its MMC, NVMe or SCSI
+# ancestor. Give the test disk a SCSI ancestor so init creates by-name links.
 timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-reboot \
     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
-    -device virtio-blk-device,drive=system \
+    -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
     -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid" \
     > "$log" 2>&1 || status=$?
 tail -40 "$log"

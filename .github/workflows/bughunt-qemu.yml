@@ -34,7 +34,7 @@ jobs:
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
           if [[ "${{ inputs.android_first_stage }}" == true ]]; then
-            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable VIRTIO_BLK
+            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD
           fi
           make olddefconfig
           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
