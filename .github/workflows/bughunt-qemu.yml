@@ -29,7 +29,9 @@ jobs:
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
           make olddefconfig
-          grep -E '^CONFIG_(KASAN|PROVE_LOCKING|DEBUG_ATOMIC_SLEEP|UID_SYS_STATS|NETFILTER_XT_MATCH_QUOTA2)=y' .config
+          for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
+            grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
+          done
           make -j"$(nproc)" Image
 
       - name: Build the QEMU test init

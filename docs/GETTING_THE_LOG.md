@@ -5,7 +5,7 @@ The init has since been cross-compiled for aarch64 (0 warnings under `-Wall -Wex
 
 ## 1. USB serial (live, most complete)
 The phone should appear on the PC as a serial device (USB id 1d6b:0104, name "SDM636 mainline test") a few seconds after the kernel starts.
-The full kernel log is sent every 10 seconds for 180 seconds, so start your capture any time during that window.
+The init retries gadget setup every 10 seconds while the USB controller is starting. Serial writes get up to one second. A single background sender handles the tty drain on close, so the countdown and ADB snapshots can continue. Use the most recent block with both its begin and end markers.
 
 Linux / macOS: stop ModemManager first on Linux (`sudo systemctl stop ModemManager`) or it may grab the port. Then one line:
 ```
@@ -21,7 +21,7 @@ $p=[System.IO.Ports.SerialPort]::new('COM5',115200); $p.Open(); while($true){ $p
 The file contains repeated dumps between "KERNEL LOG BEGIN" and "KERNEL LOG END". The last complete block is the one to send.
 
 ## 2. SD card (no PC needed)
-If an SD card is inserted, the init saves the log as `mainline-boot.log` in the root of its first partition (vfat or exfat), once about 10 s into the countdown and once near the end.
+With a writable FAT or exFAT card inserted, the init writes two snapshots, one early in the countdown and one near the end. It tries the first partition, then the whole card for a partitionless filesystem. Each snapshot gets a new filename in the root directory. The first available name is `mainline-boot.log`, followed by `mainline-boot-0001.log`, `mainline-boot-0002.log`, and so on. The screen reports the filename after the write and unmount succeed.
 It only uses a disk the kernel reports as type SD, never the internal eMMC. If you do not want anything written to your card, build the init with `-DNO_SD_LOG` or leave the card out.
 
 ## 3. Screen
@@ -30,10 +30,43 @@ Photograph it. Also photograph the "STORAGE:" lines.
 
 ## What the outcome means
 - "USB: serial gadget bound to ..." on screen, but no device on the PC: the cable or the PC port, or the dwc3 peripheral did not attach (the tulip dts sets dr_mode = peripheral with no extcon, which is untested).
-- "USB: no UDC found": dwc3 did not probe as a gadget; that itself is a useful finding.
+- "USB: no UDC found" means no peripheral controller was visible at that check. A later bind message records a delayed probe.
 - "SD LOG: saved N bytes": route 2 worked; read the file on a PC.
 - "SD LOG: no SD card found": the kernel did not see the card (or none is inserted).
 
 ## Why pstore likely failed (unverified)
 Possible causes: the restart was a cold reset, the normal kernel does not have ramoops enabled with the same layout, the bootloader reuses that RAM, or the normal OS had no root at that moment.
 These routes avoid depending on any of that.
+
+## Tulip USB ADB log image
+
+The separately built `boot-tulip-adb.img` accepts a PC's ADB key. During the countdown,
+the diagnostic init publishes the last kernel ring-buffer snapshot in RAM every ten
+seconds. The USB daemon runs as UID 2000 inside a small filesystem containing that
+snapshot. Its only shell command is `dmesg`.
+
+To build from an existing Neutron artifact on a PC with the AArch64 GCC cross compiler:
+
+```sh
+mkdir -p -m 700 out/tulip-adb
+# Generate once; keep the private key on the PC for subsequent builds.
+test -f out/tulip-adb/adbkey || adb keygen out/tulip-adb/adbkey
+scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-adb/boot-tulip-adb.img
+```
+
+For a Tulip whose bootloader names `mdss_dsi_nt36672a_e7t_shenchao_fhdplus_video`,
+use the Shenchao DTB from the same Neutron build as the kernel:
+
+```sh
+scripts/make-tulip-adb-image.sh out-neutron out/tulip-adb/adbkey.pub out/tulip-adb/boot-tulip-shenchao-adb.img shenchao
+```
+
+For a prepared bundle, run `scripts/capture-tulip-adb-log.sh` on the PC, then boot the
+matching image yourself with USB connected. The helper restarts the PC's ADB server,
+waits for USB serial number `tulip-diag`, and prints the path of the captured
+`out/tulip-adb/tulip-kernel-*.log`. Leave it running through the countdown.
+Each new snapshot updates that file atomically. If the kernel ring buffer wraps,
+the helper starts another file and retains the earlier one. Ctrl+C ends capture
+at any time. After the first save, it retries a lost connection for 25 seconds.
+It stops its temporary session on exit. The next normal ADB command starts the usual server.
+With an already authorized ADB server, use `adb -s tulip-diag pull /run/kernel.log` directly.
