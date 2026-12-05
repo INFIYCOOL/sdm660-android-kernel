@@ -48,6 +48,9 @@ docs/RELEASE-NOTES-v9-testing.md  notes for the v9-testing pre-release (first Ne
 docs/RELEASE-NOTES-v10-testing.md notes for the v10-testing pre-release (pstore-readable boot test)
 docs/RELEASE-NOTES-v11-testing.md notes for the v11-testing pre-release (USB serial / SD / screen log routes)
 docs/RELEASE-NOTES-v12-testing.md notes for the v12-testing pre-release (QEMU bug hunt, pinned source)
+docs/RELEASE-NOTES-v14-testing.md notes for the v14-testing pre-release (Linux 7.3.6, Shenchao panel)
+docs/FIRST_KERNEL_LOG_ANALYSIS.md what the first real phone logs show
+docs/UPSTREAM_7.3.md the 7.3 move and what broke
 docs/BUG_HUNT.md how the harness works and what static review already found
 docs/SESSION-NOTES.md        what was done, how, and what broke
 docs/CHAT-TRANSCRIPT.md      condensed transcript of the working session

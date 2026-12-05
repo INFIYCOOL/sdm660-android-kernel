@@ -113,3 +113,17 @@
 - Build: 0 warnings, Image.gz 13,253,791 B, 688 modules, modules.tar 147,435,520 B
   (smaller: QRTR is built in now), DTBs unchanged, boot images PASS the new checks.
 - CI: clang 47074478362 and GCC 47074472339 success.
+
+## 2026-12-05 - v14: Linux 7.3.6 and the Shenchao panel
+- The phone booted v12 (7.2.3): userspace at 1.9 s, eMMC HS400, DPU/DSI/GPU, USB ADB. Logs show
+  mdss_mdp.panel=nt36672a_e7t_shenchao -> the unit is Shenchao, v12 shipped Tianma init.
+- Merged 680047d..84779d0 (ADB diagnostic image, Shenchao panel 0007, DPU initial rate 0006,
+  eMMC numbering 0008, bounded USB transfers, QEMU hardening).
+- Moved the base to sdm660-7.3.y 0118400a (Linux 7.3.6); 0002 rebased for drivers/misc/issei;
+  scripts/check-series.sh verifies all 8 patches in ~30 s.
+- 7.3 config fallout: QCE is BROKEN, GSBI needs ARM (both unselectable on arm64);
+  CRYPTO_DEV_QCOM_RNG -> HW_RANDOM_QCOM=m; haptics module is qcom-pmi8998-haptics.
+- Build: 0 warnings, Image.gz 13,826,748 B, 801 modules, modules.tar 159,498,240 B,
+  3 boot images incl. boot-tulip-shenchao-test.img, all PASS the packed-image checks.
+- CI on 7.3.6: clang 47475770597, GCC 47475767830, QEMU 47475736111 all green; QEMU 19 PASS.
+- Release v14-testing (pre-release).
