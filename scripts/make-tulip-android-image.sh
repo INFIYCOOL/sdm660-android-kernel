@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Use Google's AOSP API 36 r02 ARM64 generic first-stage init on Tulip.
+set -euo pipefail
+if (( $# < 4 || $# > 5 )); then
+    echo "Usage: $0 KERNEL_DIR SDK_RAMDISK.img OUTPUT.img physical|logical [LP_METADATA_PARTITION]" >&2
+    exit 2
+fi
+repo=$(cd "$(dirname "$0")/.." && pwd)
+kernel=$(realpath "$1")
+sdk=$(realpath "$2")
+out=$(realpath -m "$3")
+device="$repo/android/device/generic/sdm660/tulip"
+cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5 rdinit=/init"
+cmdline+=" androidboot.hardware=tulip androidboot.boot_devices=soc@0/c0c4000.mmc"
+case "$4:$#" in
+    physical:4) fstab="$device/fstab.ramdisk" ;;
+    logical:5)
+        [[ $5 =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid LP metadata partition name" >&2; exit 2; }
+        fstab="$device/fstab.logical"
+        cmdline+=" androidboot.super_partition=$5" ;;
+    *) echo "Use physical, or logical followed by the partition containing LP metadata." >&2; exit 2 ;;
+esac
+fstab=$(realpath "${TULIP_FSTAB:-$fstab}")
+mkdir -p "$(dirname "$out")"
+stage=$(mktemp -d "$(dirname "$out")/.android-boot.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+printf '%s  %s\n' 216cc9bc4f4ade4a1b300b6d79e6907f07517d61d131b91dac2bad70854f901c "$sdk" | sha256sum -c -
+lz4 -dc "$sdk" > "$stage/sdk.cpio"
+# The SDK ramdisk concatenates generic and emulator-specific archives. libarchive
+# reads up to the first trailer, preserving Android's /init and /dev nodes.
+root="$stage/board"
+mkdir -p "$root/first_stage_ramdisk"
+install -m 0644 "$fstab" "$root/first_stage_ramdisk/fstab.tulip"
+source "$repo/scripts/tulip-firmware.sh"
+stage_tulip_gpu_firmware "$stage" "$root"
+bsdtar --format=newc --uid 0 --gid 0 -cf "$stage/ramdisk.cpio" "@$stage/sdk.cpio" \
+    -C "$root" first_stage_ramdisk lib
+bsdtar -xOf "$stage/ramdisk.cpio" init | sha256sum | grep -q '^791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b '
+bsdtar -tf "$stage/ramdisk.cpio" > "$stage/entries"
+if grep -Eq 'ranchu|^lib/modules(/|$)' "$stage/entries"; then
+    echo "Unexpected emulator contents in Tulip ramdisk" >&2; exit 1
+fi
+gzip -n -9 < "$stage/ramdisk.cpio" > "$stage/ramdisk.gz"
+dtb="$kernel/sdm636-xiaomi-tulip-shenchao.dtb"
+TMPDIR="$stage" CMDLINE="$cmdline" bash "$repo/scripts/make-bootimg.sh" \
+    --kernel "$kernel/Image.gz" --dtb "$dtb" --ramdisk "$stage/ramdisk.gz" --out "$stage/boot.img"
+python3 "$repo/scripts/verify-bootimg.py" "$stage/boot.img" --image "$kernel/Image.gz" \
+    --dtb "$dtb" --test-init --expect-page 4096 --exact-ids \
+    --expect-msm-id '0x159 0' --expect-board-id '0x40008 0'
+mv "$stage/boot.img" "$out"
+sha256sum "$out"
