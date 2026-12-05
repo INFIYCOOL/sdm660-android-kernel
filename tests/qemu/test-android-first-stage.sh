@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Test the actual Tulip physical-layout ramdisk on a virtual GPT disk.
+# Test the actual Tulip Android ramdisk on a virtual GPT disk.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 kernel=$(realpath "${1:?QEMU-capable ARM64 kernel Image}")
 img=$(realpath "${2:?Tulip first-stage boot.img}")
 out=$(realpath -m "${3:?new test output directory}")
+layout=${4:-physical}
 mkdir -p "$out"
 work=$(mktemp -d "$out/fixture.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -20,21 +21,40 @@ PY
 mkdir -p "$work/system"/{dev,sys,proc,mnt,metadata,debug_ramdisk,second_stage_resources,vendor,system/bin} "$work/vendor"
 touch "$work/vendor/qemu-vendor-marker"
 "${CC:-aarch64-linux-gnu-gcc}" -static -Os -o "$work/system/system/bin/init" "$repo/tests/qemu/first-stage-handoff.c"
-for part in system vendor; do
-    truncate -s 24M "$work/$part.ext4"
-    mkfs.ext4 -q -F -d "$work/$part" "$work/$part.ext4"
-done
-truncate -s 52M "$work/disk.img"
+truncate -s 24M "$work/system.ext4"
+mkfs.ext4 -q -F -d "$work/system" "$work/system.ext4"
 uuid=01020304-0506-0708-090a-0b0c0d0e0f10
-sfdisk "$work/disk.img" <<TABLE
+boot_args="androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid"
+case "$layout" in
+    physical)
+        truncate -s 24M "$work/vendor.fs"
+        mkfs.ext4 -q -F -d "$work/vendor" "$work/vendor.fs"
+        truncate -s 52M "$work/disk.img"
+        sfdisk "$work/disk.img" <<TABLE
 label: gpt
 unit: sectors
 
 start=2048, size=49152, name=system, uuid=$uuid
 start=51200, size=49152, name=vendor
 TABLE
-dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
-dd if="$work/vendor.ext4" of="$work/disk.img" bs=1M seek=25 conv=notrunc status=none
+        system_offset=1; vendor_offset=25 ;;
+    logical-system)
+        mkfs.erofs "$work/vendor.fs" "$work/vendor"
+        truncate -s 56M "$work/disk.img"
+        sfdisk "$work/disk.img" <<TABLE
+label: gpt
+unit: sectors
+
+start=2048, size=106496, name=system, uuid=$uuid
+TABLE
+        # LP geometry and two read-only linear extents inside GPT's system.
+        gzip -dc "$repo/tests/qemu/lp-metadata.gz" | dd of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
+        system_offset=2; vendor_offset=26
+        boot_args+=" androidboot.super_partition=system" ;;
+    *) echo "Unknown test layout: $layout" >&2; exit 2 ;;
+esac
+dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek="$system_offset" conv=notrunc status=none
+dd if="$work/vendor.fs" of="$work/disk.img" bs=1M seek="$vendor_offset" conv=notrunc status=none
 log="$out/android-first-stage.log"
 status=0
 # Android 16 classifies a UUID-selected boot disk by its MMC, NVMe or SCSI
@@ -43,7 +63,7 @@ timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-
     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
     -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init $boot_args" \
     > "$log" 2>&1 || status=$?
 tail -40 "$log"
 test "$status" = 0

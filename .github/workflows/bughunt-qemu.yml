@@ -56,14 +56,16 @@ jobs:
         if: inputs.android_first_stage
         run: |
           set -euo pipefail
-          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs
+          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs erofs-utils
           cd out-qemu
           curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o sdk.zip
           unzip -p sdk.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
           rm sdk.zip
           cd ..
           bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
-          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu/physical
+          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
 
       - uses: actions/upload-artifact@v4
         if: always()
