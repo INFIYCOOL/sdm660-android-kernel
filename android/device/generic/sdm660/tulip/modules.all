@@ -14,7 +14,7 @@ qcom-spmi-adc5
 qcom-vadc-common
 pmi8998_fg
 qcom-spmi-rradc
-qcom-spmi-haptics
+qcom-pmi8998-haptics
 leds-qcom-lpg
 led-class-multicolor
 snd-soc-msm8916-analog

@@ -1,10 +1,11 @@
 diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 7364931da..dd5d6866b 100644
 --- a/drivers/misc/Kconfig
 +++ b/drivers/misc/Kconfig
-@@ -651,4 +651,13 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
- source "drivers/misc/keba/Kconfig"
+@@ -586,4 +586,13 @@ source "drivers/misc/keba/Kconfig"
  source "drivers/misc/amd-sbi/Kconfig"
  source "drivers/misc/rp1/Kconfig"
+ source "drivers/misc/issei/Kconfig"
 +config UID_SYS_STATS
 +	bool "Per-UID statistics"
 +	depends on TRACEPOINTS && PROC_FS && TASK_XACCT && TASK_IO_ACCOUNTING
@@ -16,13 +17,13 @@ diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
 +
  endmenu
 diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
-index fed47c767..6b7b09377 100644
+index e8d8d5d88..01d4a590d 100644
 --- a/drivers/misc/Makefile
 +++ b/drivers/misc/Makefile
-@@ -74,3 +74,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
- obj-y				+= keba/
+@@ -71,3 +71,4 @@ obj-y				+= keba/
  obj-y				+= amd-sbi/
  obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
 +obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
 new file mode 100644

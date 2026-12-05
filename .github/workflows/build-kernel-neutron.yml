@@ -43,6 +43,8 @@ jobs:
           (cd out-neutron/initramfs && find . | cpio -o -H newc | gzip -9) > out-neutron/initramfs.cpio.gz
           bash scripts/make-bootimg.sh --kernel out-neutron/Image.gz --dtb out-neutron/sdm636-xiaomi-tulip.dtb \
             --ramdisk out-neutron/initramfs.cpio.gz --out out-neutron/boot-tulip-test.img
+          bash scripts/make-bootimg.sh --kernel out-neutron/Image.gz --dtb out-neutron/sdm636-xiaomi-tulip-shenchao.dtb \
+            --ramdisk out-neutron/initramfs.cpio.gz --out out-neutron/boot-tulip-shenchao-test.img
           bash scripts/make-bootimg.sh --kernel out-neutron/Image.gz --dtb out-neutron/sdm636-xiaomi-whyred-tianma.dtb \
             --ramdisk out-neutron/initramfs.cpio.gz --out out-neutron/boot-whyred-test.img
 
@@ -56,6 +58,7 @@ jobs:
           grep -Fx CONFIG_QRTR=y out-neutron/sdm660_android_defconfig.built
           grep -Fx CONFIG_QRTR_SMD=y out-neutron/sdm660_android_defconfig.built
           python3 scripts/verify-bootimg.py out-neutron/boot-tulip-test.img --image out-neutron/Image.gz --dtb dtbs/sdm636-xiaomi-tulip.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
+          python3 scripts/verify-bootimg.py out-neutron/boot-tulip-shenchao-test.img --image out-neutron/Image.gz --dtb dtbs/sdm636-xiaomi-tulip-shenchao.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
 
       - name: Checksums
         run: cd out-neutron && sha256sum Image.gz Image.gz-dtb-tulip *.dtb modules.tar sdm660_android_defconfig.built boot-*-test.img > SHA256SUMS

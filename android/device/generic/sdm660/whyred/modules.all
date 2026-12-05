@@ -35,7 +35,7 @@ q6core
 q6routing
 qcom-rng
 qcom-spmi-adc5
-qcom-spmi-haptics
+qcom-pmi8998-haptics
 qcom-spmi-rradc
 qcom-spmi-temp-alarm
 qcom-vadc-common

@@ -1,0 +1,49 @@
+diff --git a/patches/0002-misc-add-uid_sys_stats.patch b/patches/0002-misc-add-uid_sys_stats.patch
+index 59e64c6..9f50e65 100644
+--- a/patches/0002-misc-add-uid_sys_stats.patch
++++ b/patches/0002-misc-add-uid_sys_stats.patch
+@@ -1,10 +1,11 @@
+ diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
++index 7364931da..dd5d6866b 100644
+ --- a/drivers/misc/Kconfig
+ +++ b/drivers/misc/Kconfig
+-@@ -651,4 +651,13 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
+- source "drivers/misc/keba/Kconfig"
++@@ -586,4 +586,13 @@ source "drivers/misc/keba/Kconfig"
+  source "drivers/misc/amd-sbi/Kconfig"
+  source "drivers/misc/rp1/Kconfig"
++ source "drivers/misc/issei/Kconfig"
+ +config UID_SYS_STATS
+ +	bool "Per-UID statistics"
+ +	depends on TRACEPOINTS && PROC_FS && TASK_XACCT && TASK_IO_ACCOUNTING
+@@ -16,13 +17,13 @@ diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+ +
+  endmenu
+ diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+-index fed47c767..6b7b09377 100644
++index e8d8d5d88..01d4a590d 100644
+ --- a/drivers/misc/Makefile
+ +++ b/drivers/misc/Makefile
+-@@ -74,3 +74,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+- obj-y				+= keba/
++@@ -71,3 +71,4 @@ obj-y				+= keba/
+  obj-y				+= amd-sbi/
+  obj-$(CONFIG_MISC_RP1)		+= rp1/
++ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ +obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+ diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
+ new file mode 100644
+diff --git a/scripts/prepare-kernel.sh b/scripts/prepare-kernel.sh
+index 829e6cb..4be7862 100755
+--- a/scripts/prepare-kernel.sh
++++ b/scripts/prepare-kernel.sh
+@@ -3,7 +3,8 @@
+ set -euo pipefail
+ root="$(cd "$(dirname "$0")/.." && pwd)"
+ kdir="${1:?kernel directory}"
+-revision=5690ded6161e97967f9a5c23cc22a93e022c3c62
++# sdm660-7.3.y (Linux 7.3.6). The previous base, qcom-sdm660-7.2.y at 5690ded61 (7.2.3), needs the patches of the 7.2 series.
++revision=0118400a8373373d698f86f4a123f190d423a7ca
+ if [[ ! -e "$kdir/.git" ]]; then
+   mkdir -p "$kdir"
+   if [[ -n "$(ls -A "$kdir")" ]]; then

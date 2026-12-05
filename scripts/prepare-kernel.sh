@@ -3,7 +3,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 kdir="${1:?kernel directory}"
-revision=5690ded6161e97967f9a5c23cc22a93e022c3c62
+# sdm660-7.3.y (Linux 7.3.6). The previous base, qcom-sdm660-7.2.y at 5690ded61 (7.2.3), needs the patches of the 7.2 series.
+revision=0118400a8373373d698f86f4a123f190d423a7ca
 if [[ ! -e "$kdir/.git" ]]; then
   mkdir -p "$kdir"
   if [[ -n "$(ls -A "$kdir")" ]]; then

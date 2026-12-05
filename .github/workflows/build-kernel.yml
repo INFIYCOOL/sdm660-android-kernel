@@ -41,6 +41,7 @@ jobs:
           make sdm660_android_defconfig
           make -j"$(nproc)" Image.gz modules
           make -j"$(nproc)" qcom/sdm636-xiaomi-tulip.dtb \
+                            qcom/sdm636-xiaomi-tulip-shenchao.dtb \
                             qcom/sdm636-xiaomi-whyred-tianma.dtb \
                             qcom/sdm636-xiaomi-whyred-shenchao.dtb
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -90,6 +91,9 @@ jobs:
             --dtb out/sdm636-xiaomi-tulip.dtb --ramdisk out/initramfs.cpio.gz \
             --out out/boot-tulip-test.img
           bash scripts/make-bootimg.sh --kernel out/Image.gz \
+            --dtb out/sdm636-xiaomi-tulip-shenchao.dtb --ramdisk out/initramfs.cpio.gz \
+            --out out/boot-tulip-shenchao-test.img
+          bash scripts/make-bootimg.sh --kernel out/Image.gz \
             --dtb out/sdm636-xiaomi-whyred-tianma.dtb --ramdisk out/initramfs.cpio.gz \
             --out out/boot-whyred-test.img
 
@@ -98,6 +102,7 @@ jobs:
           grep -Fx CONFIG_QRTR=y out/sdm660_android_defconfig.built
           grep -Fx CONFIG_QRTR_SMD=y out/sdm660_android_defconfig.built
           python3 scripts/verify-bootimg.py out/boot-tulip-test.img --image out/Image.gz --dtb dtbs/sdm636-xiaomi-tulip.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
+          python3 scripts/verify-bootimg.py out/boot-tulip-shenchao-test.img --image out/Image.gz --dtb dtbs/sdm636-xiaomi-tulip-shenchao.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
 
       - name: Checksums
         run: cd out && sha256sum Image.gz Image.gz-dtb-tulip *.dtb modules.tar sdm660_android_defconfig.built boot-*-test.img > SHA256SUMS
