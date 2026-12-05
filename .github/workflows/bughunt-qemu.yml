@@ -4,6 +4,11 @@ name: bughunt-qemu
 # Catches the class of bug that static review missed once already (sleeping allocation in an atomic tracepoint probe).
 on:
   workflow_dispatch:
+    inputs:
+      android_first_stage:
+        description: "Also exercise AOSP first-stage mounts with a virtual GPT disk"
+        type: boolean
+        default: false
 
 jobs:
   qemu:
@@ -28,6 +33,9 @@ jobs:
           cd linux
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
+          if [[ "${{ inputs.android_first_stage }}" == true ]]; then
+            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable VIRTIO_BLK
+          fi
           make olddefconfig
           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
@@ -43,6 +51,19 @@ jobs:
 
       - name: Run in QEMU and judge the console log
         run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log
+
+      - name: Check AOSP init mounts system and vendor and switches root
+        if: inputs.android_first_stage
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs
+          cd out-qemu
+          curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o sdk.zip
+          unzip -p sdk.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
+          rm sdk.zip
+          cd ..
+          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu
 
       - uses: actions/upload-artifact@v4
         if: always()
