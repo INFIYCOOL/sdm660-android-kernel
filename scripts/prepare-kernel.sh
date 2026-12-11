@@ -22,9 +22,37 @@ if [[ "$(git -C "$kdir" rev-parse HEAD)" != "$revision" ]]; then
   echo "Use a fresh kernel directory or check out $revision in $kdir." >&2
   exit 1
 fi
-for patch in "$root"/patches/[0-9][0-9][0-9][0-9]-*.patch; do
-  if git -C "$kdir" apply --reverse --check "$patch" 2>/dev/null; then
-    continue
-  fi
-  git -C "$kdir" apply "$patch"
+# Later patches may edit files created by earlier ones. Inspect them in reverse
+# order on a private index so a second preparation also recognizes stacked edits.
+patches=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
+work=$(mktemp -d "$(git -C "$kdir" rev-parse --absolute-git-dir)/port-prepare.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+export GIT_INDEX_FILE="$work/index"
+git -C "$kdir" read-tree --empty
+git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"
+files=()
+while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    path=${path#*$'\t'}
+    if [[ -e "$kdir/$path" || -L "$kdir/$path" ]]; then
+        files+=("$path")
+    fi
+done < "$work/numstat"
+if (( ${#files[@]} )); then
+    git -C "$kdir" update-index --add -- "${files[@]}"
+fi
+before=$(git -C "$kdir" write-tree)
+missing=()
+for ((i=${#patches[@]}-1; i>=0; i--)); do
+    if ! git -C "$kdir" apply --cached --reverse "${patches[i]}" 2>/dev/null; then
+        missing+=("${patches[i]}")
+    fi
 done
+git -C "$kdir" read-tree "$before"
+for ((i=${#missing[@]}-1; i>=0; i--)); do
+    git -C "$kdir" apply --cached "${missing[i]}"
+done
+git -C "$kdir" diff --cached --binary "$before" > "$work/changes"
+if [[ -s "$work/changes" ]]; then
+    git -C "$kdir" apply "$work/changes"
+fi

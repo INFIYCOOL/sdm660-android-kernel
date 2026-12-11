@@ -25,6 +25,8 @@ jobs:
 
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
+      - name: Check Android quota2 revision 3 accounting
+        run: python3 tests/test-quota2-accounting.py linux/net/netfilter/xt_quota2.c
 
       - name: Set up Neutron Clang
         env:
