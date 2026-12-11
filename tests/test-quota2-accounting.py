@@ -82,7 +82,12 @@ if args.reference:
 program += cases + (compare if args.reference else "") + "return 0; }"
 with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "check"
-    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-sign-compare",
-                    "-x", "c", "-", "-o", binary], input=program, text=True, check=True)
+    flags = ["-std=c11", "-Wall", "-Wextra"]
+    # ACK compares an int packet charge with a u64 quota. Preserve its source
+    # and show its warning in optional comparisons. The port builds warning-free.
+    if not args.reference:
+        flags.append("-Werror")
+    subprocess.run(["cc", *flags, "-x", "c", "-", "-o", binary],
+                   input=program, text=True, check=True)
     subprocess.run([binary], check=True)
 print("Quota2 accounting checks passed")
