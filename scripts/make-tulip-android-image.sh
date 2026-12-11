@@ -11,6 +11,8 @@ sdk=$(realpath "$2")
 out=$(realpath -m "$3")
 device="$repo/android/device/generic/sdm660/tulip"
 cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5 rdinit=/init"
+# Direct firmware requests after the vendor mount use the same path as the Android product.
+cmdline+=" firmware_class.path=/vendor/firmware/"
 cmdline+=" androidboot.hardware=tulip androidboot.boot_devices=soc@0/c0c4000.mmc"
 case "$4:$#" in
     physical:4) fstab="$device/fstab.ramdisk" ;;
