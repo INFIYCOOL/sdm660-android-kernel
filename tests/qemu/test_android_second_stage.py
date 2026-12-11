@@ -41,6 +41,12 @@ class ConsoleEvidence(unittest.TestCase):
             self.assertFalse(runner["judge"](log)[0])
         self.assertTrue(runner["judge"]([*mounts, self.entry])[0])
 
+    def test_ratelimited_mounts_report_entry_but_fail_mount_verification(self):
+        lines = [l for l in self.mounts() if "target=/vendor" not in l]
+        passed, detail = runner["judge"]([*lines, self.entry])
+        self.assertFalse(passed)
+        self.assertIn("second-stage entry=True", detail)
+
     def test_wrong_mapper_cannot_satisfy_a_mount(self):
         log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]
         self.assertFalse(runner["judge"]([*log, self.entry])[0])
@@ -61,6 +67,12 @@ class ConsoleEvidence(unittest.TestCase):
 
 
 class PartitionMetadata(unittest.TestCase):
+    def test_mixed_metadata_has_only_system_inside_the_first_gpt_partition(self):
+        metadata = gzip.decompress((HERE / "lp-metadata-mixed.gz").read_bytes())
+        disk = io.BytesIO(bytes(MIB) + metadata)
+        self.assertEqual(runner["linear_extents"](disk, MIB, 26 * MIB),
+                         {"system": (2 * MIB, 24 * MIB)})
+
     def test_real_lpmake_fixture_with_disk_offset(self):
         fixture = gzip.decompress((HERE / "lp-metadata.gz").read_bytes())
         disk = io.BytesIO(bytes(MIB) + fixture)

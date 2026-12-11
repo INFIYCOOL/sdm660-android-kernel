@@ -51,6 +51,20 @@ TABLE
         gzip -dc "$repo/tests/qemu/lp-metadata.gz" | dd of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
         system_offset=2; vendor_offset=26
         boot_args+=" androidboot.super_partition=system" ;;
+    mixed)
+        truncate -s 24M "$work/vendor.fs"
+        mkfs.ext4 -q -F -d "$work/vendor" "$work/vendor.fs"
+        truncate -s 52M "$work/disk.img"
+        sfdisk "$work/disk.img" <<TABLE
+label: gpt
+unit: sectors
+
+start=2048, size=53248, name=system, uuid=$uuid
+start=55296, size=49152, name=vendor
+TABLE
+        gzip -dc "$repo/tests/qemu/lp-metadata-mixed.gz" | dd of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
+        system_offset=2; vendor_offset=27
+        boot_args+=" androidboot.super_partition=system" ;;
     *) echo "Unknown test layout: $layout" >&2; exit 2 ;;
 esac
 dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek="$system_offset" conv=notrunc status=none
@@ -63,9 +77,14 @@ timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-
     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
     -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init $boot_args" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on rdinit=/init $boot_args" \
     > "$log" 2>&1 || status=$?
 tail -40 "$log"
 test "$status" = 0
 grep -Fq 'ANDROID FIRST STAGE HANDOFF PASS' "$log"
 grep -Fq 'reboot: Power down' "$log"
+if [[ $layout == mixed ]]; then
+    grep -Fq 'Created logical partition system on device /dev/block/dm-0' "$log"
+    grep -Fq '__mount(source=/dev/block/dm-0,target=/system,type=ext4)=0:' "$log"
+    grep -Fq '__mount(source=/dev/block/by-name/vendor,target=/vendor,type=ext4)=0:' "$log"
+fi

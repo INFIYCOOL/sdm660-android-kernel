@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       android_second_stage:
-        description: "Run both mount regressions, then the Google SDK control (not the Tulip ROM)"
+        description: "Run the three mount regressions, then the Google SDK control (not the Tulip ROM)"
         type: boolean
         default: false
 
@@ -48,9 +48,12 @@ jobs:
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
-            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD
+            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD --enable HW_RANDOM --enable HW_RANDOM_VIRTIO
           fi
           make olddefconfig
+          if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
+            grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
+          fi
           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
           done
@@ -87,6 +90,9 @@ jobs:
           bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
 
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image \
+            handoff/tulip-2026-12-11/images/boot-tulip-shenchao-physical-vendor.img out-qemu/mixed mixed
+
       - name: Boot the installed AOSP init with its own platform and vendor policy
         if: inputs.android_second_stage
         run: |
@@ -117,6 +123,7 @@ jobs:
             out-qemu/qemu-console.log.problems
             out-qemu/physical/android-first-stage.log
             out-qemu/logical-system/android-first-stage.log
+            out-qemu/mixed/android-first-stage.log
             out-qemu/second-stage/console.log
             out-qemu/second-stage-result.txt
             out-qemu/second-stage-inputs.txt

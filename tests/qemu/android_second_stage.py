@@ -147,7 +147,7 @@ def check_files(image, extent, work, alternatives):
 def judge(lines, physical=False):
     devices, mounted = {}, set()
     required = {"system", "vendor"} if physical else PARTITIONS
-    switched = entered = False
+    switched = entered = mounts_before_entry = False
     diagnostic = fatal = None
     for line in lines:
         if physical:
@@ -163,8 +163,9 @@ def judge(lines, physical=False):
                 mounted.add(mount[2])
         if "init: Switching root to '/system'" in line and "system" in mounted:
             switched = True
-        if re.search(r"\binit: init second stage started!\s*$", line) and switched and required <= mounted:
+        if re.search(r"\binit: init second stage started!\s*$", line) and switched:
             entered = True
+            mounts_before_entry = required <= mounted
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
         if not diagnostic and (early_failure or init_failure):
@@ -173,7 +174,7 @@ def judge(lines, physical=False):
             fatal = line.strip()
     detail = (f"mounted={','.join(sorted(mounted)) or 'none'}; switched root={switched}; second-stage entry={entered}; "
               f"first init diagnostic: {diagnostic or 'none'}; fatal: {fatal or 'none recorded'}")
-    return entered and not fatal, detail
+    return mounts_before_entry and not fatal, detail
 
 
 def main():
@@ -213,10 +214,11 @@ def main():
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", args.disk_img.resolve(), overlay], check=True)
         cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "2", "-m", "3G",
                "-nographic", "-monitor", "none", "-no-reboot", "-nic", "none", "-kernel", args.kernel,
-               "-initrd", initrd, "-device", "virtio-scsi-device,id=scsi0",
+               "-initrd", initrd, "-object", "rng-random,id=rng0,filename=/dev/urandom",
+               "-device", "virtio-rng-device,rng=rng0", "-device", "virtio-scsi-device,id=scsi0",
                "-drive", f"file={str(overlay).replace(',', ',,')},format=qcow2,if=none,id=android",
                "-device", "scsi-hd,drive=android,bus=scsi0.0", "-append",
-               "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init " + " ".join(android_args)]
+               "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on rdinit=/init " + " ".join(android_args)]
         with log.open("xb") as console:
             try:
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,
