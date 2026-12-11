@@ -13,7 +13,7 @@ git -C "$work/linux" checkout -q --detach FETCH_HEAD
 ver="$(sed -n 's/^VERSION = //p;s/^PATCHLEVEL = //p;s/^SUBLEVEL = //p' "$work/linux/Makefile" | paste -sd.)"
 echo "base: $(git -C "$work/linux" rev-parse HEAD) (Linux $ver)"
 fail=0
-for p in "$dir"/000*.patch; do
+for p in "$dir"/[0-9][0-9][0-9][0-9]-*.patch; do
   if git -C "$work/linux" apply --check "$p" 2>"$work/err"; then
     git -C "$work/linux" apply "$p"
     echo "OK    $(basename "$p")"

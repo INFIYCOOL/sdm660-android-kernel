@@ -73,7 +73,7 @@ sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-de
                         device-tree-compiler zstd kmod
 git clone --depth 1 --branch qcom-sdm660-7.2.y https://github.com/sdm660-mainline/linux.git linux
 cd linux
-for p in ../patches/000*.patch; do git apply "$p"; done
+for p in ../patches/[0-9][0-9][0-9][0-9]-*.patch; do git apply "$p"; done
 cp ../configs/sdm660_android_defconfig arch/arm64/configs/
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make sdm660_android_defconfig

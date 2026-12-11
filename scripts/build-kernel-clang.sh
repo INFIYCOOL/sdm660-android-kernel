@@ -2,7 +2,7 @@
 # Build the mainline Android kernel for SDM636 (tulip/whyred) with Neutron Clang (LLVM=1).
 # usage: scripts/build-kernel-clang.sh
 # env:   KDIR (default linux)  OUT (default out-neutron)  NEUTRON_DIR  JOBS (default nproc)
-# Layout expected: patches/000*.patch, configs/sdm660_android_defconfig (same as the GCC workflow).
+# Layout expected: patches/[0-9][0-9][0-9][0-9]-*.patch, configs/sdm660_android_defconfig (same as the GCC workflow).
 set -euo pipefail
 ROOT="$(pwd)"
 KDIR="${KDIR:-linux}"; OUT="${OUT:-out-neutron}"

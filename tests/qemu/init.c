@@ -18,13 +18,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <linux/reboot.h>
+#include <linux/userfaultfd.h>
 #include <unistd.h>
 
 #ifndef F_SEAL_FUTURE_WRITE
@@ -96,6 +99,31 @@ static long long fsync_total(unsigned int uid)
 		break;
 	}
 	return (a < 0 || b < 0) ? -1 : a + b;
+}
+
+static void test_android_cpuset(void)
+{
+	const char *path = "/dev/cpuset";
+	int mounted = mkdir(path, 0755) == 0 &&
+		      mount("cgroup", path, "cgroup", 0, "cpuset") == 0;
+
+	check(mounted && access("/dev/cpuset/cpuset.cpus", R_OK) == 0 &&
+	      access("/dev/cpuset/cpuset.mems", R_OK) == 0,
+	      "Android legacy cpuset controller exposes CPU and memory masks");
+	if (mounted)
+		umount(path);
+	rmdir(path);
+}
+
+static void test_userfaultfd(void)
+{
+	struct uffdio_api api = { .api = UFFD_API };
+	int fd = syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
+
+	check(fd >= 0 && ioctl(fd, UFFDIO_API, &api) == 0 && api.api == UFFD_API,
+	      "Android userspace can negotiate the user-mode-only userfaultfd API");
+	if (fd >= 0)
+		close(fd);
 }
 
 static void test_memfd(void)
@@ -251,6 +279,8 @@ int main(void)
 	check(stat("/proc/uid_cputime/show_uid_stat", &st) == 0, "/proc/uid_cputime/show_uid_stat exists");
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
 	check(stat("/proc/net/xt_quota", &st) == 0, "/proc/net/xt_quota exists (xt_quota2 initialised)");
+	test_android_cpuset();
+	test_userfaultfd();
 	test_memfd();
 	test_fsync_counter();
 	test_stress();

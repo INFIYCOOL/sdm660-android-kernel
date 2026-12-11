@@ -22,7 +22,7 @@ if [[ "$(git -C "$kdir" rev-parse HEAD)" != "$revision" ]]; then
   echo "Use a fresh kernel directory or check out $revision in $kdir." >&2
   exit 1
 fi
-for patch in "$root"/patches/000*.patch; do
+for patch in "$root"/patches/[0-9][0-9][0-9][0-9]-*.patch; do
   if git -C "$kdir" apply --reverse --check "$patch" 2>/dev/null; then
     continue
   fi

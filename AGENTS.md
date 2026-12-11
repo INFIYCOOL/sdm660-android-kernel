@@ -24,7 +24,7 @@ do not ask first. Stable promotion is a separate, explicit decision by the maint
 | GCC (fast iteration) | `.github/workflows/build-kernel.yml`, or `scripts/02-build-kernel.sh` |
 | Neutron Clang (release) | `.github/workflows/build-kernel-neutron.yml`, or `scripts/setup-neutron-clang.sh` then `scripts/build-kernel-clang.sh` |
 
-Both use the same sources, `patches/000*.patch` and
+Both use the same sources, `patches/[0-9][0-9][0-9][0-9]-*.patch` and
 `configs/sdm660_android_defconfig`. Never build clang in the GCC tree — use a fresh
 clone (`KDIR=.../linux-clang`).
 

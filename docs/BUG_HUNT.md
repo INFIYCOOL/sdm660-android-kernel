@@ -31,7 +31,7 @@ The original GFP_KERNEL-in-atomic bug would have printed "BUG: sleeping function
 
 ## More tools for the compile agent (cheap, no hardware)
 1. `make W=1` on net/netfilter/xt_quota2.o drivers/misc/uid_sys_stats.o fs/sync.o, with GCC and with Neutron Clang. Report every warning.
-2. `make C=2` (sparse) on the same files, and `scripts/checkpatch.pl --strict` on patches/000*.patch.
+2. `make C=2` (sparse) on the same files, and `scripts/checkpatch.pl --strict` on patches/[0-9][0-9][0-9][0-9]-*.patch.
 3. `make coccicheck MODE=report` on the same directories.
 4. Run the QEMU workflow with the clang-built kernel as well (KASAN needs the same compiler support).
 5. xt_quota2 behaviour (decrement, grow, invert, no-change, alert log) needs iptables in a root filesystem; add it as a second QEMU stage later.
