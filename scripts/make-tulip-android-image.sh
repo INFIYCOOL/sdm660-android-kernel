@@ -29,6 +29,10 @@ printf '%s  %s\n' 216cc9bc4f4ade4a1b300b6d79e6907f07517d61d131b91dac2bad70854f90
 lz4 -dc "$sdk" > "$stage/sdk.cpio"
 # The SDK ramdisk concatenates generic and emulator-specific archives. libarchive
 # reads up to the first trailer, preserving Android's /init and /dev nodes.
+bsdtar -tf "$stage/sdk.cpio" > "$stage/sdk-entries"
+if grep -Eq 'ranchu|^(\./)?lib/modules(/|$)' "$stage/sdk-entries"; then
+    echo "Unexpected emulator contents in base SDK archive" >&2; exit 1
+fi
 root="$stage/board"
 mkdir -p "$root/first_stage_ramdisk"
 board_fstab="$root/first_stage_ramdisk/fstab.tulip"
@@ -48,9 +52,11 @@ fi
 bsdtar --format=newc --uid 0 --gid 0 -cf "$stage/ramdisk.cpio" "@$stage/sdk.cpio" \
     -C "$root" first_stage_ramdisk lib
 bsdtar -xOf "$stage/ramdisk.cpio" init | sha256sum | grep -q '^791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b '
-bsdtar -tf "$stage/ramdisk.cpio" > "$stage/entries"
-if grep -Eq 'ranchu|^lib/modules(/|$)' "$stage/entries"; then
-    echo "Unexpected emulator contents in Tulip ramdisk" >&2; exit 1
+if [[ -d "$root/lib/modules" ]]; then
+    # Verify the signed kernel objects and the load list after repacking.
+    for file in "$root"/lib/modules/*/{*.ko,modules.load,modules.dep}; do
+        bsdtar -xOf "$stage/ramdisk.cpio" "${file#"$root"/}" | cmp -s - "$file"
+    done
 fi
 gzip -n -9 < "$stage/ramdisk.cpio" > "$stage/ramdisk.gz"
 dtb="$kernel/sdm636-xiaomi-tulip-shenchao.dtb"
