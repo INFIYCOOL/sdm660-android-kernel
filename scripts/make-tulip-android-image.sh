@@ -42,6 +42,9 @@ else
 fi
 source "$repo/scripts/tulip-firmware.sh"
 stage_tulip_gpu_firmware "$stage" "$root"
+if [[ -f "$kernel/modules.tar" ]]; then
+    python3 -I -B "$repo/scripts/stage-tulip-early-modules.py" "$kernel" "$root"
+fi
 bsdtar --format=newc --uid 0 --gid 0 -cf "$stage/ramdisk.cpio" "@$stage/sdk.cpio" \
     -C "$root" first_stage_ramdisk lib
 bsdtar -xOf "$stage/ramdisk.cpio" init | sha256sum | grep -q '^791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b '

@@ -66,6 +66,15 @@ jobs:
       - name: Checksums
         run: cd out-neutron && sha256sum Image.gz Image.gz-dtb-tulip *.dtb modules.tar sdm660_android_defconfig.built boot-*-test.img > SHA256SUMS
 
+      - name: Check first-stage kernel module staging
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/tulip-modules.XXXXXXXX")
+          python3 -I -B scripts/stage-tulip-early-modules.py out-neutron "$root"
+          release=$(basename "$root"/lib/modules/*)
+          modprobe -d "$root" -S "$release" --show-depends qcom-rng
+          modprobe -d "$root" -S "$release" --show-depends novatek-nvt-ts
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
