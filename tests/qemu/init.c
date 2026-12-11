@@ -26,6 +26,8 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <linux/android/binder.h>
+#include <linux/android/binderfs.h>
 #include <linux/reboot.h>
 #include <linux/userfaultfd.h>
 #include <unistd.h>
@@ -99,6 +101,54 @@ static long long fsync_total(unsigned int uid)
 		break;
 	}
 	return (a < 0 || b < 0) ? -1 : a + b;
+}
+
+/* Android may create these three independent service contexts at boot. */
+static void test_binder(void)
+{
+	const char *root = "/dev/binderfs";
+	const char *names[] = { "binder", "hwbinder", "vndbinder" };
+	int fds[] = { -1, -1, -1 };
+	int control;
+
+	if (mkdir(root, 0755) || mount("binder", root, "binder", 0, NULL)) {
+		check(0, "mount Android binderfs");
+		return;
+	}
+	control = open("/dev/binderfs/binder-control", O_RDWR | O_CLOEXEC);
+	check(control >= 0, "binderfs control device opens");
+	for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+		char path[80], message[100];
+		struct binderfs_device device = { 0 };
+		struct binder_version version = { 0 };
+		int manager = 0;
+
+		snprintf(path, sizeof(path), "%s/%s", root, names[i]);
+		snprintf(device.name, sizeof(device.name), "%s", names[i]);
+		if (access(path, F_OK) && errno == ENOENT && control >= 0)
+			ioctl(control, BINDER_CTL_ADD, &device);
+		fds[i] = open(path, O_RDWR | O_CLOEXEC);
+		snprintf(message, sizeof(message), "%s negotiates ABI and accepts a context manager", names[i]);
+		check(fds[i] >= 0 && ioctl(fds[i], BINDER_VERSION, &version) == 0 &&
+		      version.protocol_version == BINDER_CURRENT_PROTOCOL_VERSION &&
+		      ioctl(fds[i], BINDER_SET_CONTEXT_MGR, &manager) == 0, message);
+	}
+	/* Keep all managers live until the three registrations have succeeded. */
+	for (size_t i = 0; i < sizeof(fds) / sizeof(*fds); ++i)
+		if (fds[i] >= 0)
+			close(fds[i]);
+	if (control >= 0)
+		close(control);
+	umount(root);
+}
+
+static void test_psi(void)
+{
+	const char *paths[] = { "/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory" };
+	char buf[512];
+	for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i)
+		check(slurp(paths[i], buf, sizeof(buf)) > 0 && strstr(buf, "some avg10=") &&
+		      strstr(buf, "total="), paths[i]);
 }
 
 static void test_android_cpuset(void)
@@ -279,6 +329,8 @@ int main(void)
 	check(stat("/proc/uid_cputime/show_uid_stat", &st) == 0, "/proc/uid_cputime/show_uid_stat exists");
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
 	check(stat("/proc/net/xt_quota", &st) == 0, "/proc/net/xt_quota exists (xt_quota2 initialised)");
+	test_binder();
+	test_psi();
 	test_android_cpuset();
 	test_userfaultfd();
 	test_memfd();
