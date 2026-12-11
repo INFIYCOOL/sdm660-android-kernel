@@ -9,12 +9,26 @@ on:
         description: "Also exercise AOSP first-stage mounts with a virtual GPT disk"
         type: boolean
         default: false
+      android_second_stage:
+        description: "Run both mount regressions, then the Google SDK control (not the Tulip ROM)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bughunt-qemu-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   qemu:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Deps
         run: |
@@ -33,7 +47,7 @@ jobs:
           cd linux
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
-          if [[ "${{ inputs.android_first_stage }}" == true ]]; then
+          if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD
           fi
           make olddefconfig
@@ -53,22 +67,56 @@ jobs:
         run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log
 
       - name: Check AOSP init mounts system and vendor and switches root
-        if: inputs.android_first_stage
+        if: inputs.android_first_stage || inputs.android_second_stage
+        env:
+          KEEP_SDK: ${{ inputs.android_second_stage }}
         run: |
           set -euo pipefail
           sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs erofs-utils
-          cd out-qemu
-          curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o sdk.zip
-          unzip -p sdk.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
-          rm sdk.zip
-          cd ..
+          download=$(mktemp -d "$RUNNER_TEMP/tulip-sdk.XXXXXXXX")
+          curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o "$download/sdk.zip"
+          printf '%s  %s\n' 62ad6714df790f89c8a8ad32552ffe20bb16fe87 "$download/sdk.zip" | sha1sum -c -
+          unzip -p "$download/sdk.zip" arm64-v8a/ramdisk.img > out-qemu/sdk-ramdisk.img
+          if [[ "$KEEP_SDK" == true ]]; then
+            printf 'TULIP_SDK_ZIP=%s/sdk.zip\n' "$download" >> "$GITHUB_ENV"
+          else
+            rm -- "$download/sdk.zip"
+          fi
           bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu/physical
           bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
 
+      - name: Boot the installed AOSP init with its own platform and vendor policy
+        if: inputs.android_second_stage
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y qemu-utils
+          python3 -I -B tests/qemu/test_android_second_stage.py
+          python3 -I -B tests/qemu/test_tulip_demo.py
+          images=$(mktemp -d "$RUNNER_TEMP/tulip-partitions.XXXXXXXX")
+          unzip -p "$TULIP_SDK_ZIP" arm64-v8a/source.properties > "$images/source.properties"
+          grep -Eq '^AndroidVersion\.ApiLevel[[:space:]]*=[[:space:]]*36[[:space:]]*$' "$images/source.properties"
+          grep -Eq '^SystemImage\.Abi[[:space:]]*=[[:space:]]*arm64-v8a[[:space:]]*$' "$images/source.properties"
+          unzip -p "$TULIP_SDK_ZIP" arm64-v8a/system.img | dd of="$images/system.img" bs=1M iflag=fullblock conv=sparse status=none
+          rm -- "$TULIP_SDK_ZIP"
+          cp "$images/source.properties" out-qemu/second-stage-source.properties
+          sha256sum "$images/system.img" | tee out-qemu/second-stage-inputs.txt
+          TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
+            out-73 out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
+          python3 -I -B tests/qemu/android_second_stage.py linux/arch/arm64/boot/Image "$images/emulator-only.img" \
+            "$images/system.img" out-qemu/second-stage 2>&1 | tee out-qemu/second-stage-result.txt
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: qemu-bughunt
-          path: out-qemu/
+          retention-days: 7
+          path: |
+            out-qemu/qemu-console.log
+            out-qemu/qemu-console.log.problems
+            out-qemu/physical/android-first-stage.log
+            out-qemu/logical-system/android-first-stage.log
+            out-qemu/second-stage/console.log
+            out-qemu/second-stage-result.txt
+            out-qemu/second-stage-inputs.txt

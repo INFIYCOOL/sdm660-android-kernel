@@ -10,11 +10,39 @@ Use the `arm64-v8a/ramdisk.img` member of [Google's API 36 revision 2 AOSP SDK a
 unzip -p arm64-v8a-36_r02.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
 bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-physical.img physical
 bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-logical.img logical system
+bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-mixed.img mixed system
 ```
 
-Use the physical image when system and vendor have filesystem signatures. Use the second image when system holds Android LP geometry and backs retrofit logical partitions. The builder accepts a different metadata partition name for other layouts, and `TULIP_FSTAB` can supply the installation's matching mount and verification configuration. GPT labels alone cannot distinguish these layouts. The keyed diagnostic logs filesystem signatures and can be used to identify the layout.
+`physical` mounts system and vendor by GPT name. `logical system` mounts both through device mapper using LP metadata in the physical system partition. `mixed system` mounts logical system and the separate physical vendor filesystem. The generic bring-up fstabs include only first-stage mounts, not `/data` formatting or encryption rules. They are not production verified-boot policies. `TULIP_FSTAB` copies a ROM-supplied fstab without filtering; preserve the installed ROM's AVB settings and any product/system_ext/odm mounts for ROM integration.
 
-The production kernel and DTB are for Tulip. The virtual-disk test boots both layouts against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
+The Tulip serial capture showed LP geometry on `mmcblk0p61` (system), an ext-family signature on `mmcblk0p62` (vendor), and no GPT partition named super. This does **not** establish whether `vendor` is a logical volume or a standalone filesystem. Inspect the **partition table** and **block device table** in `lpdump /dev/block/by-name/system` from the installed build or recovery, and compare with the installed ROM's fstab. Do not use `mixed` if physical vendor backs LP extents. Android init's filesystem fallback retries the same block device; declaring ext4 and EROFS alternatives cannot select between physical and logical vendor.
+
+The production kernel and DTB are for Tulip. The virtual-disk regression boots the physical and fully logical layouts against a QEMU-configured kernel; the mixed layout has only been checked in the packed image. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
+
+## SDK control: real second-stage init in QEMU
+
+For the demo **ROM for the phone**, use the [Tulip Android product and same-image QEMU test](TULIP_DEMO_ROM.md). The SDK path below is only a control, not a ROM for Tulip.
+
+The optional `android_second_stage` input to `bughunt-qemu.yml` runs both mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. This uses an emulator-only fstab, not a change to either handset image. SELinux is not set permissive.
+
+Use the generic API 36 revision 2 ARM64 SDK archive linked above. [Google's SDK manifest](https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml) lists 810736863 bytes and SHA-1 `62ad6714df790f89c8a8ad32552ffe20bb16fe87`. Despite its name, `arm64-v8a/system.img` is a **GPT disk**, not an ext4 partition. Its `super` contains `system`, `vendor`, `system_ext`, `product`, and `system_dlkm`. The standalone `vendor.img` is a different GPT disk and is not needed. Do not nest either disk inside a synthetic partition or combine partitions from different Android releases.
+
+With the SDK's `ramdisk.img` and `system.img` in a separate input directory, run from the project root:
+
+```bash
+TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
+  out-73 /path/to/arm64-v8a/ramdisk.img out/tulip-qemu-sdk.img logical super
+python3 -I -B tests/qemu/android_second_stage.py linux/arch/arm64/boot/Image \
+  out/tulip-qemu-sdk.img /path/to/arm64-v8a/system.img out/second-stage-run-1
+```
+
+Use a QEMU-configured ARM64 `Image` and a new output directory. The runner reads the GPT and checks the primary Android logical-partition metadata. It inspects the system-as-root init, linker, libc and policy paths without mounting anything on the host. The guest sees the original partitions and file labels through a disposable QCOW2 overlay. Allow additional space for one temporary logical filesystem at a time (about 900 MiB for this SDK) and the overlay. The host needs `sfdisk`, `blkid`, `debugfs` for ext4, `dump.erofs` for EROFS, `qemu-img` and `qemu-system-aarch64`. No writable userdata partition or phone peripherals are supplied.
+
+`console.log` records up to ten minutes of guest output. A pass requires successful mounts on all five expected device-mapper partitions, a system root switch and the installed init's `init second stage started!` message. A timeout alone cannot pass. The summary includes the first relevant init diagnostic and any fatal reboot or panic. Files being present does not prove policy loads; entry into second stage does not prove service-manager registration, zygote or `sys.boot_completed=1`.
+
+The host checks run separately with `python3 -I -B tests/qemu/test_android_second_stage.py`. They do not boot Android.
+
+## Retrofit fixture layout
 
 The retrofit fixture uses a GPT disk with one physical partition named `system`. Its LP metadata maps logical `system` (ext4) and `vendor` (EROFS) inside that partition. To reproduce the synthetic metadata with the Android host tools:
 

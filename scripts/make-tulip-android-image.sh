@@ -2,7 +2,7 @@
 # Use Google's AOSP API 36 r02 ARM64 generic first-stage init on Tulip.
 set -euo pipefail
 if (( $# < 4 || $# > 5 )); then
-    echo "Usage: $0 KERNEL_DIR SDK_RAMDISK.img OUTPUT.img physical|logical [LP_METADATA_PARTITION]" >&2
+    echo "Usage: $0 KERNEL_DIR SDK_RAMDISK.img OUTPUT.img physical|logical|mixed [LP_METADATA_PARTITION]" >&2
     exit 2
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,11 +14,12 @@ cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5 rdinit=/init"
 cmdline+=" androidboot.hardware=tulip androidboot.boot_devices=soc@0/c0c4000.mmc"
 case "$4:$#" in
     physical:4) fstab="$device/fstab.ramdisk" ;;
-    logical:5)
+    logical:5|mixed:5)
         [[ $5 =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid LP metadata partition name" >&2; exit 2; }
         fstab="$device/fstab.logical"
+        if [[ $4 == mixed ]]; then fstab="$device/fstab.logical-system-physical-vendor"; fi
         cmdline+=" androidboot.super_partition=$5" ;;
-    *) echo "Use physical, or logical followed by the partition containing LP metadata." >&2; exit 2 ;;
+    *) echo "Use physical, or logical/mixed followed by the partition containing LP metadata." >&2; exit 2 ;;
 esac
 fstab=$(realpath "${TULIP_FSTAB:-$fstab}")
 mkdir -p "$(dirname "$out")"
@@ -30,7 +31,15 @@ lz4 -dc "$sdk" > "$stage/sdk.cpio"
 # reads up to the first trailer, preserving Android's /init and /dev nodes.
 root="$stage/board"
 mkdir -p "$root/first_stage_ramdisk"
-install -m 0644 "$fstab" "$root/first_stage_ramdisk/fstab.tulip"
+board_fstab="$root/first_stage_ramdisk/fstab.tulip"
+if [[ -n ${TULIP_FSTAB:-} ]]; then
+    install -m 0644 "$fstab" "$board_fstab"
+else
+    # A bring-up ramdisk must not supply a guessed userdata formatting or encryption policy.
+    awk '$5 ~ /(^|,)first_stage_mount(,|$)/' "$fstab" > "$board_fstab"
+    test -s "$board_fstab"
+    chmod 0644 "$board_fstab"
+fi
 source "$repo/scripts/tulip-firmware.sh"
 stage_tulip_gpu_firmware "$stage" "$root"
 bsdtar --format=newc --uid 0 --gid 0 -cf "$stage/ramdisk.cpio" "@$stage/sdk.cpio" \

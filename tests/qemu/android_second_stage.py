@@ -1,0 +1,240 @@
+"""Probe Android second-stage init on either the SDK control disk or a physical Tulip build."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+from uuid import UUID
+
+
+MIB = 1 << 20
+PARTITIONS = {"system", "vendor", "system_ext", "product", "system_dlkm"}
+
+
+def read_at(stream, offset, size):
+    stream.seek(offset)
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError(f"Truncated image at offset {offset}")
+    return data
+
+
+def extract_ramdisk(image, dest):
+    with image.open("rb") as src:
+        header = read_at(src, 0, 1632)
+        kernel, _, size, _, _, _, _, page, version = struct.unpack_from("<9I", header, 8)
+        if header[:8] != b"ANDROID!" or version != 0 or page != 4096 or not (0 < size <= 64 * MIB):
+            raise ValueError("Expected a Tulip v0 boot image with 4096-byte pages")
+        data = read_at(src, page + (kernel + page - 1) // page * page, size)
+    if not data.startswith(b"\x1f\x8b"):
+        raise ValueError("Expected a gzip Tulip ramdisk")
+    dest.write_bytes(data)
+    cmdline = header[64:576].split(b"\0", 1)[0] + header[608:1632].split(b"\0", 1)[0]
+    return cmdline.decode().split()
+
+
+def linear_extents(stream, base, length):
+    # The pinned SDK uses slot 0, liblp v10.0, one super device and one linear extent per image.
+    geometry = read_at(stream, base + 4096, 52)
+    magic, size = struct.unpack_from("<II", geometry)
+    if (magic, size) != (0x616C4467, 52) or hashlib.sha256(geometry[:8] + bytes(32) + geometry[40:]).digest() != geometry[8:40]:
+        raise ValueError("Invalid liblp geometry")
+    slot_size, slots, _ = struct.unpack_from("<III", geometry, 40)
+    if not slots or not 128 <= slot_size <= MIB or 12288 + slot_size > length:
+        raise ValueError("Invalid liblp metadata slot size")
+    header = read_at(stream, base + 12288, 128)
+    if struct.unpack_from("<IHHI", header) != (0x414C5030, 10, 0, 128):
+        raise ValueError("Expected a primary liblp v10.0 header")
+    if hashlib.sha256(header[:12] + bytes(32) + header[44:]).digest() != header[12:44]:
+        raise ValueError("Invalid liblp header checksum")
+    table_size = struct.unpack_from("<I", header, 44)[0]
+    if table_size > slot_size - len(header):
+        raise ValueError("Invalid liblp table size")
+    tables = read_at(stream, base + 12288 + len(header), table_size)
+    if hashlib.sha256(tables).digest() != header[48:80]:
+        raise ValueError("Invalid liblp tables checksum")
+
+    def table(descriptor, expected_stride):
+        start, count, stride = struct.unpack_from("<III", header, descriptor)
+        if stride != expected_stride or start + count * stride > len(tables):
+            raise ValueError("Invalid liblp table descriptor")
+        return [tables[i:i + stride] for i in range(start, start + count * stride, stride)]
+
+    extents = table(92, 24)
+    result = {}
+    for partition in table(80, 52):
+        name = partition[:36].split(b"\0", 1)[0].decode("ascii")
+        first, count = struct.unpack_from("<II", partition, 40)
+        if name in result or count != 1 or first >= len(extents):
+            raise ValueError(f"Unsupported extent layout for {name}")
+        sectors, kind, sector, device = struct.unpack("<QIQI", extents[first])
+        if kind or device or not sectors or (sector + sectors) * 512 > length:
+            raise ValueError(f"Invalid linear extent for {name}")
+        result[name] = (base + sector * 512, sectors * 512)
+    return result
+
+
+def sdk_layout(image):
+    table = json.loads(subprocess.check_output(["sfdisk", "--json", image]))["partitiontable"]
+    if table["label"] != "gpt" or table["sectorsize"] != 512:
+        raise ValueError("Expected Google's 512-byte sector GPT disk, not a bare filesystem")
+    parts = table["partitions"]
+    if sorted(p.get("name", "") for p in parts) != ["super", "vbmeta"]:
+        raise ValueError("Expected the API 36 disk with vbmeta and super")
+    part = next(p for p in parts if p["name"] == "super")
+    start, size = part["start"] * 512, part["size"] * 512
+    if start + size > image.stat().st_size:
+        raise ValueError("Truncated GPT super partition")
+    with image.open("rb") as src:
+        logical = linear_extents(src, start, size)
+    if logical.keys() != PARTITIONS:
+        raise ValueError(f"SDK logical partitions do not match the emulator fstab: {sorted(logical)}")
+    return str(UUID(part["uuid"])), logical
+
+
+def physical_layout(image):
+    table = json.loads(subprocess.check_output(["sfdisk", "--json", image]))["partitiontable"]
+    parts = table["partitions"]
+    if (table["label"] != "gpt" or table["sectorsize"] != 512
+            or sorted(p.get("name", "") for p in parts) != ["system", "vendor"]):
+        raise ValueError("Expected the disposable Tulip system/vendor disk, not an SDK disk")
+    areas = {p["name"]: (p["start"] * 512, p["size"] * 512) for p in parts}
+    if any(s <= 0 or n <= 0 or s + n > image.stat().st_size for s, n in areas.values()):
+        raise ValueError("Invalid Tulip test disk geometry")
+    return str(UUID(next(p["uuid"] for p in parts if p["name"] == "system"))), areas
+
+
+def check_files(image, extent, work, alternatives):
+    offset, length = extent
+    # Inspect filesystem contents without mounting an untrusted image on the host.
+    with tempfile.NamedTemporaryFile(dir=work) as raw, image.open("rb") as src:
+        src.seek(offset)
+        remaining = length
+        while remaining:
+            chunk = src.read(min(MIB, remaining))
+            if not chunk:
+                raise ValueError("Truncated logical partition")
+            if chunk.count(0) == len(chunk):
+                raw.seek(len(chunk), 1)
+            else:
+                raw.write(chunk)
+            remaining -= len(chunk)
+        raw.truncate(length)
+        raw.flush()
+        kind = subprocess.check_output(["blkid", "-p", "-s", "TYPE", "-o", "value", raw.name], text=True).strip()
+        if kind not in ("ext4", "erofs"):
+            raise ValueError(f"Unsupported Android filesystem: {kind}")
+        for choices in alternatives:
+            for path in choices:
+                if kind == "ext4":
+                    result = subprocess.run(["debugfs", "-R", f"stat {path}", raw.name], capture_output=True)
+                    # debugfs can exit zero on a lookup miss; require an inode record.
+                    found = result.returncode == 0 and re.search(rb"^Inode:\s*\d+\s+Type:\s*(regular|symlink)", result.stdout, re.M)
+                else:
+                    found = subprocess.run(["dump.erofs", f"--path={path}", raw.name], capture_output=True).returncode == 0
+                if found:
+                    print(f"{kind}: {path}", flush=True)
+                    break
+            else:
+                raise ValueError(f"Android filesystem lacks {' or '.join(choices)}")
+
+
+def judge(lines, physical=False):
+    devices, mounted = {}, set()
+    required = {"system", "vendor"} if physical else PARTITIONS
+    switched = entered = False
+    diagnostic = fatal = None
+    for line in lines:
+        if physical:
+            mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
+            if mount and mount[1] == mount[2]:
+                mounted.add(mount[2])
+        else:
+            mapping = re.search(r"Created logical partition (\w+) on device (/dev/block/dm-\d+)\b", line)
+            if mapping:
+                devices[mapping[2]] = mapping[1]
+            mount = re.search(r"__mount\(source=(/dev/block/dm-\d+),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
+            if mount and devices.get(mount[1]) == mount[2]:
+                mounted.add(mount[2])
+        if "init: Switching root to '/system'" in line and "system" in mounted:
+            switched = True
+        if re.search(r"\binit: init second stage started!\s*$", line) and switched and required <= mounted:
+            entered = True
+        early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
+        init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
+        if not diagnostic and (early_failure or init_failure):
+            diagnostic = line.strip()
+        if not fatal and re.search(r'Kernel panic|reboot: Restarting system|CANNOT LINK EXECUTABLE "/system/bin/init"|execv\("/system/bin/init"\) failed|InitFatalReboot', line):
+            fatal = line.strip()
+    detail = (f"mounted={','.join(sorted(mounted)) or 'none'}; switched root={switched}; second-stage entry={entered}; "
+              f"first init diagnostic: {diagnostic or 'none'}; fatal: {fatal or 'none recorded'}")
+    return entered and not fatal, detail
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tulip-physical", action="store_true", help="physical disk prepared from a checked Tulip product")
+    for arg in ("kernel", "boot_img", "disk_img", "new_output_dir"):
+        parser.add_argument(arg, type=Path)
+    args = parser.parse_args()
+    for p in (args.kernel, args.boot_img, args.disk_img):
+        if not p.is_file():
+            raise ValueError(f"Expected a regular input file: {p}")
+    out = args.new_output_dir.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    log = out / "console.log"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        work = Path(tmp)
+        initrd = work / "ramdisk.gz"
+        phone_args = extract_ramdisk(args.boot_img, initrd)
+        vendor_checks = [("/etc/selinux/vendor_sepolicy.cil", "/etc/selinux/precompiled_sepolicy")]
+        if args.tulip_physical:
+            boot_uuid, areas = physical_layout(args.disk_img)
+            android_args = [a for a in phone_args if a.startswith("androidboot.") and not a.startswith(
+                ("androidboot.boot_devices=", "androidboot.boot_part_uuid=", "androidboot.console="))]
+            if "androidboot.hardware=tulip" not in android_args or any(a.startswith("androidboot.super_partition=") for a in android_args):
+                raise ValueError("Expected the Tulip product's physical ramdisk, not the emulator control")
+            vendor_checks += [("/etc/fstab.tulip",), ("/etc/init/init.tulip.rc",)]
+        else:
+            boot_uuid, areas = sdk_layout(args.disk_img)
+            android_args = ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
+        android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
+        print(f"Boot disk selected by PARTUUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)
+        check_files(args.disk_img, areas["system"], work, [("/system/bin/init",),
+                    ("/system/bin/bootstrap/linker64", "/system/bin/linker64"),
+                    ("/system/lib64/bootstrap/libc.so", "/system/lib64/libc.so"), ("/system/etc/selinux/plat_sepolicy.cil",)])
+        check_files(args.disk_img, areas["vendor"], work, vendor_checks)
+        overlay = work / "guest.qcow2"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", args.disk_img.resolve(), overlay], check=True)
+        cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "2", "-m", "3G",
+               "-nographic", "-monitor", "none", "-no-reboot", "-nic", "none", "-kernel", args.kernel,
+               "-initrd", initrd, "-device", "virtio-scsi-device,id=scsi0",
+               "-drive", f"file={str(overlay).replace(',', ',,')},format=qcow2,if=none,id=android",
+               "-device", "scsi-hd,drive=android,bus=scsi0.0", "-append",
+               "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init " + " ".join(android_args)]
+        with log.open("xb") as console:
+            try:
+                rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,
+                                    stderr=subprocess.STDOUT, timeout=600).returncode
+            except subprocess.TimeoutExpired:
+                rc = None
+        print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")
+    with log.open(errors="replace") as console:
+        passed, detail = judge(console, physical=args.tulip_physical)
+    print(detail)
+    if passed and rc in (0, None):
+        print("Real Android init entered second stage. Framework boot is not verified.")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Android second-stage test: {error}")

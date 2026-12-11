@@ -1,0 +1,133 @@
+import io
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+DEMO = runpy.run_path(str(HERE / "tulip_demo.py"))
+GUEST = runpy.run_path(str(HERE / "android_second_stage.py"))
+DEVICE = ROOT / "android/device/generic/sdm660"
+HANDOFF = ROOT / "handoff/tulip-7.3.6"
+FSTAB = (DEVICE / "tulip/fstab.ramdisk").read_bytes()
+
+
+def package(changes):
+    entries = {"META/misc_info.txt": b"vintf_enforce=true\n", "META/kernel_version.txt": b"7.3.6\n",
+               "META/kernel_configs.txt": b"CONFIG_SECURITY_SELINUX=y\n", "VENDOR/etc/fstab.tulip": FSTAB,
+               "VENDOR/build.prop": b"ro.product.vendor.device=tulip\n"}
+    entries.update({f"IMAGES/{name}.img": b"metadata fixture only" for name in DEMO["LIMIT"]})
+    entries.update(changes)
+    stream = io.BytesIO()
+    with ZipFile(stream, "w") as z:
+        for path, data in entries.items():
+            z.writestr(path, data)
+    return ZipFile(stream)
+
+
+class TargetFiles(unittest.TestCase):
+    def test_metadata_accepts_tulip(self):
+        with package({}) as z:
+            self.assertEqual(DEMO["validate_product"](z), DEMO["physical_fstab"](FSTAB))
+
+    def test_reject_emulator_retrofit_and_skipped_vintf(self):
+        for changes in ({"../outside": b"untrusted member"}, {"VENDOR/build.prop": b"ro.product.vendor.device=emu64a"},
+                        {"META/misc_info.txt": b"vintf_enforce=false"}, {"META/kernel_configs.txt": b""},
+                        {"META/misc_info.txt": b"vintf_enforce=true\nab_update=true\n"}, {"IMAGES/product.img": b"another partition"},
+                        {"VENDOR/etc/fstab.tulip": (DEVICE / "tulip/fstab.logical").read_bytes()}):
+            with self.subTest(changes=list(changes)), package(changes) as z, self.assertRaises(ValueError):
+                DEMO["validate_product"](z)
+
+    def test_physical_console_evidence_is_separate(self):
+        lines = (HANDOFF / "logs/physical.log").read_text().split("ANDROID FIRST STAGE HANDOFF PASS", 1)[0].splitlines()
+        self.assertFalse(GUEST["judge"](lines, physical=True)[0])
+        entered = [*lines, "init: init second stage started!"]
+        self.assertTrue(GUEST["judge"](entered, physical=True)[0])
+        self.assertFalse(GUEST["judge"](entered)[0])
+        wrong = [l.replace("source=/dev/block/by-name/vendor", "source=/dev/block/by-name/system") for l in entered]
+        self.assertFalse(GUEST["judge"](wrong, physical=True)[0])
+        self.assertFalse(GUEST["judge"]([*entered, "Kernel panic"], physical=True)[0])
+
+    def test_known_board_boot_and_layout(self):
+        physical = HANDOFF / "images/boot-tulip-android-7.3.6-physical.img"
+        logical = HANDOFF / "images/boot-tulip-android-7.3.6-logical-system.img"
+        entries = DEMO["physical_fstab"](FSTAB)
+        DEMO["check_boot"](physical, ROOT / "out-73", "shenchao", entries)
+        with self.assertRaisesRegex(ValueError, "physical-layout"):
+            DEMO["check_boot"](logical, ROOT / "out-73", "shenchao", entries)
+
+
+class ProductAssembly(unittest.TestCase):
+    def setUp(self):
+        out = ROOT / "out"
+        out.mkdir(exist_ok=True)
+        scratch = tempfile.TemporaryDirectory(dir=out)
+        self.addCleanup(scratch.cleanup)
+        self.work = Path(scratch.name)
+
+    def test_demo_builds_the_expected_kernel_and_board(self):
+        dest = self.work / "kernel"
+        subprocess.run(["make", "--no-print-directory", "-C", ROOT / "android", "-f", "device/generic/sdm660/build/tasks/kernel.mk",
+                        "TARGET_PRODUCT=tulip_demo", "TARGET_DEVICE=tulip", f"PREBUILT_KDIR={ROOT / 'out-73'}", f"PRODUCT_OUT={self.work}", dest], check=True)
+        self.assertEqual(dest.read_bytes(), (ROOT / "out-73/Image.gz").read_bytes() + (ROOT / "out-73/sdm636-xiaomi-tulip-shenchao.dtb").read_bytes())
+
+    def test_demo_enforcing_legacy_panel_unchanged(self):
+        makefile = "include device/generic/sdm660/tulip/BoardConfig.mk\ninclude device/generic/sdm660/build/tasks/kernel.mk\nfacts:\n\t@printf '%s\\n' '$(DTB)' '$(BOARD_KERNEL_CMDLINE)'\n"
+        def facts(product):
+            return subprocess.check_output(["make", "--no-print-directory", "-C", ROOT / "android", "-f", "-", "TARGET_DEVICE=tulip",
+                                            f"TARGET_PRODUCT={product}", "facts"], input=makefile, text=True)
+        demo = facts("tulip_demo")
+        self.assertIn("tulip-shenchao.dtb", demo)
+        self.assertNotIn("androidboot.selinux=permissive", demo)
+        self.assertIn("sdm636-xiaomi-tulip.dtb", facts("tulip"))
+
+    def test_disposable_gpt_preserves_both_filesystems_byte_for_byte(self):
+        system, vendor, disk = (self.work / n for n in ("system", "vendor", "disk"))
+        system.write_bytes(b"s" * 512 + bytes(1 << 20) + b"e" * 512)
+        vendor.write_bytes(b"v" * 512)
+        DEMO["physical_disk"](disk, system, vendor)
+        _, areas = GUEST["physical_layout"](disk)
+        with disk.open("rb") as f:
+            for name, raw in (("system", system), ("vendor", vendor)):
+                offset, length = areas[name]
+                f.seek(offset)
+                self.assertEqual(f.read(length), raw.read_bytes())
+        with self.assertRaises(FileExistsError):
+            DEMO["physical_disk"](disk, system, vendor)
+
+    def test_match_packed_images_not_just_target_files_metadata(self):
+        system_props = b"ro.system.build.version.sdk=32\n"
+        props = {"system": {"system/build.prop": system_props},
+                 "vendor": {"build.prop": b"ro.product.vendor.device=tulip\n", "etc/fstab.tulip": FSTAB}}
+        images = {}
+        for name, files in props.items():
+            staging = self.work / name
+            for filename, data in files.items():
+                path = staging / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            image = self.work / (name + ".img")
+            subprocess.run(["mke2fs", "-q", "-t", "ext4", "-b", "1024", "-d", staging, image, "8192"], check=True)
+            images[name] = DEMO["raw_image"](image, name, self.work)
+        with package({"SYSTEM/build.prop": system_props}) as z:
+            fstab = DEMO["validate_product"](z)
+            DEMO["match_image_metadata"](z, images["system"], images["vendor"], fstab)
+            with self.assertRaisesRegex(ValueError, "VENDOR image properties"):
+                DEMO["match_image_metadata"](z, images["system"], images["system"], fstab)
+        with package({"SYSTEM/build.prop": b"ro.system.build.version.sdk=36\n"}) as z, self.assertRaisesRegex(ValueError, "SYSTEM image properties"):
+            DEMO["match_image_metadata"](z, images["system"], images["vendor"], fstab)
+
+    def test_oversized_sparse_image_rejected_before_conversion(self):
+        image = self.work / "bad.img"
+        image.write_bytes(struct.pack("<I4H4I", 0xed26ff3a, 1, 0, 28, 12, 4096, (3 << 30) // 4096 + 1, 1, 0))
+        with self.assertRaisesRegex(ValueError, "Expanded system"):
+            DEMO["raw_image"](image, "system", self.work)
+        self.assertFalse((self.work / "system.raw").exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

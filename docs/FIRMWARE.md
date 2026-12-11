@@ -2,7 +2,7 @@
 
 Only firmware is reused from the stock vendor side. Names below are taken from the mainline device trees and driver source
 in qcom-sdm660-7.2.y; "stock location" is where such files are typically found on Xiaomi SDM660 images and must be checked on
-your own images. Kernel search path is /vendor/firmware (cmdline `firmware_class.path=/vendor/firmware/`).
+your own images. Android can add `/vendor/firmware/` via `firmware_class.path`; the standalone serial diagnostic has no vendor mount and uses `/lib/firmware/` in its ramdisk.
 
 | Consumer | File requested | Where the name comes from | Typical stock location | Notes |
 |---|---|---|---|---|
@@ -14,6 +14,21 @@ your own images. Kernel search path is /vendor/firmware (cmdline `firmware_class
 | Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | UNVERIFIED which of the three the driver needs on this board. Stock board data (bdwlan.*) is not the same format as `board-2.bin`; ath10k firmware is also available from linux-firmware. Read dmesg |
 | Bluetooth (WCN3990) | `qca/crbtfw<rom>.tlv`, `qca/crnv<rom>.bin` | name pattern in `btqca.c` for WCN399x | bt_firmware / vendor/firmware | `<rom>` = chip ROM version, known only at runtime |
 | rmtfs (modem storage) | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P` in init.vendor.rc; file_contexts | eMMC partitions, not files | back up with scripts/00-backup-partitions.sh first |
+
+## Tulip serial GPU diagnostic (Linux 7.3.6)
+
+The Shenchao serial diagnostic from [kernel run 48546882991](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48546882991) reached its countdown on Tulip. The driver requested `qcom/a530_pm4.fw` at 0.884 s and got `-2` (file not found). The shipped test ramdisk contained only `/init`. An earlier capture with both command-processor files present progressed to a request for `a512_zap.mbn`.
+
+To isolate firmware availability, use the original kernel artifact and a local cache containing `a530_pm4.fw`, `a530_pfp.fw`, `a512_zap.elf`, `LICENSE.qcom` and `NOTICE.qcom`:
+
+```bash
+bash scripts/make-tulip-gpu-test-image.sh out/neutron-48546882991 out/tulip-reference/adreno \
+  out/tulip-gpu/boot-tulip-shenchao-gpu-7f83f94.img
+```
+
+This local-only repack checks the pinned input digests and verifies the firmware at the requested paths **inside the finished image**. The kernel, Shenchao DTB, command line and serial diagnostic `/init` are kept unchanged. It does not add ADB, fetch missing inputs, or publish firmware. The offline packaging regression is `bash tests/test-tulip-gpu-image.sh ARTIFACT_DIR LOCAL_FIRMWARE_DIR`.
+
+The follow-up Tulip [serial capture](GETTING_THE_LOG.md) showed `qcom/a530_pm4.fw` and `qcom/a530_pfp.fw` both loading at 0.86 s. None of its 16 complete snapshots reported the previous firmware-not-found or GPU-init error. The log did not report secure-world acceptance of `a512_zap.mbn` or a completed GPU submission; framebuffer registration does not establish 3D acceleration.
 
 ## Use
 1. Extract/mount your stock images so one directory holds vendor/firmware, firmware_mnt (NON-HLOS) and bt_firmware.

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Shared by the Tulip Android and ADB image builders.
+# All firmware-enabled Tulip ramdisks must use the same pinned GPU payloads.
 fetch() {
     local stage=$1 name=$2 url=$3 digest=$4
     if [[ -n ${ADB_BUILD_CACHE:-} && -f "$ADB_BUILD_CACHE/$name" ]]; then
         cp "$ADB_BUILD_CACHE/$name" "$stage/$name"
+    elif [[ ${TULIP_FIRMWARE_OFFLINE:-0} == 1 ]]; then
+        printf 'Missing local firmware input: %s\n' "$name" >&2
+        return 1
     else
         curl --fail --location --silent --show-error --retry 2 "$url" -o "$stage/$name"
     fi

@@ -75,6 +75,7 @@ jobs:
               fi
             done < "$list"
           done
+          python3 -I scripts/check-tulip-modules.py out/modules.tar
           if [ "$rc" -eq 0 ]; then echo "all modules.all entries present in modules.tar"; fi
           exit "$rc"
 

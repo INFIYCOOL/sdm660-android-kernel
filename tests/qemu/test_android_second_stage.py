@@ -1,0 +1,122 @@
+import gzip
+import hashlib
+import io
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+HANDOFF = REPO / "handoff/tulip-7.3.6"
+runner = runpy.run_path(str(HERE / "android_second_stage.py"))
+MIB = runner["MIB"]
+
+
+class ConsoleEvidence(unittest.TestCase):
+    entry = "[ 95.1] init: init second stage started!"
+
+    def mounts(self):
+        lines = []
+        for idx, name in enumerate(("system", "vendor", "product", "system_ext", "system_dlkm")):
+            dev = f"/dev/block/dm-{idx + 3}"
+            lines += [f"init: [libfs_mgr] Created logical partition {name} on device {dev}",
+                      f"init: [libfs_mgr] __mount(source={dev},target=/{name},type=ext4)=0: Success"]
+            if name == "system":
+                lines.append("init: Switching root to '/system'")
+        return lines
+
+    def test_neither_mount_fixture_is_real_second_stage(self):
+        for layout in ("physical", "logical-system"):
+            with self.subTest(layout=layout):
+                log = (HANDOFF / f"logs/{layout}.log").read_text().splitlines()
+                self.assertFalse(runner["judge"](log)[0])
+
+    def test_entry_requires_all_prior_mounts_and_root_switch(self):
+        mounts = self.mounts()
+        for log in ([self.entry], [self.entry, *mounts], [l for l in mounts if "target=/vendor" not in l] + [self.entry],
+                    [l for l in mounts if "Switching root" not in l] + [self.entry]):
+            self.assertFalse(runner["judge"](log)[0])
+        self.assertTrue(runner["judge"]([*mounts, self.entry])[0])
+
+    def test_wrong_mapper_cannot_satisfy_a_mount(self):
+        log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]
+        self.assertFalse(runner["judge"]([*log, self.entry])[0])
+
+    def test_first_stage_failure_before_root_switch_is_reported(self):
+        error = "init: Could not read logical partition metadata from /dev/block/by-name/super"
+        passed, detail = runner["judge"]([error, "init: Failed to mount required partitions early"])
+        self.assertFalse(passed)
+        self.assertIn(error, detail)
+
+    def test_diagnostics_survive_a_panic(self):
+        error = "init: Failed to load SELinux policy"
+        passed, detail = runner["judge"]([*self.mounts(), error, "Kernel panic - not syncing"])
+        self.assertFalse(passed)
+        self.assertIn(error, detail)
+        self.assertIn("Kernel panic", detail)
+        self.assertFalse(runner["judge"]([*self.mounts(), self.entry, "Kernel panic"])[0])
+
+
+class PartitionMetadata(unittest.TestCase):
+    def test_real_lpmake_fixture_with_disk_offset(self):
+        fixture = gzip.decompress((HERE / "lp-metadata.gz").read_bytes())
+        disk = io.BytesIO(bytes(MIB) + fixture)
+        self.assertEqual(runner["linear_extents"](disk, MIB, 52 * MIB),
+                         {"system": (2 * MIB, 24 * MIB), "vendor": (26 * MIB, 24 * MIB)})
+
+    def test_reject_corrupt_or_out_of_bounds_metadata(self):
+        fixture = gzip.decompress((HERE / "lp-metadata.gz").read_bytes())
+        for offset in (4096 + 8, 12288 + 12, 12288 + 128):
+            with self.subTest(offset=offset):
+                damaged = bytearray(fixture)
+                damaged[offset] ^= 1
+                with self.assertRaises(ValueError):
+                    runner["linear_extents"](io.BytesIO(damaged), 0, 52 * MIB)
+        with self.assertRaisesRegex(ValueError, "extent"):
+            runner["linear_extents"](io.BytesIO(fixture), 0, MIB)
+
+    def test_fstab_covers_sdk_partitions_without_userdata(self):
+        entries = [line.split() for line in (HERE / "fstab.sdk-super").read_text().splitlines()]
+        for name, target, kind, opts, flags in entries:
+            self.assertEqual(target, f"/{name}")
+            self.assertIn("ro", opts.split(","))
+            self.assertEqual(set(flags.split(",")), {"wait", "logical", "first_stage_mount"})
+        self.assertEqual({(e[0], e[2]) for e in entries},
+                         {(name, kind) for name in runner["PARTITIONS"] for kind in ("ext4", "erofs")})
+
+
+class ImageInspection(unittest.TestCase):
+    def setUp(self):
+        out = REPO / "out"
+        out.mkdir(exist_ok=True)
+        scratch = tempfile.TemporaryDirectory(dir=out)
+        self.addCleanup(scratch.cleanup)
+        self.work = Path(scratch.name)
+
+    def test_ramdisk_contains_pinned_aosp_init(self):
+        ramdisk = self.work / "ramdisk.gz"
+        runner["extract_ramdisk"](HANDOFF / "images/boot-tulip-android-7.3.6-physical.img", ramdisk)
+        init = subprocess.check_output(["bsdtar", "-xOf", ramdisk, "init"])
+        self.assertEqual(hashlib.sha256(init).hexdigest(), "791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b")
+
+    def test_read_only_ext4_slice_and_lookup_miss(self):
+        root = self.work / "root"
+        (root / "system/bin").mkdir(parents=True)
+        (root / "system/bin/init").write_text("filesystem lookup fixture")
+        fs = self.work / "test.ext4"
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", "-b", "1024", "-d", root, fs, "8192"], check=True)
+        disk = self.work / "test.disk"
+        payload = bytes(MIB) + fs.read_bytes()
+        disk.write_bytes(payload)
+        area = MIB, fs.stat().st_size
+        runner["check_files"](disk, area, self.work, [("/absent", "/system/bin/init")])
+        with self.assertRaisesRegex(ValueError, "missing|lacks"):
+            runner["check_files"](disk, area, self.work, [("/missing",)])
+        self.assertEqual(disk.read_bytes(), payload)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

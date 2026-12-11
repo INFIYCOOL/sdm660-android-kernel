@@ -1,0 +1,36 @@
+# Tulip demo ROM and emulator check
+
+The demo is an Android product for the **Redmi Note 6 Pro** (`PRODUCT_DEVICE=tulip`), not Google's emulator ROM. `tulip_demo-userdebug` inherits this port's Tulip vendor services, HALs, policy and mainline kernel module list. Its default device tree is Shenchao, matching the bootloader selection in the handoff; `TULIP_PANEL=tianma` selects the other variant. The demo does not request permissive SELinux and enables the Android framework/vendor and kernel VINTF checks. The original bring-up product is separate.
+
+This profile targets the documented physical, A-only layout: a 64 MiB boot partition, a 3 GiB ext4 system partition and a 2 GiB ext4 vendor partition. It is **not** a retrofit installer or proof of what is installed on a particular phone. Do not use an SDK `super` disk, an emulator vendor, or a vendor image from a different build. No handset boot, hardware support, or completed Android framework boot is claimed.
+
+## Build on an authorized Android build host
+
+Use an adequately provisioned Android source tree with this device tree's mainline userspace dependencies, including the Mesa and graphics HAL modules referenced in `shared/device.mk`. An SDK install or this kernel checkout alone is not an Android build tree. Place `android/device/generic/sdm660` at `device/generic/sdm660` in that tree. Stage the **complete matching** kernel artifact with this repo's `scripts/fetch-prebuilt-kernel.sh` (e.g. the `v14-testing` release); the local `out-73` subset alone lacks `modules.tar`. Stage only firmware you are authorized to use. Do not add private keys or proprietary blobs to the source review.
+
+In the Android build tree:
+
+```bash
+source build/envsetup.sh
+lunch tulip_demo-userdebug
+m target-files-package check_target_files_vintf
+```
+
+Use the resulting **single target-files ZIP**, containing `IMAGES/boot.img`, `IMAGES/system.img` and `IMAGES/vendor.img`. It is a build artifact, not an installer. Never mix images from different builds. An unresolved module, policy or VINTF error is a bring-up blocker; don't disable the check to get a green build.
+
+## Test that same product, without a phone
+
+From the port checkout, with the matching Android host tools on `PATH`:
+
+```bash
+python3 -I -B tests/qemu/tulip_demo.py /path/to/tulip_demo-target_files.zip out/tulip-demo-run-1 \
+  --qemu-kernel /path/to/qemu-debug/arch/arm64/boot/Image
+```
+
+Omit `--qemu-kernel` for package checks only. Use a fresh output directory. The checker requires actual Tulip vendor properties and fstab, enabled VINTF and kernel metadata, correct image size limits, and a boot image matching the selected port kernel and panel DTB. It reads the ext4 images without mounting them and checks their build properties against the same target-files metadata. `--prebuilts` defaults to `out-73`; use `--panel tianma` only for a matching build. The AOSP `check_target_files_vintf` tool must pass. The checker records the hashes of the original three image members in `source-image-sha256.txt`.
+
+For QEMU it extracts the **same boot ramdisk** and places the original system/vendor filesystem bytes (expanded if Android sparse) on a temporary disk. No files are installed into Android and no emulator HALs are substituted. Only the kernel, virtual devices, console and boot-disk discovery differ. The first-stage mounts and real second-stage init entry are checked in `guest/console.log`. This early-boot test does not validate Xiaomi LK or the phone's verified-boot chain, model writable userdata, or test the GPU/display or radios. Google's [API 36 SDK test](TULIP_ANDROID_FIRST_STAGE.md) remains an independent control; passing it does not validate the Tulip ROM.
+
+## GitHub usage
+
+The repository's hosted QEMU workflow is manually dispatched, read-only, time-limited, and uploads only short-lived test logs and hashes. It does not build or publish the full ROM. Do full Android builds on an authorized builder with sufficient disk, memory and budget; do not spread builds across runs or accounts to bypass quotas. Review logs and redistribution rights before sharing artifacts. Follow [GitHub's Actions terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions), [acceptable-use policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies), and the [current Actions limits](https://docs.github.com/en/actions/reference/limits).

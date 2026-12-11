@@ -1,8 +1,7 @@
 include device/generic/sdm660/shared/BoardConfig.mk
 
-# Bring-up stays permissive (inherited from shared/BoardConfig.mk). The sepolicy is still the SDM845 one plus a few
-# tulip genfscon lines, so enforcing will block services until it is audited. Opt in with TULIP_SELINUX_ENFORCING=true.
-ifeq ($(TULIP_SELINUX_ENFORCING),true)
+# The demo must expose policy failures; the separate bring-up target retains its existing default.
+ifneq ($(filter tulip_demo true,$(TARGET_PRODUCT) $(TULIP_SELINUX_ENFORCING)),)
 BOARD_KERNEL_CMDLINE := $(filter-out androidboot.selinux=permissive,$(BOARD_KERNEL_CMDLINE))
 endif
 BOARD_SEPOLICY_DIRS += device/generic/sdm660/tulip/sepolicy

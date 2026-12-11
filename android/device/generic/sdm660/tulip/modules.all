@@ -16,6 +16,7 @@ pmi8998_fg
 qcom-spmi-rradc
 qcom-pmi8998-haptics
 leds-qcom-lpg
+qcom-pbs
 led-class-multicolor
 snd-soc-msm8916-analog
 snd-soc-core
