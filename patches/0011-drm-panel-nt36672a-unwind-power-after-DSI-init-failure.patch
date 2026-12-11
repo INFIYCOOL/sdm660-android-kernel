@@ -1,0 +1,35 @@
+Subject: [PATCH] drm/panel: nt36672a: unwind supplies on failed prepare
+
+A failed DSI initialization leaves the regulator bulk enable outstanding
+and deasserts reset. The panel core does not unprepare a panel whose
+prepare failed. A later prepare can then take another supply reference.
+
+Return a bulk-enable error directly. After a successful power-on, reuse
+the existing power-off sequence on command failure to assert reset and
+release the regulators. Preserve the DSI error for the caller.
+
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36672a.c b/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
+index a31cb35..c1e5ccf 100644
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
+@@ -141,15 +141,18 @@ static int nt36672a_panel_prepare(struct drm_panel *panel)
+ {
+ 	struct nt36672a_panel *pinfo = to_nt36672a_panel(panel);
+ 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->link };
++	int ret;
+ 
+-	dsi_ctx.accum_err = nt36672a_panel_power_on(pinfo);
++	ret = nt36672a_panel_power_on(pinfo);
++	if (ret)
++		return ret;
+ 
+ 	/* send init cmds */
+ 	if (pinfo->desc->send_init_cmds)
+ 		pinfo->desc->send_init_cmds(&dsi_ctx);
+ 
+ 	if (dsi_ctx.accum_err < 0)
+-		gpiod_set_value(pinfo->reset_gpio, 0);
++		nt36672a_panel_power_off(panel);
+ 
+ 	return dsi_ctx.accum_err;
+ }
