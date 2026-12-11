@@ -77,6 +77,7 @@ jobs:
           done
           python3 -I scripts/check-tulip-modules.py out/modules.tar
           grep -Fx CONFIG_CPUSETS_V1=y out/sdm660_android_defconfig.built
+          grep -Fx CONFIG_DM_VERITY_FEC=y out/sdm660_android_defconfig.built
           grep -Fx CONFIG_USERFAULTFD=y out/sdm660_android_defconfig.built
           if [ "$rc" -eq 0 ]; then echo "all modules.all entries present in modules.tar"; fi
           exit "$rc"
