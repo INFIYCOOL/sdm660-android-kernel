@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
-            device-tree-compiler cpio qemu-system-arm git python3
+            device-tree-compiler cpio qemu-system-arm git python3 cryptsetup-bin
 
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
@@ -54,7 +54,7 @@ jobs:
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
           fi
-          for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
+          for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN DM_VERITY_FEC UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
           done
           make -j"$(nproc)" Image
@@ -63,8 +63,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out-qemu/rd
-          aarch64-linux-gnu-gcc -static -O1 -pthread -o out-qemu/rd/init tests/qemu/init.c
-          (cd out-qemu/rd && printf 'init\n' | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
+          aarch64-linux-gnu-gcc -static -O1 -pthread -o out-qemu/rd/init tests/qemu/init.c tests/qemu/verity-fec.c
+          bash tests/qemu/make-verity-fixture.sh out-qemu/rd/verity.img
+          (cd out-qemu/rd && printf '%s\n' init verity.img | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
 
       - name: Run in QEMU and judge the console log
         run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log

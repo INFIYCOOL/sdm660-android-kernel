@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,8 @@
 #endif
 
 #define STRESS_SECONDS 25
+
+bool test_verity_fec(void);
 
 static int failures;
 static atomic_int stop;
@@ -329,6 +332,7 @@ int main(void)
 	check(stat("/proc/uid_cputime/show_uid_stat", &st) == 0, "/proc/uid_cputime/show_uid_stat exists");
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
 	check(stat("/proc/net/xt_quota", &st) == 0, "/proc/net/xt_quota exists (xt_quota2 initialised)");
+	check(test_verity_fec(), "dm-verity FEC recovers a damaged AVB-style data block");
 	test_binder();
 	test_psi();
 	test_android_cpuset();
