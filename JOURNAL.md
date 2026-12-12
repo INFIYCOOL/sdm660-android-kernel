@@ -1,5 +1,7 @@
 # Journal (append newest at the bottom; a new chat should read this first)
 
+See [current kernel status and audit response](CURRENT_STATUS.md) for the active branch.
+
 ## Original project state
 - Target devices: tulip (Redmi Note 6 Pro) first, whyred (Redmi Note 5 Pro) second
 - Kernel base: github.com/sdm660-mainline/linux, branch qcom-sdm660-7.2.y

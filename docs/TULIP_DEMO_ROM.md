@@ -24,12 +24,18 @@ From the port checkout, with the matching Android host tools on `PATH`:
 
 ```bash
 python3 -I -B tests/qemu/tulip_demo.py /path/to/tulip_demo-target_files.zip out/tulip-demo-run-1 \
-  --qemu-kernel /path/to/qemu-debug/arch/arm64/boot/Image
+  --prebuilts /path/to/kernel-artifacts-neutron --qemu-kernel /path/to/qemu-debug/arch/arm64/boot/Image
 ```
 
-Omit `--qemu-kernel` for package checks only. Use a fresh output directory. The checker requires actual Tulip vendor properties and fstab, enabled VINTF and kernel metadata, correct image size limits, and a boot image matching the selected port kernel and panel DTB. It reads the ext4 images without mounting them and checks their build properties against the same target-files metadata. `--prebuilts` defaults to `out-73`; use `--panel tianma` only for a matching build. The AOSP `check_target_files_vintf` tool must pass. The checker records the hashes of the original three image members in `source-image-sha256.txt`.
+Omit `--qemu-kernel` for package checks only. Use a fresh output directory. The checker requires actual Tulip vendor properties and fstab, enabled VINTF and kernel metadata, correct image size limits, and a boot image matching the selected port kernel and panel DTB. It reads the ext4 images without mounting them and checks their build properties against the same target-files metadata. Pass the complete matching 7.3.8 CI artifact via `--prebuilts`. Use `--panel tianma` only for a matching build. The AOSP `check_target_files_vintf` tool must pass. The checker records the hashes of the original three image members in `source-image-sha256.txt`.
 
 For QEMU it extracts the **same boot ramdisk** and places the original system/vendor filesystem bytes (expanded if Android sparse) on a temporary disk. No files are installed into Android and no emulator HALs are substituted. Only the kernel, virtual devices, console and boot-disk discovery differ. The first-stage mounts and real second-stage init entry are checked in `guest/console.log`. This early-boot test does not validate Xiaomi LK or the phone's verified-boot chain, model writable userdata, or test the GPU/display or radios. Google's [API 36 SDK test](TULIP_ANDROID_FIRST_STAGE.md) remains an independent control; passing it does not validate the Tulip ROM.
+
+## Kernel module acceptance
+
+The product checker expects a regular executable or a resolved in-image symlink at `/system/bin/modprobe`. Android 16 [toolbox](https://android.googlesource.com/platform/system/core/+/refs/heads/android16-release/toolbox/Android.bp) installs that symlink. The checker verifies the vendor init command, both module lists and the dependencies against the source archive. It compares every selected .ko byte for byte with the decompressed kernel artifact and checks the vermagic release. The three early objects are checked again inside boot.img. The demo uses the unversioned AOSP module directory. The separately packaged bring-up images use a versioned directory.
+
+These checks require the product image, libarchive tools, debugfs, zstd and the artifact's SHA256SUMS, modules.tar, Image.gz and panel DTB. They cannot establish that a driver bound to real hardware. Preserve the output of the actual target-files checks separately from synthetic fixture results.
 
 ## GitHub usage
 

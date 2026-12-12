@@ -8,16 +8,16 @@ Use the `arm64-v8a/ramdisk.img` member of [Google's API 36 revision 2 AOSP SDK a
 
 ```bash
 unzip -p arm64-v8a-36_r02.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
-bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-physical.img physical
-bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-logical.img logical system
-bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-mixed.img mixed system
+bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-physical.img physical
+bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-logical.img logical system
+bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-mixed.img mixed system
 ```
 
 `physical` mounts system and vendor by GPT name. `logical system` mounts both through device mapper using LP metadata in the physical system partition. `mixed system` mounts logical system and the separate physical vendor filesystem. The generic bring-up fstabs include only first-stage mounts, not `/data` formatting or encryption rules. They are not production verified-boot policies. `TULIP_FSTAB` copies a ROM-supplied fstab without filtering; preserve the installed ROM's AVB settings and any product/system_ext/odm mounts for ROM integration.
 
 The Tulip serial capture showed LP geometry on `mmcblk0p61` (system), an ext-family signature on `mmcblk0p62` (vendor), and no GPT partition named super. This does **not** establish whether `vendor` is a logical volume or a standalone filesystem. Inspect the **partition table** and **block device table** in `lpdump /dev/block/by-name/system` from the installed build or recovery, and compare with the installed ROM's fstab. Do not use `mixed` if physical vendor backs LP extents. Android init's filesystem fallback retries the same block device; declaring ext4 and EROFS alternatives cannot select between physical and logical vendor.
 
-When the kernel directory contains the full Neutron artifact, the builder verifies `Image.gz` and `modules.tar` against that build's checksum manifest. It installs the Qualcomm RNG and Novatek touchscreen drivers and their hard dependencies into the ramdisk for Android first-stage module loading. This path also needs `kmod` and `zstd` on the host. The smaller `out-73` input continues to produce a firmware-only ramdisk. For the full early-driver image, pass the extracted artifact directory in place of `out-73`. Driver binding and input events need Tulip hardware verification.
+When the kernel directory contains the full Neutron artifact, the builder verifies `Image.gz` and `modules.tar` against that build's checksum manifest. It installs the Qualcomm RNG and Novatek touchscreen drivers and their hard dependencies into the ramdisk for Android first-stage module loading. This path also needs `kmod` and `zstd` on the host. The archived `out-73` fixture belongs to 7.3.6 and lacks modules.tar. Keep it separate from 7.3.8 builds. Driver binding and input events need Tulip hardware verification.
 
 The production kernel and DTB are for Tulip. The virtual-disk regression boots physical, fully logical and mixed vendor layouts against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
 
@@ -32,15 +32,28 @@ Use the generic API 36 revision 2 ARM64 SDK archive linked above. [Google's SDK 
 With the SDK's `ramdisk.img` and `system.img` in a separate input directory, run from the project root:
 
 ```bash
+mkdir -p out-qemu/current
+cp linux/arch/arm64/boot/{Image.gz,dts/qcom/sdm636-xiaomi-tulip-shenchao.dtb} out-qemu/current/
+gzip -dc out-qemu/current/Image.gz | cmp - linux/arch/arm64/boot/Image
 TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
-  out-73 /path/to/arm64-v8a/ramdisk.img out/tulip-qemu-sdk.img logical super
+  out-qemu/current /path/to/arm64-v8a/ramdisk.img out/tulip-qemu-sdk.img logical super
 python3 -I -B tests/qemu/android_second_stage.py linux/arch/arm64/boot/Image \
   out/tulip-qemu-sdk.img /path/to/arm64-v8a/system.img out/second-stage-run-1
 ```
 
 Use a QEMU-configured ARM64 `Image` and a new output directory. The runner reads the GPT and checks the primary Android logical-partition metadata. It inspects the system-as-root init, linker, libc and policy paths without mounting anything on the host. The guest sees the original partitions and file labels through a disposable QCOW2 overlay. Allow additional space for one temporary logical filesystem at a time (about 900 MiB for this SDK) and the overlay. The host needs `sfdisk`, `blkid`, `debugfs` for ext4, `dump.erofs` for EROFS, `qemu-img` and `qemu-system-aarch64`. No writable userdata partition or phone peripherals are supplied.
 
-`console.log` records up to ten minutes of guest output. A pass requires successful mounts on all five expected device-mapper partitions, a system root switch and the installed init's `init second stage started!` message. A timeout alone cannot pass. The summary includes the first relevant init diagnostic and any fatal reboot or panic. Files being present does not prove policy loads; entry into second stage does not prove service-manager registration, zygote or `sys.boot_completed=1`.
+The QEMU workflow builds the guest Image, its compressed form and the Shenchao DTB from one checkout. It verifies the compressed kernel against the actual guest Image and checks the device tree against the committed DTB. All four ramdisks are packed afresh. QEMU supplies its own virtual hardware tree and does not use the phone's kernel modules. Each workflow run records the inputs in `guest-inputs.txt`. A separate check compares the packed product drivers with the Neutron artifact.
+
+`console.log` records up to ten minutes of guest output. The SDK runner uses the Ranchu hardware name only when its init file is present. It keeps the Tulip fstab suffix to select the test ramdisk in the first stage. The physical product path always requires Tulip.
+
+| Required level | Evidence |
+|---|---|
+| `--require entry` | All expected mounts before second-stage init, a system root switch and no fatal reboot or panic. Diagnostic only. |
+| `--require enforcing` (default) | Entry, successful SELinux policy load, observed enforcing mode, no transition back to permissive, positive coldboot acknowledgement and no observed property or AVC denials. |
+| `--require framework` | All preceding evidence plus service manager readiness, a zygote PID and the boot-completed property. |
+
+The log checker reports individual observations even when a later requirement fails. A silent or truncated log cannot establish an unobserved milestone. Missing markers may reflect console logging limits. The SDK control covers virtual hardware only.
 
 The host checks run separately with `python3 -I -B tests/qemu/test_android_second_stage.py`. They do not boot Android.
 

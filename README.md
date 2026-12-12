@@ -14,6 +14,8 @@ The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com
 
 ## Tulip status
 
+[Current validation, audit findings and next checks](CURRENT_STATUS.md)
+
 A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, Android 16 SDK init entered second stage with SELinux enforcing. Android framework boot, screen output from the mainline panel driver and usable touch on the handset still require evidence. [Current validation and build handoff](handoff/tulip-7.3.8/README.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
 
 ## Historical Linux 7.2.3 build
@@ -75,12 +77,12 @@ cp ../configs/sdm660_android_defconfig arch/arm64/configs/
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make sdm660_android_defconfig
 make -j"$(nproc)" Image.gz modules
-make -j"$(nproc)" qcom/sdm636-xiaomi-tulip.dtb
+make -j"$(nproc)" qcom/sdm636-xiaomi-tulip.dtb qcom/sdm636-xiaomi-tulip-shenchao.dtb
 make INSTALL_MOD_PATH=../out/modules modules_install
 depmod -b ../out/modules "$(make -s kernelrelease)"
 ```
 
-`scripts/02-build-kernel.sh` does the same and adds the boot.img step.
+`scripts/02-build-kernel.sh` builds the Tulip kernel, DTBs and diagnostic boot image. Use the complete CI artifact for the Android module archive.
 
 ## Boot image
 

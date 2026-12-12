@@ -1,0 +1,43 @@
+# Tulip kernel status · 12 December 2026
+
+Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. Both compilers built the phone kernel. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+
+## Which evidence applies
+
+| Input | Verified | Still open |
+|---|---|---|
+| 7.3.6 handset diagnostic | Serial logs show diagnostic PID 1, eMMC and DRM registration. | Android init on the phone, current kernel hardware behavior. |
+| 7.3.8 debug guest `547bc55` | 29 feature checks, three first-stage layouts and Android 16 SDK second-stage init. | The old success result allowed property denials and mixed-version ramdisk fixtures. The log ends at the coldboot wait. |
+| 7.3.8 phone kernel `4bc108a` | [GCC](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486111), [Neutron](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486113), matching panel DTBs and 81 vendor modules. | Real hardware, including IPA and BAM, and installed product compatibility. |
+| [7.3.8 Shenchao images](handoff/tulip-7.3.8/README.md) | Both candidates packaged and checked. SHA-256 digests are stored with them. | The partition map must distinguish physical vendor from logical vendor. The two candidates are separate experiments. |
+
+The active series is in `patches/`. [Build provenance](docs/UPSTREAM_7.3.md) · [Android init tests](docs/TULIP_ANDROID_FIRST_STAGE.md) · [Product verification](docs/TULIP_DEMO_ROM.md) · [Subsystem evidence](FEATURE_MATRIX.md). The older `out-73/` and 7.3.6 handoff files remain historical fixtures. Current CI takes the guest inputs from the same build.
+
+## Review of the 12 December audit
+
+The supplied audit covers `4bc108a` (file SHA-256 `7d46901807b5d57382fb1603f5792447f535f6cd55b6823cc334bf0476ee6193`). The next two commits already refreshed the handoff. Changes below follow that checkpoint, `8b98693`.
+
+| Finding | Disposition |
+|---|---|
+| F-01–03 | No proof of package overwrite. The repository requests audio.primary.tulip but contains no implementation. Resolve the providing tree and check the final product graph, installed services and VINTF on an Android builder. A kernel build cannot prove these. |
+| F-04–05 | The SDK job builds fresh physical, logical, mixed and SDK inputs. The console checker distinguishes mounts, entry, enforcement, denials, coldboot, service manager, zygote and completion. An explicit entry-only run is diagnostic. |
+| F-06–07 | Storage remains undecided. No release was published. Use the complete matching kernel artifact for product validation. |
+| F-08–12 | QEMU cannot verify modem, radio firmware selection, Android hardware services or device-specific sysfs labels. Avoid speculative SELinux grants. [Current device evidence](FEATURE_MATRIX.md) |
+| F-13 | Both panel trees contain 15 non-overlapping fixed reservations. The framebuffer covers 9,849,600 bytes (4,320 × 2,280) from 0x9d400000. No evidence establishes how much of the larger stock splash region remains live after handoff. The test protects the stated scanout and checks overlap. No memory reservation was changed. |
+| F-14 | Tulip requests toolbox for modprobe. The product checker requires the full CI artifact and checks the loader, indexes, load command, release and driver bytes. Runtime loading and binding remain unverified. |
+| F-15–16 | The shared health code can select the first supply with a status file. Validate power supply types and actual sysfs names before relying on those readings. Product API, fstab, metadata encryption and compatibility still require installed product evidence. |
+| F-17–19 | The status page and build instructions distinguish archived fixtures. Both phone workflows check DT memory. Targeted analysis is manually dispatched. Full schema checks, Coccinelle, a reviewed warning baseline and required branch checks remain open. |
+
+## Local checks
+
+The 16 init tests and 11 product tests passed with both archived fixtures and fresh 7.3.8 packaging using saved guest logs. The memory tests include bad stride, undersized reservation and overlapping region cases. The diagnostic harness and both actual Neutron diagnostic images passed verification. A disposable ext4 vendor image and ramdisk made from the Neutron modules passed all 81 vendor and three early byte comparisons, then rejected a substituted qcom-rng. This exercise did not build a ROM or run the drivers.
+
+## Compiler and source review
+
+To run the focused job, dispatch `build-kernel.yml` on this branch with `analysis_only=true`. The full kernel build remains the default. The job uses `scripts/prepare-kernel.sh` and targets quota2, UID statistics, fsync, panel, DPU, BAM and IPA objects. It requires evidence that sparse checked every selected translation unit. Ubuntu's stock sparse failed Linux 7.3's typeof_unqual probe in [the first analysis](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48976766189), so the workflow builds a pinned sparse revision.
+
+Checkpatch is a separate style report. Across the 14 submitted diffs it reported 16 errors, 32 warnings and 55 checks. Twelve errors concern missing sign-offs, two concern quota2 indentation and two flag writable UID controls. No sign-offs were fabricated. The [Android common UID driver](https://android.googlesource.com/kernel/common/+/refs/heads/android16-6.12/drivers/misc/uid_sys_stats.c) uses the same modes. Android's [genfs labels](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/android16-release/private/genfs_contexts) and [system_server policy](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/android16-release/private/system_server.te) identify the intended caller. Verify those controls in the compiled enforcing policy. The submitted diffs include earlier versions of files changed again later in the series.
+
+## Android boundary
+
+The [Android 16 init source](https://android.googlesource.com/platform/system/core/+/refs/heads/android16-release/init/init.cpp) waits for ro.cold_boot_done=true. The checker requires an explicit already-set or wait-completed message, or a matching property action. The ueventd timing message alone cannot establish that the property service accepted the signal. On the previous SDK log, the denial and later wait were both visible. Avoid treating emulator denials as instructions to relax handset policy.
