@@ -149,6 +149,9 @@ def judge(lines, physical=False):
     required = {"system", "vendor"} if physical else PARTITIONS
     switched = entered = mounts_before_entry = False
     diagnostic = fatal = None
+    first_denial = None
+    enforcing = None
+    coldboot_denied = False
     for line in lines:
         if physical:
             mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
@@ -166,6 +169,14 @@ def judge(lines, physical=False):
         if re.search(r"\binit: init second stage started!\s*$", line) and switched:
             entered = True
             mounts_before_entry = required <= mounted
+        mode = re.search(r"\benforcing=([01])\s+old_enforcing=", line)
+        if mode:
+            enforcing = mode[1] == "1"
+        if entered and "SELinux permission check failed" in line:
+            if not first_denial:
+                first_denial = line.strip()
+            if "Unable to set property 'ro.cold_boot_done'" in line:
+                coldboot_denied = True
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
         if not diagnostic and (early_failure or init_failure):
@@ -174,6 +185,9 @@ def judge(lines, physical=False):
             fatal = line.strip()
     detail = (f"mounted={','.join(sorted(mounted)) or 'none'}; switched root={switched}; second-stage entry={entered}; "
               f"first init diagnostic: {diagnostic or 'none'}; fatal: {fatal or 'none recorded'}")
+    detail += f"\nSELinux enforcing transition={enforcing}, coldboot property denied={coldboot_denied}"
+    if first_denial:
+        detail += f"\nFirst property denial after second stage: {first_denial}"
     return mounts_before_entry and not fatal, detail
 
 

@@ -47,6 +47,16 @@ class ConsoleEvidence(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("second-stage entry=True", detail)
 
+    def test_property_denial_after_entry_is_visible_despite_earlier_fstab_warning(self):
+        denial = "init: Unable to set property 'ro.cold_boot_done' SELinux permission check failed"
+        lines = [*self.mounts(), "init: failed to find device default fstab",
+                 "audit: enforcing=1 old_enforcing=0", self.entry, denial]
+        passed, detail = runner["judge"](lines)
+        self.assertTrue(passed)
+        self.assertIn("SELinux enforcing transition=True", detail)
+        self.assertIn("coldboot property denied=True", detail)
+        self.assertIn(denial, detail)
+
     def test_wrong_mapper_cannot_satisfy_a_mount(self):
         log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]
         self.assertFalse(runner["judge"]([*log, self.entry])[0])
