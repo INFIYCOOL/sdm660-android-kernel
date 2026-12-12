@@ -70,3 +70,9 @@ the helper starts another file and retains the earlier one. Ctrl+C ends capture
 at any time. After the first save, it retries a lost connection for 25 seconds.
 It stops its temporary session on exit. The next normal ADB command starts the usual server.
 With an already authorized ADB server, use `adb -s tulip-diag pull /run/kernel.log` directly.
+
+## Android first-stage retrofit images
+
+Run `adb devices` on the PC and start `bash scripts/capture-tulip-retrofit.sh SERIAL` before leaving recovery. Replace SERIAL with the phone's ADB serial. Keep the terminal open. Ctrl+C stops capture. Output is saved under `out/tulip-adb/retrofit-*/` in a private directory. Each Android connection gets a separate logcat stream and a best-effort dmesg snapshot. Review logs for personal information before sharing.
+
+The script ignores other serials. Recovery and Android can advertise different serials. If Android appears under a different serial, start another capture with that serial. If Android never exposes authorized ADB, live capture is unavailable. On returning to recovery after a disconnect, the script tries to read console-ramoops, dmesg-ramoops and last_kmsg. Use `bash scripts/capture-tulip-retrofit.sh --pstore SERIAL` for a one-time recovery check. A saved log may be absent or from another boot. Check the version and timestamps. The script does not reboot, mount storage or enable debugging.
