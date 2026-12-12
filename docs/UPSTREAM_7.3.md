@@ -1,4 +1,12 @@
-# Moving to the latest sdm660-mainline kernel (7.3)
+# Tulip kernel update, 12 December 2026
+
+The current base is [SDM660 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). This updates ath10k feature support, ADSP power votes and SMP2P reset handling on the 7.3.6 tree. Linux 7.3.8 is the stable release selected for this port. The kernel.org mainline release at the time of the check was 7.4-rc6.
+
+Use `bash scripts/prepare-kernel.sh linux` in a checkout with a fresh kernel directory. It verifies the compressed [kernel.org incremental updates](https://cdn.kernel.org/pub/linux/kernel/v7.x/incr/sha256sums.asc) and applies 7.3.6 → 7.3.7 → 7.3.8. The small Bluetooth patches in `patches/stable/` rebase the SDM660 short-event check onto the upstream lock cleanup path. The intermediate Bluetooth file was compared byte for byte with v7.3.8. All changes are prepared in a private Git index before updating the worktree. The numbered patch directories alone contain only the port changes.
+
+Patch 0013 imports the combined [19 IPA and BAM changes](https://github.com/sdm660-mainline/linux/compare/25e4aa79ba51fdf368c8102c853775943d08199c...3d7a92628d3543179a0f65e4a967fb5708add8eb) from the SDM660 IPA development branch. Patch 0014 enables the two nodes for both Tulip panels. The vendor tree specifies v2.6L, AP and microcontroller stream IDs 0x19c0 and 0x19c2, and IRQs 333 and 432. Its interrupt driver explicitly requests the rising edge for the IPA interrupt. The mainline driver uses an IOMMU mapping for its tables. Validation on a live modem remains open. [Vendor resources](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi#L1554) · [Vendor interrupt driver](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/platform/msm/ipa/ipa_v2/ipa_interrupts.c)
+
+## Original 7.3.6 migration record
 
 Upstream: github.com/sdm660-mainline/linux. Branch naming changed: the new branch is `sdm660-7.3.y` (earlier ones were `qcom-sdm660-X.Y.y`).
 `sdm660-7.3.y` = Linux 7.3.6, tip 0118400a8373373d698f86f4a123f190d423a7ca (2026-11-19). Our pinned base was `qcom-sdm660-7.2.y` at 5690ded61 (7.2.3).
@@ -22,6 +30,6 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 - Refresh dtbs/, and re-run scripts/select-modules.py against the 7.3 build: the module set and file names can differ from 7.2.
 - Re-verify the Neutron clang build and the QEMU harness on the new base.
 
-## Other branches in that repository worth knowing about (not tried)
+## Development branches recorded at the original migration
 `setotau/sdm660-7.3-ipa2` and `setotau/qcom-sdm660-7.2.y-ipa2-wip2` (IPA, the modem data path), `qcom-sdm660-7.2.y-ath10k-patches` (Wi-Fi),
 `setotau/qcom-sdm660-7.1.y-clover-tas2557-speakers` (TAS2557 amplifier, which tulip also uses), fastrpc work-in-progress branches, `qcom-sdm660-7.2.15` (a 7.2 point release).

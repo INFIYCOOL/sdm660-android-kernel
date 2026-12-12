@@ -19,12 +19,12 @@ Only read, never copied into the mainline tree. Compared by reading and by scrip
 
 ## Differences worth knowing (not necessarily bugs)
 1. **Panel reset timing.** 4.19 uses reset high 1 ms, low 5 ms, high 15 ms. Mainline holds 200 ms / 200 ms; the driver comment says it was raised because of "white screen sometimes" on AOSP. A workaround, not a bug.
-2. **Touch address.** 4.19 probes the Novatek at i2c 0x62; mainline `touchscreen@1` uses reg 0x1 (what the mainline novatek-nvt-ts binding expects). If touch ever fails on hardware, 0x62 is the first thing to try.
-3. **Only one of three tulip panel variants is supported.** 4.19 has three E7T panels:
+2. **Touch address.** The downstream DT declares `novatek@62`. Its driver explicitly sends touch-report reads to firmware address `0x01` and uses `0x62` for hardware commands. Mainline reads reports through its I²C client, so Tulip's `touchscreen@1` matches this path. Input events on the handset still need verification. [Vendor address definitions](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/input/touchscreen/nt36xxx/nt36xxx.h) · [Vendor touch-report read](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/input/touchscreen/nt36xxx/nt36xxx.c#L504)
+3. **Tulip panel variants.** 4.19 has three E7T panels:
    - Tianma NT36672A: supported by mainline.
-   - Shenchao NT36672A: same timings and reset as Tianma, but only 12 init commands: it lacks the 17 register writes in the 0xff20 / 0xff24 / 0xff26 pages. Mainline's `shenchao` branch in the driver is for lavender and does not match this. Not supported.
+   - Shenchao NT36672A: same timings and reset as Tianma, but only 12 init commands: it lacks the 17 register writes in the 0xff20 / 0xff24 / 0xff26 pages. Patch 0007 adds the Tulip-specific sequence and a separate Shenchao DTB.
    - BOE FT8719 (FocalTech): different IC. Timings h 124/4/60, v 115/4/12; reset 1/4, 0/1, 1/11 ms; different init (starts `ff 87 19 01`); touch is a FocalTech at i2c 0x38 (reset gpio 66, irq gpio 67). No mainline driver in this tree. Not supported.
-   On a Shenchao or BOE unit the mainline display driver would not light the panel; the bootloader's framebuffer can still show the early test screen.
+   The bootloader's framebuffer can show the early test screen independently of mainline panel initialization.
 4. **Amplifier variants.** 4.19 also lists max98927@3a and tfa98xx@34 on i2c_6 for other SKUs; mainline only has the TAS2557.
 5. **Charger / USB.** 4.19 marks tulip's charger `qcom,micro-usb` (micro-USB, no ID pin). Mainline sets dr_mode = peripheral without extcon: consistent with that, still untested.
 
@@ -37,6 +37,6 @@ A Tianma or Shenchao NT36672A unit shows `nt36672a` (and the Novatek touch); a B
 Your own boot test showed the countdown on screen, but the simple framebuffer set up by the bootloader would show that on any panel, so this still needs checking.
 
 ## Suggested next steps from this comparison
-- Read the panel name above. If it is Tianma, nothing to do. If Shenchao, add a tulip-Shenchao init sequence (12 commands) as a new compatible; if BOE, a new FT8719 panel driver plus FocalTech touch is needed.
+- Match a confirmed NT36672A panel to its Tulip DTB. The BOE option still needs FT8719 display and FocalTech touch support.
 - Keep the 4.19 tree as the first place to look whenever a mainline node has no obvious value (gpio numbers, regulator ranges, i2c addresses).
 - Not yet compared: regulators (voltage ranges), pinctrl groups, charger/fuel-gauge battery profiles (`fg-gen3-batterydata-l6660*`), haptics (ERM, square wave), camera sensors, audio routing.

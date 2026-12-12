@@ -19,13 +19,13 @@ The Tulip serial capture showed LP geometry on `mmcblk0p61` (system), an ext-fam
 
 When the kernel directory contains the full Neutron artifact, the builder verifies `Image.gz` and `modules.tar` against that build's checksum manifest. It installs the Qualcomm RNG and Novatek touchscreen drivers and their hard dependencies into the ramdisk for Android first-stage module loading. This path also needs `kmod` and `zstd` on the host. The smaller `out-73` input continues to produce a firmware-only ramdisk. For the full early-driver image, pass the extracted artifact directory in place of `out-73`. Driver binding and input events need Tulip hardware verification.
 
-The production kernel and DTB are for Tulip. The virtual-disk regression boots the physical and fully logical layouts against a QEMU-configured kernel; the mixed layout has only been checked in the packed image. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
+The production kernel and DTB are for Tulip. The virtual-disk regression boots physical, fully logical and mixed vendor layouts against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
 
 ## SDK control: real second-stage init in QEMU
 
 For the demo **ROM for the phone**, use the [Tulip Android product and same-image QEMU test](TULIP_DEMO_ROM.md). The SDK path below is only a control, not a ROM for Tulip.
 
-The optional `android_second_stage` input to `bughunt-qemu.yml` runs both mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. This uses an emulator-only fstab, not a change to either handset image. SELinux is not set permissive.
+The optional `android_second_stage` input to `bughunt-qemu.yml` runs the three mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. This uses an emulator-only fstab, not a change to either handset image. SELinux is not set permissive.
 
 Use the generic API 36 revision 2 ARM64 SDK archive linked above. [Google's SDK manifest](https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml) lists 810736863 bytes and SHA-1 `62ad6714df790f89c8a8ad32552ffe20bb16fe87`. Despite its name, `arm64-v8a/system.img` is a **GPT disk**, not an ext4 partition. Its `super` contains `system`, `vendor`, `system_ext`, `product`, and `system_dlkm`. The standalone `vendor.img` is a different GPT disk and is not needed. Do not nest either disk inside a synthetic partition or combine partitions from different Android releases.
 
@@ -55,3 +55,5 @@ lpmake --device system:54525952 --super-name system --metadata-size 65536 --meta
 lpdump super.raw
 head -c 1048576 super.raw | gzip -n -9 > lp-metadata.gz
 ```
+
+The standalone Android image includes the product firmware search path `/vendor/firmware/` for direct kernel requests after vendor mounts. The packed GPU firmware is also available to the kernel before the mount. [Measured boot milestones](../handoff/tulip-2026-12-11/kernel-progress.md)

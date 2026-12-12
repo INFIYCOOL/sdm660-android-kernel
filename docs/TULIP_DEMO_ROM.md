@@ -6,7 +6,7 @@ This profile targets the documented physical, A-only layout: a 64 MiB boot parti
 
 ## Build on an authorized Android build host
 
-Use an adequately provisioned Android source tree with this device tree's mainline userspace dependencies, including the Mesa and graphics HAL modules referenced in `shared/device.mk`. An SDK install or this kernel checkout alone is not an Android build tree. Place `android/device/generic/sdm660` at `device/generic/sdm660` in that tree. Stage the **complete matching** kernel artifact with this repo's `scripts/fetch-prebuilt-kernel.sh` (e.g. the `v14-testing` release); the local `out-73` subset alone lacks `modules.tar`. Stage only firmware you are authorized to use. Do not add private keys or proprietary blobs to the source review.
+Use an adequately provisioned Android source tree with this device tree's mainline userspace dependencies, including the Mesa and graphics HAL modules referenced in `shared/device.mk`. An SDK install or this kernel checkout alone is not an Android build tree. Place `android/device/generic/sdm660` at `device/generic/sdm660` in that tree. Stage the **complete matching** kernel artifact with this repo's `scripts/fetch-prebuilt-kernel.sh` (use the extracted 7.3.8 Neutron artifact for the current IPA and RMNET payload); the local `out-73` subset alone lacks `modules.tar`. Stage only firmware you are authorized to use. Do not add private keys or proprietary blobs to the source review.
 
 In the Android build tree:
 

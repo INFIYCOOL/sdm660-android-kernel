@@ -2,6 +2,8 @@
 
 Resume on `mainline-android-port`. This checkpoint follows the December 5 handoff at `ab6d08a` and the F2FS security-label commit `7f83f94`. Linux 7.3.6 has reached the serial diagnostic on Tulip. Booting the installed Android userspace on this handset remains unverified. The current test scope is emulator only.
 
+The entries below record checkpoint `65f0092`. [Subsequent kernel fixes, Android boot images and emulator results](kernel-progress.md)
+
 ## Changes since December 5
 
 | Area | Change and evidence |

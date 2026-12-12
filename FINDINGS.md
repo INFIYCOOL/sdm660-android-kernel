@@ -1,5 +1,7 @@
 # Findings (2026-11-22)
 
+The entries below describe the original 7.2.3 build. [Current Linux 7.3.8 validation](handoff/tulip-2026-12-11/kernel-progress.md)
+
 ## Base tree
 - sdm660-mainline/linux @ qcom-sdm660-7.2.y, Linux 7.2.3, commit 5690ded61.
 - Already has: sdm636-xiaomi-tulip.dts, sdm636-xiaomi-whyred-common.dtsi + -tianma / -shenchao variants.

@@ -1,6 +1,6 @@
 # Journal (append newest at the bottom; a new chat should read this first)
 
-## Project state
+## Original project state
 - Target devices: tulip (Redmi Note 6 Pro) first, whyred (Redmi Note 5 Pro) second
 - Kernel base: github.com/sdm660-mainline/linux, branch qcom-sdm660-7.2.y
 - Current phase: 1-2 (config + DTB verified; no hardware test yet)
@@ -127,3 +127,9 @@
   3 boot images incl. boot-tulip-shenchao-test.img, all PASS the packed-image checks.
 - CI on 7.3.6: clang 47475770597, GCC 47475767830, QEMU 47475736111 all green; QEMU 19 PASS.
 - Release v14-testing (pre-release).
+
+## 12 December 2026 · Tulip 7.3.8
+
+[Current images, build IDs and boot milestones](handoff/tulip-7.3.8/README.md) · [Changes since 65f0092](handoff/tulip-2026-12-11/kernel-progress.md)
+
+Both compilers passed after refreshing the two Tulip DTBs. The debug guest passed all 29 checks and three partition layouts. The Android 16 SDK reached second-stage init under enforcing SELinux and then reported a coldboot property denial. The two Shenchao images remain handset-untested. Scope remains emulator only.

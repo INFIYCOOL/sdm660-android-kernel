@@ -3,24 +3,22 @@
 > **AI disclosure:** this document was prepared by an AI agent (OpenHands) on behalf of INFIYOP. Verify anything before acting on it.
 
 
-Mainline Linux kernel (7.2.3) ported to run as an **Android** kernel on SDM636 devices.
+This branch ports mainline Linux **7.3.8** to Android on the Snapdragon 636 Redmi Note 6 Pro (Tulip).
 
 | Device | Codename | Status |
 |---|---|---|
 | Redmi Note 6 Pro | `tulip` | primary target |
 | Redmi Note 5 Pro | `whyred` | second target (tianma / shenchao panel variants) |
 
-Base tree: `github.com/sdm660-mainline/linux`, branch `qcom-sdm660-7.2.y`
-(commit `5690ded61`, Linux 7.2.3).
+The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the 14 numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
 
-Only firmware blobs are reused from the stock vendor partition. Everything above that
-is mainline + Mesa/freedreno + minigbm + drm_hwcomposer + generic Android HALs.
+## Tulip status
 
-## Status
+A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, Android 16 SDK init entered second stage with SELinux enforcing. Android framework boot, screen output from the mainline panel driver and usable touch on the handset still require evidence. [Current validation and build handoff](handoff/tulip-7.3.8/README.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
 
-**Builds cleanly. Has not booted on hardware yet.**
+## Historical Linux 7.2.3 build
 
-Verified 2026-11-22 on a 4-core x86-64 machine:
+The 22 November 2026 build produced the following results.
 
 - `Image.gz` — 13,443,377 bytes
 - `sdm636-xiaomi-tulip.dtb` — 58,610 bytes
@@ -71,9 +69,8 @@ scripts/                     backup, postmarketOS bring-up, local build
 ```bash
 sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
                         device-tree-compiler zstd kmod
-git clone --depth 1 --branch qcom-sdm660-7.2.y https://github.com/sdm660-mainline/linux.git linux
+bash scripts/prepare-kernel.sh linux
 cd linux
-for p in ../patches/[0-9][0-9][0-9][0-9]-*.patch; do git apply "$p"; done
 cp ../configs/sdm660_android_defconfig arch/arm64/configs/
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make sdm660_android_defconfig
@@ -87,14 +84,7 @@ depmod -b ../out/modules "$(make -s kernelrelease)"
 
 ## Boot image
 
-`boot.img` is **not** built here on purpose: `PAGESIZE`, `BASE`, `KERNEL_OFFSET`
-and `CMDLINE` must be read from your own stock `boot.img`, not guessed.
-
-```bash
-unpackbootimg -i backup-*/boot.img -o stock/     # prints the exact values
-```
-
-Then pass them to `mkbootimg` (see `scripts/02-build-kernel.sh`).
+The Neutron workflow packages a minimal diagnostic init in its test images. The Android image builder uses the same build's kernel, DTB and modules with Google's API 36 first-stage init. [Android image builder and storage layouts](docs/TULIP_ANDROID_FIRST_STAGE.md)
 
 ## Hardware bring-up
 

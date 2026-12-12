@@ -10,7 +10,7 @@ Principle: a bug found on a desk costs one patch; a bug found on the phone costs
 | 3 | liblight/lights.c (series patch 3) | the new scaling `value*max/255` can round a non-zero request to 0 and switch the panel off (the old code forbade 0) | medium | clamp non-zero requests to at least 1 |
 
 ## Concerns I could not settle by reading (need a runtime test or the device)
-- xt_quota2 (series patch 1) now respects inversion in grow mode and skips the logging transition when `--no-change` is set. Both differ from the Android common kernel. Android's netd rules should not use them, but this is unverified.
+- Patch 0012 brings grow/invert and countdown/no-change exhaustion into line with Android common. The host test checks match results, counters and notifications. An end-to-end netd/iptables test is still open.
 - uid_sys_stats (series patch 1) removed the deferred-work path: the exit probe now takes the bucket spinlock unconditionally and a new `snapshot_lock` mutex serialises proc readers/writers. The reasoning in the patch holds on reading, but lock ordering across update_io_stats_all/update_io_stats_uid cannot be proven without lockdep. This is what the QEMU harness is for.
 - genfscon paths in tulip/sepolicy/genfs_contexts are guesses: the rmtfs path ends in `/rmtfs`, but the mainline driver names its child device `qcom_rmtfs_mem<N>`. Check `ls /sys/devices/platform/85e00000.memory` on the phone.
 - The first-stage `exec - root -- /system/bin/modprobe` under enforcing SELinux is untested.
