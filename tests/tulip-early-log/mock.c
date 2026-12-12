@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Link-time doubles, never access USB, mount filesystems or exec a real init. */
+#define _GNU_SOURCE
+#include <assert.h>
+#include <fcntl.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <unistd.h>
+
+extern int launcher(int argc, char **argv);
+static jmp_buf done;
+static int mode, mounts, attempts, waits, ready, restored;
+static const char *opened;
+
+pid_t __wrap_getpid(void) { return 1; }
+int __wrap_open(const char *path, int flags, ...) {
+    (void)flags;
+    opened = path;
+    return 100;
+}
+int __wrap_close(int fd) { assert(fd == 100); return 0; }
+int __wrap_rename(const char *from, const char *to) {
+    assert(!strcmp(from, "/init.aosp") && !strcmp(to, "/init"));
+    restored++;
+    return 0;
+}
+int __wrap_mkdir(const char *dir, mode_t flags) {
+    assert(!strncmp(dir, "/mnt/usb_gadget/", 16) && flags == 0755);
+    return 0;
+}
+int __wrap_symlink(const char *from, const char *to) {
+    assert(strstr(from, "/functions/acm.usb0") && strstr(to, "/configs/c.1/acm.usb0"));
+    return 0;
+}
+int __wrap_mount(const char *src, const char *target, const char *type, unsigned long flags, const void *data) {
+    (void)src; (void)target; (void)flags; (void)data;
+    if (mode == 2 && !strcmp(type, "configfs"))
+        return -1;
+    mounts++;
+    return 0;
+}
+int __wrap_umount2(const char *path, int flags) {
+    (void)path;
+    assert(flags == MNT_DETACH && mounts > 0);
+    mounts--;
+    return 0;
+}
+ssize_t __wrap_write(int fd, const void *data, size_t size) {
+    assert(fd == 100);
+    if (strstr(opened, "/UDC")) {
+        assert(size == strlen("a800000.usb") && !memcmp(data, "a800000.usb", size));
+        attempts++;
+        if (mode == 1 || attempts < 3)
+            return -1;
+    }
+    if (strstr(data, "waiting for host"))
+        ready++;
+    return size;
+}
+ssize_t __wrap_read(int fd, void *buf, size_t size) {
+    assert(fd == 100);
+    const char *value = strstr(opened, "/state") ? (mode == 3 ? "idle" : "configured") : "ttyGS0 tty0";
+    assert(strlen(value) < size);
+    memcpy(buf, value, strlen(value));
+    return strlen(value);
+}
+unsigned int __wrap_sleep(unsigned int seconds) { waits += seconds * 10; return 0; }
+int __wrap_usleep(useconds_t usec) { assert(usec == 100000); waits++; return 0; }
+int __wrap_execv(const char *path, char *const argv[]) {
+    assert(!strcmp(path, "/init") && !strcmp(argv[0], "/init") && !strcmp(argv[1], "test"));
+    assert(restored == 1 && mounts == 0);
+    longjmp(done, 1);
+}
+int main(void) {
+    for (mode = 0; mode < 4; ++mode) {
+        char *argv[] = { "/init", "test", NULL };
+        mounts = attempts = waits = ready = restored = 0;
+        if (!setjmp(done)) {
+            launcher(2, argv);
+            return 1;
+        }
+        assert(waits <= 300);
+        assert(ready == ((mode == 0 || mode == 3) ? 8 : 0));
+        assert(attempts == (mode == 1 ? 100 : mode == 2 ? 0 : 3));
+    }
+    puts("PASS Android handoff after delayed UDC, absent UDC, configfs failure and no host");
+    return 0;
+}

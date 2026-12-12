@@ -7,3 +7,9 @@ The image ending in **retrofit.img** matches the five logical volumes in the sup
 Each logical name has an ext4 entry per recovery and an EROFS fallback on the same mapped device. Recovery assigns physical logdump to /metadata. This diagnostic requests a read-only ext4 mount without journal replay and omits format, repair, cache and userdata instructions. It assumes LP metadata lives on system based on earlier serial evidence. It does not supply a complete Android data, encryption or AVB policy. No handset test was performed. Verify downloads with `sha256sum -c SHA256SUMS` in this directory.
 
 [Current audit and QEMU results](../../../CURRENT_STATUS.md) · [Repacking instructions](../../../docs/TULIP_ANDROID_FIRST_STAGE.md)
+
+## USB serial from first-stage Android init
+
+Use `boot-tulip-retrofit-serial.img` for a temporary diagnostic boot if the ADB watcher stays disconnected. Start [the Linux reader](../../../docs/GETTING_THE_LOG.md#tulip-retrofit-on-linux-738) on the PC first. The launcher sets up `ttyGS0`, then hands PID 1 to the original Android init. The kernel, Shenchao DTB, fstab, modules and Android init payload match the retrofit image. This diagnostic occupies the USB controller and may affect Android USB startup. Handset validation is pending.
+
+The host and ARM64 user-mode QEMU tests simulated a delayed or absent controller, configfs failure and a missing host. A virtual serial port test covered device filtering and reconnects. The next evidence needed is a phone log around `handing PID 1` and the first mount or init error after it.

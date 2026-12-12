@@ -1,4 +1,35 @@
-# Getting the kernel log out of the test image (no UART, pstore did not work)
+# Getting the Tulip boot log
+
+## Tulip retrofit on Linux 7.3.8
+
+Run commands from the repository root. If the phone is already in recovery with ADB, try `bash scripts/capture-tulip-retrofit.sh --pstore 48a63cca` before another reboot. Recovery may expose the previous kernel log. Check the version and timestamps to identify the boot.
+
+For a fresh test, connect a USB data cable and start the reader in a Linux terminal before booting. If access to serial ports requires sudo, run `sudo -v` in that terminal first so the password prompt does not delay capture.
+
+```sh
+bash scripts/capture-tulip-early.sh
+```
+
+With Tulip in fastboot and a bootloader supporting temporary boot, use another terminal from the same directory.
+
+```sh
+fastboot boot handoff/tulip-7.3.8/bf04c97/boot-tulip-retrofit-serial.img
+```
+
+The diagnostic launcher waits up to 10 seconds for `a800000.usb` and up to 12 seconds for configuration, then emits eight one-second markers after a successful bind. Look for `tulip-initlog: handing PID 1 to Android /init`. The reader matches `1d6b:0104` with serial `tulip-initlog` and product `Tulip Android early log`. It appends reconnects to the same `out/tulip-adb/early-*.log`. Stop it with Ctrl+C after the failure or reboot. Check the saved byte count. An empty file means the PC received no serial bytes. Record whether the reader ever printed `Connected`.
+
+This stream carries kernel console messages, including Android init messages sent to kmsg. Early messages can overflow the USB console buffer. Android USB reconfiguration or a reboot can end the stream. The diagnostic gadget can also prevent Android from starting ADB. Review logs for identifiers before sharing.
+
+### Rebuild and test
+
+The builder expects the checked-in retrofit image, bsdtar and a static ARM64 cross compiler. Use `--cc` to select the compiler. Choose a fresh output path.
+
+```sh
+bash tests/tulip-early-log/test.sh
+python3 scripts/make-tulip-early-log.py out/boot-tulip-retrofit-serial.img
+```
+
+## Older countdown images
 
 The test init now offers three independent routes. Use any of them; send me whatever you get.
 The init has since been cross-compiled for aarch64 (0 warnings under `-Wall -Wextra`) and packed into the v11 test images. None of these routes has been tried on a phone yet.
