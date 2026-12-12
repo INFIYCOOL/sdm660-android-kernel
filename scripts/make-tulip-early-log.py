@@ -27,17 +27,23 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(compiler, dest):
+def build(compiler, dest, qcom_vendor):
     original = source.read_bytes()
     if digest(original) != 'cdf707b806d2fa3c96a71556ead309db7fb8c2a19961244f86ba1ff2a2d50a75':
         raise ValueError('Expected the original bf04c97 retrofit image')
     cmdline, kernel, rd = payload(original)
     cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
+    sources = [repo / 'tests/tulip-early-log/init.c']
+    if qcom_vendor:
+        # Select the ramdisk fstab before switch_root and vendor's qcom files afterwards.
+        cmdline = cmdline.replace('androidboot.hardware=tulip',
+                                  'androidboot.hardware=qcom androidboot.fstab_suffix=tulip')
+        sources.extend(['-DTULIP_QCOM', repo / 'tests/tulip-early-log/qcom.c'])
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         work = Path(tmp)
         launcher = work / 'init'
         subprocess.run([compiler, '-static', '-Os', '-s', '-Wall', '-Wextra', '-Werror',
-                        repo / 'tests/tulip-early-log/init.c', '-o', launcher], check=True)
+                        *sources, '-o', launcher], check=True)
         (work / 'kernel').write_bytes(kernel)
         (work / 'base.cpio').write_bytes(gzip.decompress(rd))
         # Let libarchive copy special device nodes without extracting them on the PC.
@@ -77,11 +83,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--cc', default='aarch64-linux-gnu-gcc')
+    parser.add_argument('--qcom-vendor', action='store_true',
+                        help='Use Qualcomm vendor init with read-only eMMC and the legacy SDHCI path')
     args = parser.parse_args()
     try:
         compiler = shutil.which(args.cc)
         if not compiler:
             raise ValueError('Missing ARM64 cross compiler')
-        build(str(Path(compiler).absolute()), args.image)
+        build(str(Path(compiler).absolute()), args.image, args.qcom_vendor)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

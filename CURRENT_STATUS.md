@@ -1,14 +1,20 @@
-# Tulip kernel status · 12 December 2026
+# Tulip kernel status · 13 December 2026
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. Both compilers built the phone kernel. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
 [Latest Shenchao test images](handoff/tulip-7.3.8/bf04c97/README.md) · [Neutron build after patch 0015](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48977410907). The Neutron workflow passed at `bf04c97`, with no Clang warnings recorded. Both images passed offline verification. The full GCC phone build below predates patch 0015. Targeted GCC and sparse checks include it.
 
+## Handset update
+
+Two USB serial captures from the retrofit launcher reached Android second-stage init. In the longer capture, the five ext4 mounts completed by 11.02 seconds, second-stage init started at 11.49 seconds and init began waiting for `vdc keymaster earlyBootEnded` at 19.10 seconds. The log still reported missing Keymaster 3.0 and `android.security.maintenance` after 223 seconds. There was no observed Zygote startup.
+
+Both captures show a failed import of `/vendor/etc/init/hw/init.tulip.rc` and a missing default fstab in vold. The [Qualcomm serial candidate](handoff/tulip-7.3.8/bf04c97/README.md#qualcomm-vendor-test) corrects vendor file selection for the reference tree and adapts the eMMC controller path. The installed vendor files and the Keymaster service still require handset validation.
+
 ## Recovery layout update
 
 The owner's recovery maps **system, system_ext, product, vendor and odm** through device mapper and labels all five logical in recovery.fstab. Physical GPT names system and vendor also exist. They do not mean vendor should be mounted directly. The new [retrofit candidate](handoff/tulip-7.3.8/bf04c97/README.md) covers these five logical mount points and maps logdump to /metadata read-only. It keeps the kernel and DTB from bf04c97. The older logical candidate omitted three mount points. The mixed candidate assumes physical vendor.
 
-The recovery lpdump service was unavailable and blkid was absent. Earlier serial evidence placed LP geometry on the physical system partition. Full backing extents and installed filesystem types are unconfirmed. No handset or five-volume guest boot result is available for this new image. The earlier SDK layout uses system_dlkm in place of odm.
+Earlier serial evidence placed LP geometry on the physical system partition. The handset mounted all five logical volumes as ext4. Full backing extents remain unconfirmed. The earlier SDK layout uses system_dlkm in place of odm.
 
 ## Which evidence applies
 

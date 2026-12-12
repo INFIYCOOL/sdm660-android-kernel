@@ -179,6 +179,22 @@ class ImageInspection(unittest.TestCase):
         source = (REPO / "android/device/generic/sdm660/tulip/fstab.retrofit").read_text()
         self.assertEqual(rows, [line.split() for line in source.splitlines() if line and not line.startswith("#")])
 
+    def test_qcom_serial_selects_vendor_after_tulip_first_stage(self):
+        images = REPO / "handoff/tulip-7.3.8/bf04c97"
+        before = self.work / "before.gz"
+        after = self.work / "after.gz"
+        old = runner["extract_ramdisk"](images / "boot-tulip-retrofit-serial.img", before)
+        args = runner["extract_ramdisk"](images / "boot-tulip-qcom-serial.img", after)
+        self.assertEqual(set(old) - set(args), {"androidboot.hardware=tulip"})
+        self.assertEqual(set(args) - set(old),
+                         {"androidboot.hardware=qcom", "androidboot.fstab_suffix=tulip"})
+        for path in ("first_stage_ramdisk/fstab.tulip", "init.aosp"):
+            self.assertEqual(subprocess.check_output(["bsdtar", "-xOf", before, path]),
+                             subprocess.check_output(["bsdtar", "-xOf", after, path]))
+        launcher = subprocess.check_output(["bsdtar", "-xOf", after, "init"])
+        self.assertIn(b"/sys/block/mmcblk0/force_ro", launcher)
+        self.assertIn(b"block/platform/soc/c0c4000.sdhci", launcher)
+
     def test_ramdisk_contains_pinned_aosp_init(self):
         ramdisk = self.work / "ramdisk.gz"
         runner["extract_ramdisk"](PHYSICAL, ramdisk)

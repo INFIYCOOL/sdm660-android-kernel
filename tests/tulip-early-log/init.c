@@ -65,6 +65,54 @@ static void note(const char *msg)
         put("/dev/console", msg);
 }
 
+#ifdef TULIP_QCOM
+int link_controller(int dev);
+
+/* The vendor fstab may request repairs. Set the MMC driver's in-memory
+ * disk flag before exposing the partitions to Android's mount_all. */
+static void protect_storage(void)
+{
+    if (!contains("/sys/block/mmcblk0/device/type", "MMC\n") ||
+        !contains("/sys/block/mmcblk0/mmcblk0p61/uevent", "PARTNAME=system\n") ||
+        put("/sys/block/mmcblk0/force_ro", "1") ||
+        !contains("/sys/block/mmcblk0/ro", "1\n") ||
+        !contains("/sys/block/mmcblk0/mmcblk0p61/ro", "1\n")) {
+        note("<3>tulip-initlog: cannot verify read-only eMMC, halted before Android init\n");
+        for (;;)
+            pause();
+    }
+    note("<5>tulip-initlog: eMMC read-only verified, selecting Qualcomm vendor init\n");
+    if (access("/dev/qseecom", F_OK))
+        note("<4>tulip-initlog: /dev/qseecom absent before Android init\n");
+}
+
+/* AOSP mounts a fresh /dev. Install the alias there as soon as its first
+ * block links appear, before the vendor's on-fs action looks up bootdevice. */
+static void start_alias_worker(void)
+{
+    pid_t child = fork();
+    if (child < 0) {
+        note("<3>tulip-initlog: could not start controller alias worker\n");
+        return;
+    }
+    if (child)
+        return;
+    int dev = -1, result = 1;
+    for (int i = 0; i < 500 && result == 1; ++i) {
+        usleep(10000);
+        if (dev < 0 && !access("/dev/kmsg", F_OK))
+            dev = open("/dev", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dev >= 0)
+            result = link_controller(dev);
+    }
+    if (result)
+        note("<3>tulip-initlog: could not resolve legacy eMMC path\n");
+    else
+        note("<5>tulip-initlog: legacy eMMC alias verified for c0c4000.sdhci\n");
+    _exit(result != 0);
+}
+#endif
+
 #ifdef TULIP_TEST
 #define main launcher
 #endif
@@ -97,6 +145,9 @@ int main(int argc, char **argv)
     } else {
         note("<3>tulip-initlog: USB setup failed, continuing boot\n");
     }
+#ifdef TULIP_QCOM
+    protect_storage();
+#endif
     /* Configfs gadget objects persist until removed or the machine reboots. */
     if (cfg)
         umount2("/mnt", MNT_DETACH);
@@ -105,6 +156,9 @@ int main(int argc, char **argv)
     note("<5>tulip-initlog: handing PID 1 to Android /init\n");
     if (dev)
         umount2("/dev", MNT_DETACH);
+#ifdef TULIP_QCOM
+    start_alias_worker();
+#endif
     argv[0] = "/init";
     execv(argv[0], argv);
     perror("exec Android /init");
