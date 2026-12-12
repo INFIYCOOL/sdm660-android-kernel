@@ -1,0 +1,23 @@
+Run 48975614594 / e7b27e7. Guest log re-evaluated with the coldboot check at d6d1c1f.
+{'entry': True, 'enforcing': False, 'framework': False}
+mounted=product,system,system_dlkm,system_ext,vendor; switched root=True; second-stage entry=True; first init diagnostic: [  166.412384] init: Unable to read config file '/init.ranchu.rc': open() failed: No such file or directory; fatal: none recorded
+SELinux enforcing transition=True, coldboot property denied=True
+First property denial after second stage: [  169.863343] init: Unable to set property 'ro.gsid.image_running' from uid:0 gid:0 pid:1: SELinux permission check failed
+First AVC denial: [  170.071769] audit: type=1107 audit(168.356:4): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=u:r:init:s0 msg='avc:  denied  { set } for property=ro.gsid.image_running pid=1 uid=0 gid=0 scontext=u:r:init:s0 tcontext=u:object_r:gsid_prop:s0 tclass=property_service permissive=0'
+FIRST_STAGE_MOUNTS_PASS=1
+SECOND_STAGE_ENTERED=1
+SELINUX_POLICY_LOADED_AND_ENFORCING=1
+NO_UNHANDLED_PROPERTY_DENIALS=0
+NO_AVC_DENIALS=0
+COLDBOOT_ACKNOWLEDGED=0
+SERVICE_MANAGER_READY=0
+ZYGOTE_STARTED=0
+SYS_BOOT_COMPLETED=0
+Required milestone enforcing: FAIL
+[  131.512389] audit: type=1404 audit(130.016:3): enforcing=1 old_enforcing=0 auid=4294967295 ses=4294967295 enabled=1 old-enabled=1 lsm=selinux res=1
+[  136.097079] init: init second stage started!
+[  166.459964] init: Parsing file /vendor/etc/init/hw/init.ranchu.rc...
+[  234.167207] audit: type=1107 audit(232.668:11): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=u:r:init:s0 msg='avc:  denied  { set } for property=ro.cold_boot_done pid=97 uid=0 gid=0 scontext=u:r:ueventd:s0 tcontext=u:object_r:cold_boot_done_prop:s0 tclass=property_service permissive=0'
+[  234.171390] init: Unable to set property 'ro.cold_boot_done' from uid:0 gid:0 pid:97: SELinux permission check failed
+[  234.213153] ueventd: Coldboot took 38.71 seconds
+[  391.180500] init: processing action (wait_for_coldboot_done) from (<Builtin Action>:0)

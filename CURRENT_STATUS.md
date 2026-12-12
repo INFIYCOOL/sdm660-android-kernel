@@ -2,6 +2,8 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. Both compilers built the phone kernel. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
+[Latest Shenchao test images](handoff/tulip-7.3.8/bf04c97/README.md) · [Neutron build after patch 0015](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48977410907). The Neutron workflow passed at `bf04c97`, with no Clang warnings recorded. Both images passed offline verification. The full GCC phone build below predates patch 0015. Targeted GCC and sparse checks include it.
+
 ## Which evidence applies
 
 | Input | Verified | Still open |
@@ -9,7 +11,7 @@ Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `ma
 | 7.3.6 handset diagnostic | Serial logs show diagnostic PID 1, eMMC and DRM registration. | Android init on the phone, current kernel hardware behavior. |
 | 7.3.8 debug guest `547bc55` | 29 feature checks, three first-stage layouts and Android 16 SDK second-stage init. | The old success result allowed property denials and mixed-version ramdisk fixtures. The log ends at the coldboot wait. |
 | 7.3.8 phone kernel `4bc108a` | [GCC](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486111), [Neutron](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486113), matching panel DTBs and 81 vendor modules. | Real hardware, including IPA and BAM, and installed product compatibility. |
-| [7.3.8 Shenchao images](handoff/tulip-7.3.8/README.md) | Both candidates packaged and checked. SHA-256 digests are stored with them. | The partition map must distinguish physical vendor from logical vendor. The two candidates are separate experiments. |
+| [Earlier 7.3.8 Shenchao images](handoff/tulip-7.3.8/README.md) | Both candidates packaged and checked. SHA-256 digests are stored with them. | The partition map must distinguish physical vendor from logical vendor. The two candidates are separate experiments. |
 
 The active series is in `patches/`. [Build provenance](docs/UPSTREAM_7.3.md) · [Android init tests](docs/TULIP_ANDROID_FIRST_STAGE.md) · [Product verification](docs/TULIP_DEMO_ROM.md) · [Subsystem evidence](FEATURE_MATRIX.md). The older `out-73/` and 7.3.6 handoff files remain historical fixtures. Current CI takes the guest inputs from the same build.
 
@@ -43,3 +45,11 @@ Checkpatch is a separate style report. Across the 15 submitted diffs it reported
 ## Android boundary
 
 The [Android 16 init source](https://android.googlesource.com/platform/system/core/+/refs/heads/android16-release/init/init.cpp) waits for ro.cold_boot_done=true. The checker requires an explicit already-set or wait-completed message, or a matching property action. The ueventd timing message alone cannot establish that the property service accepted the signal. On the previous SDK log, the denial and later wait were both visible. Avoid treating emulator denials as instructions to relax handset policy.
+
+## Matched QEMU rerun
+
+[Run 48975614594](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48975614594) at `e7b27e7` used 7.3.8 with the IPA series. It precedes the UID linkage fix. All 29 guest checks passed. The three freshly packed physical, logical and mixed fixtures reached their handoffs. The SDK control then failed its required enforcing check.
+
+The SDK contained both /etc/fstab.ranchu and /etc/init/hw/init.ranchu.rc on vendor. The guest used Ranchu hardware with the Tulip first-stage fstab suffix. It mounted all five partitions, switched root, entered enforcing mode at 131.512 s and reached second-stage init at 136.097 s. The earlier default-fstab lookup error disappeared. The log still shows 20 property permission failures. At 234.171 s the property service rejected ro.cold_boot_done, followed by a ueventd timing message. At 391.181 s the last observed init action waited for coldboot. The [log excerpt](docs/TULIP_QEMU_48975614594.txt) includes the result after applying the additional positive acknowledgement check to the saved log.
+
+The next emulator investigation should compare the SDK's actual compiled policy for the init and ueventd property writes with the guest SELinux access decisions. Service manager readiness, a zygote PID and framework completion were all absent from the captured evidence. Keep hardware genfs rules separate from this SDK investigation.

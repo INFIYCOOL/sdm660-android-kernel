@@ -1,5 +1,7 @@
 # Tulip · Linux 7.3.8 · 12 December 2026
 
+[Updated images after the UID patch](bf04c97/README.md) · [Audit status](../../CURRENT_STATUS.md)
+
 These Android 16 first-stage development images use the Shenchao panel tree for the Xiaomi Redmi Note 6 Pro. Neither file is a complete ROM. Both remain handset-untested. The partition tables determine which layout applies.
 
 | Image suffix | LP metadata location | System | Vendor |
