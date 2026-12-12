@@ -67,7 +67,8 @@ class ConsoleEvidence(unittest.TestCase):
 
     def enforcing_lines(self):
         return [*self.mounts(), "audit: type=1403 audit(1:2): lsm=selinux res=1",
-                "audit: enforcing=1 old_enforcing=0", self.entry]
+                "audit: enforcing=1 old_enforcing=0", self.entry,
+                'init: start_waiting_for_property("ro.cold_boot_done", "true"): already set']
 
     def test_sdk_uses_present_vendor_hardware_with_first_stage_suffix(self):
         selected = runner["sdk_boot_args"]({"/etc/init/hw/init.ranchu.rc"})
@@ -78,7 +79,10 @@ class ConsoleEvidence(unittest.TestCase):
     def test_enforcing_requires_policy_mode_and_clean_console(self):
         lines = self.enforcing_lines()
         self.assertTrue(runner["judge"](lines, require="enforcing")[0])
-        for log in (lines[:-3] + lines[-2:], lines[:-2] + lines[-1:],
+        waited = [*lines[:-1], "init: Wait for property 'ro.cold_boot_done=true' took 230ms"]
+        self.assertTrue(runner["judge"](waited, require="enforcing")[0])
+        for log in (lines[:-4] + lines[-3:], lines[:-3] + lines[-2:], lines[:-1],
+                    [*lines[:-1], "init: processing action (wait_for_coldboot_done)"],
                     [*lines, "audit: enforcing=0 old_enforcing=1"],
                     [*lines, "init: SELinux permission check failed"],
                     [*lines, "avc:  denied { open } tclass=file"],

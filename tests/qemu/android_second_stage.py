@@ -167,9 +167,16 @@ def judge(lines, physical=False, require="entry"):
     diagnostic = fatal = None
     first_denial = None
     enforcing = None
-    coldboot_denied = False
+    coldboot_denied = coldboot_done = False
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
+    def property_observed(line, key, value):
+        return any(marker in line for marker in (
+            f"init: processing action ({key}={value})",
+            f"init: Wait for property '{key}={value}' took ",
+            f'init: start_waiting_for_property("{key}", "{value}"): already set',
+        ))
+
     for line in lines:
         if physical:
             mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
@@ -203,12 +210,11 @@ def judge(lines, physical=False, require="entry"):
                 coldboot_denied = True
         if entered:
             # A start request or a wait action is not positive evidence of readiness.
-            if re.search(r"\binit: processing action \(servicemanager\.ready=true\)", line):
-                service_ready = True
+            coldboot_done |= property_observed(line, "ro.cold_boot_done", "true")
+            service_ready |= property_observed(line, "servicemanager.ready", "true")
+            completed |= property_observed(line, "sys.boot_completed", "1")
             if re.search(r"\binit: .*\bservice 'zygote' has pid \d+\b", line, re.I):
                 zygote = True
-            if re.search(r"\binit: processing action \(sys\.boot_completed=1\)", line):
-                completed = True
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
         if not diagnostic and (early_failure or init_failure):
@@ -229,6 +235,7 @@ def judge(lines, physical=False, require="entry"):
         "SELINUX_POLICY_LOADED_AND_ENFORCING": policy,
         "NO_UNHANDLED_PROPERTY_DENIALS": entered and not first_denial,
         "NO_AVC_DENIALS": entered and not first_avc,
+        "COLDBOOT_ACKNOWLEDGED": coldboot_done,
         "SERVICE_MANAGER_READY": service_ready,
         "ZYGOTE_STARTED": zygote,
         "SYS_BOOT_COMPLETED": completed,
@@ -236,7 +243,7 @@ def judge(lines, physical=False, require="entry"):
     for name, observed in milestones.items():
         detail += f"\n{name}={int(observed)}"
     entry = mounts_before_entry and not fatal
-    clean = entry and policy and not first_avc and not first_denial
+    clean = entry and policy and coldboot_done and not first_avc and not first_denial
     passed = {"entry": entry, "enforcing": clean,
               "framework": clean and service_ready and zygote and completed}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
