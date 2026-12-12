@@ -11,9 +11,15 @@ your own images. Android can add `/vendor/firmware/` via `firmware_class.path`; 
 | Tulip Adreno 509 command processor | `qcom/a530_pm4.fw`, `qcom/a530_pfp.fw` | A509 entry in mainline `a5xx_catalog.c` and Xiaomi 4.19 `adreno-gpulist.h` | vendor/firmware | The keyed diagnostic includes the linux-firmware copies and license in its ramdisk for early probe. |
 | GPU zap shader | `a512_zap.mbn` | `&adreno_gpu_zap firmware-name` | vendor/firmware | The Tulip diagnostic installs the complete, digest-pinned [Tulip vendor ELF](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/blob/466518cfbaa8dfc70f3cd83adbc989537cbe48f8/qcom/a512_zap.elf) as `/lib/firmware/a512_zap.mbn` for early probe. A split MDT header also requires its matching segments. |
 | Venus video | `qcom/venus-4.4/venus.mdt` (+ `.bNN`) | `&venus firmware-name` | vendor/firmware/venus.* | verified in dts |
-| Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | UNVERIFIED which of the three the driver needs on this board. Stock board data (bdwlan.*) is not the same format as `board-2.bin`; ath10k firmware is also available from linux-firmware. Read dmesg |
+| Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | The SNOC driver requests board data and a firmware descriptor. The WLAN DSP loading path still needs hardware verification. |
 | Bluetooth (WCN3990) | `qca/crbtfw<rom>.tlv`, `qca/crnv<rom>.bin` | name pattern in `btqca.c` for WCN399x | bt_firmware / vendor/firmware | `<rom>` = chip ROM version, known only at runtime |
 | rmtfs (modem storage) | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P` in init.vendor.rc; file_contexts | eMMC partitions, not files | back up with scripts/00-backup-partitions.sh first |
+
+## Tulip Wi-Fi board data
+
+The WCN3990 SNOC driver requests board calibration by QMI board ID. The staging script prefers an existing `ath10k/WCN3990/hw1.0/` pair. For raw Tulip dumps it packs the 19,152-byte `bdwlan.bXX`, `bdwlan.XXX` and `bdwlan.bin` records into `board-2.bin`. The last filename maps to board ID `ff`. Conflicting IDs, multiple source directories and mismatched lengths stop publication. If the descriptor is absent during conversion, the script writes the Tulip non-BMI API 5 capabilities and TLV versions. [Tulip firmware recipe](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/blob/466518cfbaa8dfc70f3cd83adbc989537cbe48f8/extract-ath10k.sh) · [Driver lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/net/wireless/ath/ath10k/core.c#L1564)
+
+An offline round trip preserved all 25 board IDs and their calibration bytes from the reference package. The generated descriptor matched its feature, WMI and HTT fields. The phone's actual board selection and radio operation remain unverified.
 
 ## Tulip serial GPU diagnostic (Linux 7.3.6)
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit-style test for scripts/stage-firmware.sh against a fake stock tree.
-# Every "firmware" file here is a few bytes of text; no real firmware is stored.
+# All inputs are synthetic fixtures.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,5 +81,48 @@ echo "run: firmware dir is replaced, not appended"
 printf 'stale\n' > "$VF/stale.bin"
 bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1
 [ -f "$VF/stale.bin" ] && bad "stale file survived a re-run" || ok "stale files cleared on re-run"
+
+echo "run: Tulip stock Wi-Fi board records and conflicting inputs"
+wifi=ath10k/WCN3990/hw1.0
+mv "$STOCK/vendor/firmware/$wifi/board-2.bin" "$TMP/old-board"
+mv "$STOCK/vendor/firmware/$wifi/firmware-5.bin" "$TMP/old-descriptor"
+mk "$STOCK/vendor/firmware/ath10k/QCA6174/hw3.0/board-2.bin" unrelated
+raw="$STOCK/firmware_mnt/image"
+python3 - "$raw" <<'PYTEST'
+from pathlib import Path
+import sys
+for suffix in ("bin", "b0a", "102"):
+    data = bytearray(19152)
+    data[8:10] = len(data).to_bytes(2, "little")
+    data[-3:] = suffix.encode()
+    (Path(sys.argv[1]) / f"bdwlan.{suffix}").write_bytes(data)
+PYTEST
+bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
+python3 - "$VF/$wifi" "$raw" <<'PYTEST'
+from pathlib import Path
+import struct, sys
+out, raw = map(Path, sys.argv[1:])
+blob = (out / "board-2.bin").read_bytes()
+assert blob.startswith(b"QCA-ATH10K-BOARD\0")
+pos = 20
+for ident, suffix in (("a", "b0a"), ("ff", "bin"), ("102", "102")):
+    kind, length, field, size = struct.unpack_from("<4I", blob, pos)
+    assert (kind, field) == (0, 0)
+    assert blob[pos+16:pos+16+size] == f"bus=snoc,qmi-board-id={ident}".encode()
+    payload = pos + 16 + ((size+3)//4)*4
+    assert struct.unpack_from("<II", blob, payload) == (1, 19152)
+    pos += 8 + length
+    assert blob[payload+8:pos] == (raw / f"bdwlan.{suffix}").read_bytes()
+assert pos == len(blob)
+assert (out / "firmware-5.bin").read_bytes().startswith(b"QCA-ATH10K\0")
+PYTEST
+cp "$VF/$wifi/board-2.bin" "$TMP/good-board"
+cp "$raw/bdwlan.b0a" "$raw/bdwlan.bff"
+if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "accepted conflicting board IDs"; fi
+cmp "$TMP/good-board" "$VF/$wifi/board-2.bin"
+rm "$raw/bdwlan.bff"
+mk "$raw/bdwlan.b03" truncated
+if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "accepted truncated board"; fi
+cmp "$TMP/good-board" "$VF/$wifi/board-2.bin"
 
 if [ "$fail" -eq 0 ]; then echo "PASS"; exit 0; else echo "FAIL"; exit 1; fi

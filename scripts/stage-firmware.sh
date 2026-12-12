@@ -71,9 +71,24 @@ if [[ $dev == tulip ]]; then
   copy_set qcom a530_pm4.fw a530_pfp.fw
 fi
 copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
-for file in wlanmdsp.mbn board-2.bin firmware-5.bin; do
-  copy_set ath10k/WCN3990/hw1.0 "$file"
-done
+wifi=ath10k/WCN3990/hw1.0
+copy_set "$wifi" wlanmdsp.mbn
+if [[ $dev == tulip ]]; then
+  # Accept the Tulip vendor's raw board records or an existing ath10k set.
+  for pattern in board-2.bin firmware-5.bin 'bdwlan.*'; do
+    stock_matches "$pattern"
+  done > "$work/wifi-inputs"
+  python3 "$(dirname "$0")/tulip-ath10k.py" "$work/wifi-inputs" "$out/$wifi"
+  for file in board-2.bin firmware-5.bin; do
+    if [[ ! -f "$out/$wifi/$file" ]]; then
+      echo "MISSING  $file"
+      missing=$((missing + 1))
+    fi
+  done
+else
+  copy_set "$wifi" board-2.bin
+  copy_set "$wifi" firmware-5.bin
+fi
 copy_set qca 'crbtfw*.tlv'
 copy_set qca 'crnv*.bin'
 
