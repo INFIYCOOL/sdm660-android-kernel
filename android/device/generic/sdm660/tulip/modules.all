@@ -77,3 +77,5 @@ soundwire-bus
 snd-soc-qcom-common
 gpio-ir-tx
 rc-core
+ipa
+rmnet

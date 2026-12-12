@@ -43,6 +43,8 @@ patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
 export GIT_INDEX_FILE="$work/index"
 git -C "$kdir" read-tree --empty
 git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"
+# Renames in the IPA series need both their old and new paths.
+git -C "$kdir" apply --reverse --numstat -z "${patches[@]}" >> "$work/numstat"
 files=()
 while IFS= read -r -d '' entry; do
     path=${entry#*$'\t'}
@@ -67,7 +69,7 @@ for ((i=${#missing[@]}-1; i>=0; i--)); do
 done
 git -C "$kdir" show :Makefile > "$work/Makefile"
 grep -Fxq 'SUBLEVEL = 8' "$work/Makefile"
-git -C "$kdir" diff --cached --binary "$before" > "$work/changes"
+git -C "$kdir" diff --cached --no-renames --binary "$before" > "$work/changes"
 if [[ -s "$work/changes" ]]; then
     git -C "$kdir" apply "$work/changes"
 fi
