@@ -1,0 +1,17 @@
+--- a/net/bluetooth/msft.c
++++ b/net/bluetooth/msft.c
+@@ -1128,9 +1128,13 @@
+ 		goto unlock;
+ 
+ 	/* When the extension has defined an event prefix, check that it
+-	 * matches, and otherwise just return.
++	 * matches, and otherwise just return. A vendor event shorter than the
++	 * prefix cannot be an MSFT event, so it is not malformed either.
+ 	 */
+ 	if (msft->evt_prefix_len > 0) {
++		if (skb->len < msft->evt_prefix_len)
++			goto unlock;
++
+ 		evt_prefix = msft_skb_pull(hdev, skb, 0, msft->evt_prefix_len);
+ 		if (!evt_prefix)
+ 			goto unlock;

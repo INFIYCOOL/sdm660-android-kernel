@@ -31,11 +31,14 @@ trap 'rm -rf -- "$work"' EXIT
     cd "$root/patches/stable"
     sha256sum -c SHA256SUMS
 )
-patches=()
+# SDM660 has a short-event check in msft_vendor_evt. Rebase it around
+# stable's new hdev lock inside the private index so early exits unlock.
+patches=("$root/patches/stable/msft-before.patch")
 for delta in patch-7.3.6-7 patch-7.3.7-8; do
     xz -dc "$root/patches/stable/$delta.xz" > "$work/$delta"
     patches+=("$work/$delta")
 done
+patches+=("$root/patches/stable/msft-after.patch")
 patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
 export GIT_INDEX_FILE="$work/index"
 git -C "$kdir" read-tree --empty
