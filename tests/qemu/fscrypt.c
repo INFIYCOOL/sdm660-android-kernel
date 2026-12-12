@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fscrypt.h>
+#ifdef TULIP_NEUTRON
+#include <linux/loop.h>
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef TULIP_NEUTRON
 /* Virtio MMIO enumeration order depends on the guest. */
 static const char *find_disk(const char *type)
 {
@@ -34,6 +38,7 @@ static const char *find_disk(const char *type)
 	errno = ENODEV;
 	return NULL;
 }
+#endif
 
 static bool add_test_key(int fd, struct fscrypt_policy_v2 *policy)
 {
@@ -52,7 +57,7 @@ static bool add_test_key(int fd, struct fscrypt_policy_v2 *policy)
 	return ok;
 }
 
-bool test_fscrypt(const char *type)
+static bool exercise_policy(const char *type, const char *disk)
 {
 	struct fscrypt_policy_v2 policy = {
 		.version = FSCRYPT_POLICY_V2,
@@ -61,7 +66,6 @@ bool test_fscrypt(const char *type)
 		.flags = FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32 | FSCRYPT_POLICY_FLAGS_PAD_16,
 	};
 	char page[4096] = "Tulip fscrypt remount test", data[4096];
-	const char *disk = find_disk(type);
 	const char *stage = "mount";
 	bool mounted = false, ok = false;
 	int dir = -1, file = -1;
@@ -114,4 +118,30 @@ out:
 	if (mounted && umount("/tmp"))
 		return false;
 	return ok;
+}
+
+bool test_fscrypt(const char *type)
+{
+#ifdef TULIP_NEUTRON
+	/* Keep the same mount and encryption checks on kernels without virtio. */
+	const char *disk = "/dev/loop1";
+	int image = open(!strcmp(type, "ext4") ? "/ext4.img" : "/f2fs.img", O_RDWR);
+	int loop = open(disk, O_RDWR);
+	bool ok = false;
+
+	if (image >= 0 && loop >= 0 && !ioctl(loop, LOOP_SET_FD, image)) {
+		ok = exercise_policy(type, disk);
+		if (ioctl(loop, LOOP_CLR_FD, 0))
+			ok = false;
+	} else {
+		fprintf(stderr, "fscrypt %s loop setup failed (errno %d)\n", type, errno);
+	}
+	if (loop >= 0)
+		close(loop);
+	if (image >= 0)
+		close(image);
+	return ok;
+#else
+	return exercise_policy(type, find_disk(type));
+#endif
 }

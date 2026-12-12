@@ -11,9 +11,13 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/rd"
 python3 -I -B scripts/stage-tulip-early-modules.py "$artifact" "$work/rd"
 count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
-aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -o "$work/rd/init" \
-    tests/qemu/{init,verity-fec,neutron}.c
+aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
+    tests/qemu/{init,verity-fec,neutron,fscrypt}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
+# No virtio-mmio in the handset kernel. Use two loop images in the guest's RAM.
+truncate -s 128M "$work/rd/ext4.img" "$work/rd/f2fs.img"
+mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes "$work/rd/ext4.img"
+mkfs.f2fs -f -O encrypt,extra_attr,inode_checksum,compression "$work/rd/f2fs.img"
 (cd "$work/rd" && find . -print0 | cpio --null -o -H newc | gzip -1) > "$work/rd.gz"
 gzip -dc "$artifact/Image.gz" > "$work/Image"
 sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
@@ -38,6 +42,8 @@ dd if="$work/ram" bs=1M skip=736 count=1 status=none | strings -a > "$out/consol
 tail -45 "$out/console.log"
 test "$rc" -eq 0
 grep -F "Inserted $count early modules on " "$out/console.log"
+grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
+grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
 grep -F 'reboot: Power down' "$out/console.log"
 if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:' "$out/console.log"; then
