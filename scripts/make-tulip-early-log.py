@@ -1,7 +1,8 @@
-"""Wrap the verified bf04c97 Tulip retrofit init with a static USB printk launcher."""
+"""Wrap a verified Tulip retrofit init with a static USB printk launcher."""
 import argparse
 import gzip
 import hashlib
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -27,10 +28,24 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build(compiler, dest, qcom_vendor):
-    original = source.read_bytes()
-    if digest(original) != 'cdf707b806d2fa3c96a71556ead309db7fb8c2a19961244f86ba1ff2a2d50a75':
-        raise ValueError('Expected the original bf04c97 retrofit image')
+def retrofit_image(kernel_dir, sdk, dest):
+    if kernel_dir is None:
+        original = source.read_bytes()
+        if digest(original) != 'cdf707b806d2fa3c96a71556ead309db7fb8c2a19961244f86ba1ff2a2d50a75':
+            raise ValueError('Expected the original bf04c97 retrofit image')
+        return original
+    modules = runpy.run_path(str(tools / 'stage-tulip-early-modules.py'))
+    modules['verify_artifact'](kernel_dir, ('sdm636-xiaomi-tulip-shenchao.dtb',))
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        base = Path(tmp) / 'retrofit.img'
+        env = os.environ.copy()
+        env.pop('TULIP_FSTAB', None)
+        subprocess.run(['bash', tools / 'make-tulip-android-image.sh', kernel_dir,
+                        sdk, base, 'retrofit', 'system'], env=env, check=True)
+        return base.read_bytes()
+
+
+def build(compiler, dest, qcom_vendor, original):
     cmdline, kernel, rd = payload(original)
     cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
     sources = [repo / 'tests/tulip-early-log/init.c']
@@ -60,20 +75,15 @@ def build(compiler, dest, qcom_vendor):
         if args != cmdline or actual_kernel != kernel or actual != packed:
             raise ValueError('Boot image payload mismatch')
 
-        def entries(archive):
-            return subprocess.check_output(['bsdtar', '-tf', '-'], input=archive).splitlines()
-
-        def read(archive, name):
-            return subprocess.check_output(['bsdtar', '-xOf', '-', name], input=archive)
-
-        if sorted(entries(actual)) != sorted(entries(rd) + [b'init.aosp']):
-            raise ValueError('Unexpected change in ramdisk paths')
-        if read(actual, 'init') != launcher.read_bytes():
-            raise ValueError('Missing early launcher')
-        for name in entries(rd):
-            if name == b'init' or name.startswith((b'first_stage_ramdisk/', b'lib/')):
-                if read(rd, name) != read(actual, b'init.aosp' if name == b'init' else name):
-                    raise ValueError(f'Changed Android ramdisk file: {name}')
+        expected = [(b'init.aosp' if name == b'init' else name, mode, digest(content))
+                    for name, mode, content in boot['ramdisk_entries'](rd)]
+        expected.append((b'init', launcher.stat().st_mode, digest(launcher.read_bytes())))
+        contents = [(name, mode, digest(content))
+                    for name, mode, content in boot['ramdisk_entries'](actual)]
+        if sorted(contents) != sorted(expected):
+            raise ValueError('Changed Android ramdisk paths, modes or contents')
+        if len(data) > 64 * 1024 * 1024:
+            raise ValueError('Image exceeds the Tulip boot partition')
         with dest.open('xb') as f:
             f.write(data)
         print(digest(data), dest)
@@ -83,13 +93,18 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--cc', default='aarch64-linux-gnu-gcc')
+    parser.add_argument('--kernel-dir', type=Path, help='Verified Neutron artifact directory')
+    parser.add_argument('--sdk-ramdisk', type=Path, help='AOSP API 36 r02 ARM64 ramdisk')
     parser.add_argument('--qcom-vendor', action='store_true',
                         help='Use Qualcomm vendor init with read-only eMMC and the legacy SDHCI path')
     args = parser.parse_args()
+    if bool(args.kernel_dir) != bool(args.sdk_ramdisk):
+        parser.error('--kernel-dir and --sdk-ramdisk must be used together')
     try:
         compiler = shutil.which(args.cc)
         if not compiler:
             raise ValueError('Missing ARM64 cross compiler')
-        build(str(Path(compiler).absolute()), args.image, args.qcom_vendor)
+        original = retrofit_image(args.kernel_dir, args.sdk_ramdisk, args.image)
+        build(str(Path(compiler).absolute()), args.image, args.qcom_vendor, original)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

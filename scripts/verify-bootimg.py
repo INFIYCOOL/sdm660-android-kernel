@@ -42,10 +42,9 @@ def parse_header(data):
                 header_version=dt_size, cmdline=cmdline)
 
 
-def verify_test_init(ramdisk):
+def ramdisk_entries(ramdisk):
     archive = gzip.decompress(ramdisk)
     pos = 0
-    found = False
     while pos + 110 <= len(archive):
         header = archive[pos:pos + 110]
         if header[:6] != b"070701":
@@ -58,25 +57,30 @@ def verify_test_init(ramdisk):
             raise ValueError("invalid newc entry bounds")
         name = archive[pos + 110:name_end - 1]
         if name == b"TRAILER!!!":
-            if not found:
-                raise ValueError("test ramdisk lacks /init")
             return
+        yield name, mode, archive[start:start + size]
+        pos = (start + size + 3) & ~3
+    raise ValueError("incomplete test ramdisk")
+
+
+def verify_test_init(ramdisk):
+    found = False
+    for name, mode, elf in ramdisk_entries(ramdisk):
         if name in (b"./init", b"init"):
-            elf = archive[start:start + size]
             if found or not stat.S_ISREG(mode) or not mode & 0o111:
                 raise ValueError("invalid test init entry")
             if len(elf) < 64 or elf[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", elf, 18)[0] != 183:
                 raise ValueError("test init must be a 64-bit ARM executable")
             phoff = struct.unpack_from("<Q", elf, 32)[0]
             stride, count = struct.unpack_from("<HH", elf, 54)
-            if stride < 56 or phoff + count * stride > size:
+            if stride < 56 or phoff + count * stride > len(elf):
                 raise ValueError("invalid ELF program headers")
             types = {struct.unpack_from("<I", elf, phoff + i * stride)[0] for i in range(count)}
             if 1 not in types or 3 in types:
                 raise ValueError("test init must run without a dynamic linker")
             found = True
-        pos = (start + size + 3) & ~3
-    raise ValueError("incomplete test ramdisk")
+    if not found:
+        raise ValueError("test ramdisk lacks /init")
 
 
 def find_dtb(blob):
