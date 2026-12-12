@@ -10,6 +10,9 @@ def check(archive, device):
     names = (device / 'modules.all').read_text().split()
     if not names or len(names) != len(set(names)):
         raise ValueError('modules.all is empty or has duplicate names')
+    early = (device / 'modules.early').read_text().split()
+    if not early or len(set(early)) != len(early) or not set(early).issubset(names):
+        raise ValueError('modules.early must list unique modules from modules.all')
     prefix = ['exec', '-', 'root', '--', '/system/bin/modprobe', '-a', '-d', '/vendor/lib/modules']
     commands = [s.split() for s in (device / 'init.modules.rc').read_text().splitlines()]
     loads = [s[len(prefix):] for s in commands if s[:len(prefix)] == prefix]
@@ -40,6 +43,12 @@ def check(archive, device):
             for dependency in deps[path]:
                 if dependency not in deps:
                     raise ValueError(f'{name} requires {dependency}, absent from modules.all')
+        loaded = set()
+        for name in early:
+            path = selected[name]
+            if not loaded.issuperset(deps[path]):
+                raise ValueError(f'{name} needs earlier ramdisk dependencies in modules.early')
+            loaded.add(path)
         return root.name, len(selected)
 
 

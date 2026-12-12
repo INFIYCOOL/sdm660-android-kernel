@@ -17,3 +17,14 @@ BOARD_KERNEL_CMDLINE += androidboot.boot_devices=soc@0/c0c4000.mmc androidboot.h
 # Sizes from LineageOS device tree for this phone (stock partition layout)
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 3221225472
 BOARD_VENDORIMAGE_PARTITION_SIZE := 2147483648
+
+# LK uses a single boot ramdisk. Load RNG and touch before mounting vendor.
+TARGET_KERNEL_USE ?= mainline
+TULIP_KMOD_DIR := device/generic/sdm660/shared/prebuilt-kernel/android-$(TARGET_KERNEL_USE)/modules
+TULIP_MODULES := $(shell cat device/generic/sdm660/tulip/modules.all)
+TULIP_EARLY_MODULES := $(shell cat device/generic/sdm660/tulip/modules.early)
+BOARD_VENDOR_KERNEL_MODULES := $(addprefix $(TULIP_KMOD_DIR)/,$(addsuffix .ko,$(TULIP_MODULES)))
+BOARD_GENERIC_RAMDISK_KERNEL_MODULES := $(addprefix $(TULIP_KMOD_DIR)/,$(addsuffix .ko,$(TULIP_EARLY_MODULES)))
+# modules_install already signed these objects. Stripping would change their bytes.
+BOARD_DO_NOT_STRIP_GENERIC_RAMDISK_MODULES := true
+BOARD_DO_NOT_STRIP_VENDOR_MODULES := true

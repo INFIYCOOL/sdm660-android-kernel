@@ -9,7 +9,8 @@ import subprocess
 import tarfile
 
 
-DRIVERS = ("qcom-rng", "novatek-nvt-ts")
+DEVICE = Path(__file__).resolve().parents[1] / "android/device/generic/sdm660/tulip"
+DRIVERS = (DEVICE / "modules.early").read_text().split()
 
 
 def verify_artifact(artifact):
