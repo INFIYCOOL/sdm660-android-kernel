@@ -68,13 +68,33 @@ bool test_usb_class(void)
 	return !umount("/config") && ok;
 }
 
+static bool write_setting(const char *path, const char *value)
+{
+	int fd = open(path, O_WRONLY);
+	if (fd < 0)
+		return false;
+	ssize_t n = write(fd, value, strlen(value));
+	close(fd);
+	return n == (ssize_t)strlen(value);
+}
+
 bool test_io_controller(void)
 {
 	if (mkdir("/dev/blkio", 0755) || mount("cgroup", "/dev/blkio", "cgroup", 0, "blkio"))
 		return false;
 	bool ok = !mkdir("/dev/blkio/background", 0755) &&
-		  !access("/dev/blkio/background/blkio.bfq.weight", W_OK) &&
-		  !access("/dev/blkio/background/blkio.prio.class", W_OK) &&
+		  write_setting("/dev/blkio/background/blkio.bfq.weight", "10") &&
+		  write_setting("/dev/blkio/background/blkio.prio.class", "restrict-to-be") &&
 		  !rmdir("/dev/blkio/background");
 	return !umount("/dev/blkio") && ok;
+}
+
+bool test_synthetic_events(void)
+{
+	if (mkdir("/trace", 0700) || mount("tracefs", "/trace", "tracefs", 0, NULL))
+		return false;
+	bool ok = write_setting("/trace/synthetic_events", "tulip_probe u64 duration;\n") &&
+		  !access("/trace/events/synthetic/tulip_probe/format", R_OK) &&
+		  write_setting("/trace/synthetic_events", "!tulip_probe\n");
+	return !umount("/trace") && ok;
 }

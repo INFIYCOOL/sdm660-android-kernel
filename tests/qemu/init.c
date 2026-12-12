@@ -48,6 +48,7 @@ bool test_verity_fec(void);
 bool test_early_modules(void);
 bool test_usb_class(void);
 bool test_io_controller(void);
+bool test_synthetic_events(void);
 #endif
 
 static int failures;
@@ -363,7 +364,9 @@ int main(void)
 #ifdef TULIP_NEUTRON
 	check(test_early_modules(), "Tulip early modules inserted in Android order");
 	check(test_usb_class(), "Android USB class supports two gadgets, removal and ID reuse");
-	check(test_io_controller(), "Android legacy blkio exposes BFQ and I/O priority");
+	check(test_io_controller(), "Android legacy blkio accepts BFQ and I/O priority writes");
+	check(!access("/proc/bootconfig", R_OK), "Android can open /proc/bootconfig");
+	check(test_synthetic_events(), "tracefs creates and removes a synthetic event");
 #endif
 	check(stat("/proc/uid_io/stats", &st) == 0, "/proc/uid_io/stats exists");
 	check(stat("/proc/uid_cputime/show_uid_stat", &st) == 0, "/proc/uid_cputime/show_uid_stat exists");
