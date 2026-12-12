@@ -172,6 +172,24 @@ static void test_android_cpuset(void)
 	rmdir(path);
 }
 
+static void test_android_memcg(void)
+{
+	const char *path = "/dev/memcg";
+	char usage[64];
+	int mounted = mkdir(path, 0755) == 0 &&
+		      mount("cgroup", path, "cgroup", 0, "memory") == 0;
+
+	check(mounted && mkdir("/dev/memcg/test", 0755) == 0 &&
+	      slurp("/dev/memcg/test/memory.usage_in_bytes", usage, sizeof(usage)) > 0 &&
+	      access("/dev/memcg/test/memory.limit_in_bytes", W_OK) == 0,
+	      "Android legacy memory controller exposes child usage and limits");
+	if (mounted) {
+		rmdir("/dev/memcg/test");
+		umount(path);
+	}
+	rmdir(path);
+}
+
 static void test_userfaultfd(void)
 {
 	struct uffdio_api api = { .api = UFFD_API };
@@ -344,6 +362,7 @@ int main(void)
 	test_binder();
 	test_psi();
 	test_android_cpuset();
+	test_android_memcg();
 	test_userfaultfd();
 	test_memfd();
 	test_fsync_counter();
