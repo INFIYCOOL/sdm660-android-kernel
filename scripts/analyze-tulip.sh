@@ -33,6 +33,7 @@ objects=(
     drivers/dma/qcom/bam_dma.o drivers/net/ipa/bam.o
     drivers/net/ipa/ipa_main.o drivers/net/ipa/ipa_interrupt.o
     drivers/net/ipa/data/ipa_data-v2.6L.o
+    drivers/usb/gadget/configfs.o
 )
 make -j"$(nproc)" W=1 "${objects[@]}" 2>&1 | tee "$logs/gcc.log"
 make -j"$(nproc)" C=2 CHECK=sparse "${objects[@]}" 2>&1 | tee "$logs/sparse.log"
