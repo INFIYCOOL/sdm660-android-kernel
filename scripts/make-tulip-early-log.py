@@ -48,7 +48,8 @@ def retrofit_image(kernel_dir, sdk, dest):
 def build(compiler, dest, qcom_vendor, original):
     cmdline, kernel, rd = payload(original)
     cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
-    sources = [repo / 'tests/tulip-early-log/init.c']
+    sources = [f'-DTULIP_KERNEL_ID="{digest(kernel)[:16]}"',
+               repo / 'tests/tulip-early-log/init.c']
     if qcom_vendor:
         # Select the ramdisk fstab before switch_root and vendor's qcom files afterwards.
         cmdline = cmdline.replace('androidboot.hardware=tulip',

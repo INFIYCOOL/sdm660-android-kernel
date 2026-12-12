@@ -13,6 +13,9 @@
 #define ACM G "/functions/acm.usb0"
 #define LINK G "/configs/c.1/acm.usb0"
 #define UDC "a800000.usb"
+#ifndef TULIP_KERNEL_ID
+#define TULIP_KERNEL_ID "unmarked"
+#endif
 
 static int put(const char *path, const char *value)
 {
@@ -142,9 +145,14 @@ int main(int argc, char **argv)
         }
         if (sys && !contains("/sys/class/tty/console/active", "ttyGS0"))
             note("<3>tulip-initlog: ttyGS0 not in active consoles\n");
+        if (sys && contains("/sys/class/android_usb/android0/state", "CONFIGURED\n"))
+            note("<5>tulip-initlog: android_usb reports CONFIGURED\n");
+        else
+            note("<4>tulip-initlog: android_usb state missing or not configured\n");
     } else {
         note("<3>tulip-initlog: USB setup failed, continuing boot\n");
     }
+    note("<5>tulip-initlog: kernel+dtb sha256 prefix " TULIP_KERNEL_ID "\n");
 #ifdef TULIP_QCOM
     protect_storage();
 #endif

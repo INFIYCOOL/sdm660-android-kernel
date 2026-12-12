@@ -12,6 +12,7 @@
 extern int launcher(int argc, char **argv);
 static jmp_buf done;
 static int mode, mounts, attempts, waits, ready, restored;
+static int identified, configured;
 static const char *opened;
 
 #ifdef TULIP_QCOM
@@ -83,11 +84,17 @@ ssize_t __wrap_write(int fd, const void *data, size_t size) {
     }
     if (strstr(data, "waiting for host"))
         ready++;
+    if (strstr(data, "kernel+dtb sha256 prefix "))
+        identified++;
+    if (strstr(data, "android_usb reports CONFIGURED"))
+        configured++;
     return size;
 }
 ssize_t __wrap_read(int fd, void *buf, size_t size) {
     assert(fd == 100);
     const char *value = strstr(opened, "/state") ? (mode == 3 ? "idle" : "configured") : "ttyGS0 tty0";
+    if (strstr(opened, "android_usb"))
+        value = mode == 3 ? "DISCONNECTED\n" : "CONFIGURED\n";
 #ifdef TULIP_QCOM
     if (strstr(opened, "/device/type"))
         value = mode == 4 ? "SD\n" : "MMC\n";
@@ -129,6 +136,7 @@ int main(int argc, char **args) {
     for (mode = 0; mode < cases; ++mode) {
         char *argv[] = { "/init", "test", NULL };
         mounts = attempts = waits = ready = restored = 0;
+        identified = configured = 0;
 #ifdef TULIP_QCOM
         protected_disk = workers = 0;
 #endif
@@ -144,6 +152,7 @@ int main(int argc, char **args) {
         assert(mode < 4 && workers == 1 && protected_disk == 1);
 #endif
         assert(waits <= 300);
+        assert(identified == 1 && configured == (mode == 0));
         assert(ready == ((mode == 0 || mode == 3) ? 8 : 0));
         assert(attempts == (mode == 1 ? 100 : mode == 2 ? 0 : 3));
     }
