@@ -2,11 +2,41 @@ name: build-kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      analysis_only:
+        description: "Check the Tulip patch series with W=1, sparse and checkpatch instead of a full build"
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
 jobs:
+  analyze:
+    if: inputs.analysis_only
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install ARM64 and analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev sparse python3
+      - name: Prepare stable updates and Tulip patch series
+        run: bash scripts/prepare-kernel.sh linux
+      - name: Run targeted compiler and sparse checks and report patch style
+        run: bash scripts/analyze-tulip.sh linux tulip-analysis
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tulip-analysis
+          retention-days: 7
+          path: tulip-analysis/
   build:
+    if: ${{ !inputs.analysis_only }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
