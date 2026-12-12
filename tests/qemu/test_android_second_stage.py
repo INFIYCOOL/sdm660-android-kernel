@@ -162,6 +162,23 @@ class ImageInspection(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.work = Path(scratch.name)
 
+    def test_recovery_retrofit_uses_five_mapped_volumes(self):
+        image = REPO / "handoff/tulip-7.3.8/bf04c97/boot-tulip-shenchao-7.3.8-bf04c97-retrofit.img"
+        ramdisk = self.work / "retrofit.gz"
+        args = runner["extract_ramdisk"](image, ramdisk)
+        self.assertIn("androidboot.super_partition=system", args)
+        data = subprocess.check_output(["bsdtar", "-xOf", ramdisk, "first_stage_ramdisk/fstab.tulip"])
+        rows = [line.split() for line in data.decode().splitlines() if line.strip()]
+        expected = []
+        for name in ("system", "system_ext", "product", "vendor", "odm"):
+            for fs, opts in (("ext4", "ro,barrier=1"), ("erofs", "ro")):
+                expected.append([name, "/" + name, fs, opts, "wait,logical,first_stage_mount"])
+        expected.append(["/dev/block/by-name/logdump", "/metadata", "ext4",
+                         "ro,nosuid,nodev,noatime,noload", "wait,first_stage_mount"])
+        self.assertEqual(rows, expected)
+        source = (REPO / "android/device/generic/sdm660/tulip/fstab.retrofit").read_text()
+        self.assertEqual(rows, [line.split() for line in source.splitlines() if line and not line.startswith("#")])
+
     def test_ramdisk_contains_pinned_aosp_init(self):
         ramdisk = self.work / "ramdisk.gz"
         runner["extract_ramdisk"](PHYSICAL, ramdisk)

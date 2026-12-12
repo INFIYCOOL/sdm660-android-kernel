@@ -8,6 +8,8 @@ Use the `arm64-v8a/ramdisk.img` member of [Google's API 36 revision 2 AOSP SDK a
 
 ```bash
 unzip -p arm64-v8a-36_r02.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
+bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-retrofit.img retrofit system
+# Other virtual test layouts
 bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-physical.img physical
 bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-logical.img logical system
 bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-ramdisk.img boot-tulip-mixed.img mixed system
@@ -15,7 +17,7 @@ bash scripts/make-tulip-android-image.sh /path/to/kernel-artifacts-neutron sdk-r
 
 `physical` mounts system and vendor by GPT name. `logical system` mounts both through device mapper using LP metadata in the physical system partition. `mixed system` mounts logical system and the separate physical vendor filesystem. The generic bring-up fstabs include only first-stage mounts, not `/data` formatting or encryption rules. They are not production verified-boot policies. `TULIP_FSTAB` copies a ROM-supplied fstab without filtering; preserve the installed ROM's AVB settings and any product/system_ext/odm mounts for ROM integration.
 
-The Tulip serial capture showed LP geometry on `mmcblk0p61` (system), an ext-family signature on `mmcblk0p62` (vendor), and no GPT partition named super. This does **not** establish whether `vendor` is a logical volume or a standalone filesystem. Inspect the **partition table** and **block device table** in `lpdump /dev/block/by-name/system` from the installed build or recovery, and compare with the installed ROM's fstab. Do not use `mixed` if physical vendor backs LP extents. Android init's filesystem fallback retries the same block device; declaring ext4 and EROFS alternatives cannot select between physical and logical vendor.
+For the reported handset, use `retrofit system` for **packaging**. Recovery lists system, system_ext, product, vendor and odm under /dev/block/mapper and marks all five logical. The physical mmcblk0p61 and mmcblk0p62 names still exist. The earlier serial capture showed LP geometry on mmcblk0p61 (system). Device mapper numbers can change, so the fstab names each logical partition. The metadata filesystem on logdump is distinct from LP metadata on system. The supplied recovery output did not include LP extents or actual filesystem signatures. See [recovery findings](../CURRENT_STATUS.md).
 
 When the kernel directory contains the full Neutron artifact, the builder verifies `Image.gz` and `modules.tar` against that build's checksum manifest. It installs the Qualcomm RNG and Novatek touchscreen drivers and their hard dependencies into the ramdisk for Android first-stage module loading. This path also needs `kmod` and `zstd` on the host. The archived `out-73` fixture belongs to 7.3.6 and lacks modules.tar. Keep it separate from 7.3.8 builds. Driver binding and input events need Tulip hardware verification.
 

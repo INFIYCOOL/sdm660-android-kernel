@@ -1,0 +1,14 @@
+# Tulip retrofit diagnostic. Use names from LP metadata, never fixed dm numbers.
+# The recovery fstab lists ext4. Allow EROFS on the same logical volume.
+system /system ext4 ro,barrier=1 wait,logical,first_stage_mount
+system /system erofs ro wait,logical,first_stage_mount
+system_ext /system_ext ext4 ro,barrier=1 wait,logical,first_stage_mount
+system_ext /system_ext erofs ro wait,logical,first_stage_mount
+product /product ext4 ro,barrier=1 wait,logical,first_stage_mount
+product /product erofs ro wait,logical,first_stage_mount
+vendor /vendor ext4 ro,barrier=1 wait,logical,first_stage_mount
+vendor /vendor erofs ro wait,logical,first_stage_mount
+odm /odm ext4 ro,barrier=1 wait,logical,first_stage_mount
+odm /odm erofs ro wait,logical,first_stage_mount
+# Recovery maps logdump to /metadata. Avoid journal replay and formatting in this test.
+/dev/block/by-name/logdump /metadata ext4 ro,nosuid,nodev,noatime,noload wait,first_stage_mount

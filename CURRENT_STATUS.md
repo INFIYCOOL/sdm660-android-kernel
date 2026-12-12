@@ -4,6 +4,12 @@ Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `ma
 
 [Latest Shenchao test images](handoff/tulip-7.3.8/bf04c97/README.md) · [Neutron build after patch 0015](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48977410907). The Neutron workflow passed at `bf04c97`, with no Clang warnings recorded. Both images passed offline verification. The full GCC phone build below predates patch 0015. Targeted GCC and sparse checks include it.
 
+## Recovery layout update
+
+The owner's recovery maps **system, system_ext, product, vendor and odm** through device mapper and labels all five logical in recovery.fstab. Physical GPT names system and vendor also exist. They do not mean vendor should be mounted directly. The new [retrofit candidate](handoff/tulip-7.3.8/bf04c97/README.md) covers these five logical mount points and maps logdump to /metadata read-only. It keeps the kernel and DTB from bf04c97. The older logical candidate omitted three mount points. The mixed candidate assumes physical vendor.
+
+The recovery lpdump service was unavailable and blkid was absent. Earlier serial evidence placed LP geometry on the physical system partition. Full backing extents and installed filesystem types are unconfirmed. No handset or five-volume guest boot result is available for this new image. The earlier SDK layout uses system_dlkm in place of odm.
+
 ## Which evidence applies
 
 | Input | Verified | Still open |
@@ -11,7 +17,7 @@ Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `ma
 | 7.3.6 handset diagnostic | Serial logs show diagnostic PID 1, eMMC and DRM registration. | Android init on the phone, current kernel hardware behavior. |
 | 7.3.8 debug guest `547bc55` | 29 feature checks, three first-stage layouts and Android 16 SDK second-stage init. | The old success result allowed property denials and mixed-version ramdisk fixtures. The log ends at the coldboot wait. |
 | 7.3.8 phone kernel `4bc108a` | [GCC](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486111), [Neutron](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48958486113), matching panel DTBs and 81 vendor modules. | Real hardware, including IPA and BAM, and installed product compatibility. |
-| [Earlier 7.3.8 Shenchao images](handoff/tulip-7.3.8/README.md) | Both candidates packaged and checked. SHA-256 digests are stored with them. | The partition map must distinguish physical vendor from logical vendor. The two candidates are separate experiments. |
+| [Earlier 7.3.8 Shenchao images](handoff/tulip-7.3.8/README.md) | Both candidates packaged and checked. SHA-256 digests are stored with them. | Superseded for this recovery layout by the five-volume retrofit test image. |
 
 The active series is in `patches/`. [Build provenance](docs/UPSTREAM_7.3.md) · [Android init tests](docs/TULIP_ANDROID_FIRST_STAGE.md) · [Product verification](docs/TULIP_DEMO_ROM.md) · [Subsystem evidence](FEATURE_MATRIX.md). The older `out-73/` and 7.3.6 handoff files remain historical fixtures. Current CI takes the guest inputs from the same build.
 
@@ -23,7 +29,7 @@ The supplied audit covers `4bc108a` (file SHA-256 `7d46901807b5d57382fb1603f5792
 |---|---|
 | F-01–03 | No proof of package overwrite. The repository requests audio.primary.tulip but contains no implementation. Resolve the providing tree and check the final product graph, installed services and VINTF on an Android builder. A kernel build cannot prove these. |
 | F-04–05 | The SDK job builds fresh physical, logical, mixed and SDK inputs. The console checker distinguishes mounts, entry, enforcement, denials, coldboot, service manager, zygote and completion. An explicit entry-only run is diagnostic. |
-| F-06–07 | Storage remains undecided. No release was published. Use the complete matching kernel artifact for product validation. |
+| F-06–07 | Recovery confirms a logical vendor. The actual LP extents, AVB details and userdata encryption remain unverified. No release was published. Use the complete matching kernel artifact for product validation. |
 | F-08–12 | QEMU cannot verify modem, radio firmware selection, Android hardware services or device-specific sysfs labels. Avoid speculative SELinux grants. [Current device evidence](FEATURE_MATRIX.md) |
 | F-13 | Both panel trees contain 15 non-overlapping fixed reservations. The framebuffer covers 9,849,600 bytes (4,320 × 2,280) from 0x9d400000. No evidence establishes how much of the larger stock splash region remains live after handoff. The test protects the stated scanout and checks overlap. No memory reservation was changed. |
 | F-14 | Tulip requests toolbox for modprobe. The product checker requires the full CI artifact and checks the loader, indexes, load command, release and driver bytes. Runtime loading and binding remain unverified. |
