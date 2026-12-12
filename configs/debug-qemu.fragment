@@ -20,6 +20,10 @@ CONFIG_WQ_WATCHDOG=y
 CONFIG_PANIC_ON_OOPS=y
 CONFIG_PANIC_TIMEOUT=-1
 
+# Disposable ext4 and F2FS userdata disks for the fscrypt v2 regression.
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_BLK=y
+
 # QEMU "virt" console. The sdm660 defconfig has no PL011 driver, so without these the guest
 # boots blind and the harness sees an empty log (this happened on the first run).
 CONFIG_SERIAL_AMBA_PL011=y

@@ -33,6 +33,10 @@
 #include <linux/userfaultfd.h>
 #include <unistd.h>
 
+#ifdef TULIP_TEST_FSCRYPT
+bool test_fscrypt(const char *type);
+#endif
+
 #ifndef F_SEAL_FUTURE_WRITE
 #define F_SEAL_FUTURE_WRITE 0x0010
 #endif
@@ -333,6 +337,10 @@ int main(void)
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
 	check(stat("/proc/net/xt_quota", &st) == 0, "/proc/net/xt_quota exists (xt_quota2 initialised)");
 	check(test_verity_fec(), "dm-verity FEC recovers a damaged AVB-style data block");
+#ifdef TULIP_TEST_FSCRYPT
+	check(test_fscrypt("ext4"), "fscrypt v2 emmc_optimized on ext4");
+	check(test_fscrypt("f2fs"), "fscrypt v2 emmc_optimized on f2fs");
+#endif
 	test_binder();
 	test_psi();
 	test_android_cpuset();
