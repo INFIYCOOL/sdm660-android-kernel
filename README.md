@@ -10,7 +10,7 @@ This branch ports mainline Linux **7.3.8** to Android on the Snapdragon 636 Redm
 | Redmi Note 6 Pro | `tulip` | primary target |
 | Redmi Note 5 Pro | `whyred` | second target (tianma / shenchao panel variants) |
 
-The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the 14 numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
+The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the 15 numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
 
 ## Tulip status
 

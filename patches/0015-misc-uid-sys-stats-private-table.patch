@@ -1,0 +1,19 @@
+Subject: [PATCH] misc: uid_sys_stats: keep the UID hash table private
+
+Only uid_sys_stats.c accesses this table. Give it internal linkage to
+avoid publishing a generic symbol and to keep it scoped like uid_lock.
+The per-UID proc interfaces and locking remain unchanged.
+
+diff --git a/drivers/misc/uid_sys_stats.c b/drivers/misc/uid_sys_stats.c
+index 5fa8b31..96c77bf 100644
+--- a/drivers/misc/uid_sys_stats.c
++++ b/drivers/misc/uid_sys_stats.c
+@@ -32,7 +32,7 @@
+ 
+ #define UID_HASH_BITS	10
+ #define UID_HASH_NUMS	(1 << UID_HASH_BITS)
+-DECLARE_HASHTABLE(hash_table, UID_HASH_BITS);
++static DECLARE_HASHTABLE(hash_table, UID_HASH_BITS);
+ /*
+  * uid_lock[bkt] ensure consistency of hash_table[bkt]
+  */

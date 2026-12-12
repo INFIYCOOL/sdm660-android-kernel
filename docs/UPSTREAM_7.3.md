@@ -6,7 +6,9 @@ Use `bash scripts/prepare-kernel.sh linux` in a checkout with a fresh kernel dir
 
 Patch 0013 imports the combined [19 IPA and BAM changes](https://github.com/sdm660-mainline/linux/compare/25e4aa79ba51fdf368c8102c853775943d08199c...3d7a92628d3543179a0f65e4a967fb5708add8eb) from the SDM660 IPA development branch. Patch 0014 enables the two nodes for both Tulip panels. The vendor tree specifies v2.6L, AP and microcontroller stream IDs 0x19c0 and 0x19c2, and IRQs 333 and 432. Its interrupt driver explicitly requests the rising edge for the IPA interrupt. The mainline driver uses an IOMMU mapping for its tables. Validation on a live modem remains open. [Vendor resources](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi#L1554) · [Vendor interrupt driver](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/platform/msm/ipa/ipa_v2/ipa_interrupts.c)
 
-Use only the numbered root `patches/` files after the stable updates. The `series-7.3/` directory is a compatibility mirror of those 14 patches. Its files were byte-identical on 12 December. Applying both directories would duplicate changes. `scripts/check-series.sh` probes a raw upstream reference and omits the stable updates. For this exact release use the pinned preparer.
+Patch 0015 gives the UID hash table internal linkage after sparse flagged its global declaration. It changes neither the proc interface nor the locking.
+
+Use only the numbered root `patches/` files after the stable updates. The `series-7.3/` directory is a compatibility mirror of those 15 patches. Its files were byte-identical on 12 December. Applying both directories would duplicate changes. `scripts/check-series.sh` probes a raw upstream reference and omits the stable updates. For this exact release use the pinned preparer.
 
 ## Original 7.3.6 migration record
 
