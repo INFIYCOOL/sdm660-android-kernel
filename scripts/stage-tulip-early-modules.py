@@ -13,14 +13,14 @@ DEVICE = Path(__file__).resolve().parents[1] / "android/device/generic/sdm660/tu
 DRIVERS = (DEVICE / "modules.early").read_text().split()
 
 
-def verify_artifact(artifact):
+def verify_artifact(artifact, extra=()):
     entries = {}
     for line in (artifact / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split(maxsplit=1)
         if name in entries:
             raise ValueError(f"duplicate checksum for {name}")
         entries[name] = digest
-    for name in ("Image.gz", "modules.tar"):
+    for name in ("Image.gz", "modules.tar", *extra):
         with (artifact / name).open("rb") as src:
             if hashlib.file_digest(src, "sha256").hexdigest() != entries.get(name):
                 raise ValueError(f"{name} does not match kernel artifact SHA256SUMS")

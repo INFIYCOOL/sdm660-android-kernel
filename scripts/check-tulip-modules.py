@@ -6,7 +6,7 @@ import re
 import tarfile
 
 
-def check(archive, device):
+def check(archive, device, *, dependency_map=None):
     names = (device / 'modules.all').read_text().split()
     if not names or len(names) != len(set(names)):
         raise ValueError('modules.all is empty or has duplicate names')
@@ -49,6 +49,10 @@ def check(archive, device):
             if not loaded.issuperset(deps[path]):
                 raise ValueError(f'{name} needs earlier ramdisk dependencies in modules.early')
             loaded.add(path)
+        if dependency_map is not None:
+            by_path = {path: name for name, path in selected.items()}
+            for name, path in selected.items():
+                dependency_map[name] = {by_path[dep] for dep in deps[path]}
         return root.name, len(selected)
 
 

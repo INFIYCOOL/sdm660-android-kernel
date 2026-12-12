@@ -48,7 +48,7 @@ class TargetFiles(unittest.TestCase):
             self.assertEqual(DEMO["validate_product"](z), DEMO["physical_fstab"](FSTAB))
 
     def test_reject_emulator_retrofit_and_skipped_vintf(self):
-        for changes in ({"../outside": b"untrusted member"}, {"VENDOR/build.prop": b"ro.product.vendor.device=emu64a"},
+        for changes in ({"META/kernel_version.txt": b"7.3.6"}, {"../outside": b"untrusted member"}, {"VENDOR/build.prop": b"ro.product.vendor.device=emu64a"},
                         {"META/misc_info.txt": b"vintf_enforce=false"}, {"META/kernel_configs.txt": b""},
                         {"META/misc_info.txt": b"vintf_enforce=true\nab_update=true\n"}, {"IMAGES/product.img": b"another partition"},
                         {"VENDOR/etc/fstab.tulip": (DEVICE / "tulip/fstab.logical").read_bytes()}):
@@ -131,6 +131,37 @@ class ProductAssembly(unittest.TestCase):
                 DEMO["match_image_metadata"](z, images["system"], images["system"], fstab)
         with package({"SYSTEM/build.prop": b"ro.system.build.version.sdk=36\n"}) as z, self.assertRaisesRegex(ValueError, "SYSTEM image properties"):
             DEMO["match_image_metadata"](z, images["system"], images["vendor"], fstab)
+
+    def test_modprobe_checks_executable_and_link_target_inside_ext4(self):
+        system = self.work / "fs"
+        binary = system / "system/bin/toolbox"
+        binary.parent.mkdir(parents=True)
+        loader = binary.with_name("modprobe")
+        loader.symlink_to("toolbox")
+        for number, mode in enumerate((None, 0o644, 0o755)):
+            if mode:
+                binary.write_bytes(b"dummy executable")
+                binary.chmod(mode)
+            image = self.work / f"system-{number}.img"
+            subprocess.run(["mke2fs", "-q", "-t", "ext4", "-b", "1024", "-d", system, image, "8192"], check=True)
+            if mode == 0o755:
+                DEMO["check_modprobe"](image)
+            else:
+                with self.assertRaisesRegex(ValueError, "modprobe"):
+                    DEMO["check_modprobe"](image)
+
+    def test_vendor_module_indexes_resolve_inside_vendor(self):
+        files = {"modules.load": b"rng-core.ko\nqcom-rng.ko\n", "modules.alias": b"", "modules.softdep": b"",
+                 "modules.dep": b"/vendor/lib/modules/qcom-rng.ko: /vendor/lib/modules/rng-core.ko\n/vendor/lib/modules/rng-core.ko:\n"}
+        names = ["rng-core", "qcom-rng"]
+        deps = {"rng-core": set(), "qcom-rng": {"rng-core"}}
+        DEMO["check_module_index"](files.get, names, "/vendor", deps)
+        for key, bad in (("modules.dep", files["modules.dep"].replace(b"/vendor/", b"/system/")),
+                         ("modules.dep", files["modules.dep"].replace(b": /vendor/lib/modules/rng-core.ko", b": missing.ko")),
+                         ("modules.dep", files["modules.dep"].replace(b": /vendor/lib/modules/rng-core.ko", b":")),
+                         ("modules.load", b"rng-core.ko\nrng-core.ko\n"), ("modules.alias", None)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                DEMO["check_module_index"]({**files, key: bad}.get, names, "/vendor", deps)
 
     def test_oversized_sparse_image_rejected_before_conversion(self):
         image = self.work / "bad.img"

@@ -16,5 +16,8 @@ PRODUCT_PACKAGES := audio.primary.tulip
 # Build generic lights HAL
 PRODUCT_PACKAGES += lights.tulip
 
+# Android 16 toolbox installs /system/bin/modprobe for init.modules.rc.
+PRODUCT_PACKAGES += toolbox
+
 # Firmware staged from YOUR stock images by scripts/stage-firmware.sh (not redistributed)
 $(call inherit-product-if-exists, device/generic/sdm660/tulip/firmware/device.mk)

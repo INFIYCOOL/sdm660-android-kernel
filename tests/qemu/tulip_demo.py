@@ -1,20 +1,25 @@
 """Check one Tulip AOSP target-files build; optionally boot its own images in QEMU."""
 
 import argparse
+import gzip
 import hashlib
+import lzma
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
 MIB = 1 << 20
 LIMIT = {"boot": 64 * MIB, "system": 3072 * MIB, "vendor": 2048 * MIB}
 ROOT = Path(__file__).resolve().parents[2]
+DEVICE = ROOT / "android/device/generic/sdm660/tulip"
 
 
 def properties(text):
@@ -69,6 +74,9 @@ def validate_product(z):
         size = z.getinfo(f"IMAGES/{name}.img").file_size
         if not 0 < size <= LIMIT[name] + (0 if name == "boot" else 64 * MIB):
             raise ValueError(f"Invalid size for {name}.img")
+    version = small("META/kernel_version.txt").decode().strip()
+    if not re.fullmatch(r"7\.3\.8(?:-sdm660\+)?", version):
+        raise ValueError(f"Expected Tulip 7.3.8 kernel metadata, got {version!r}")
     return physical_fstab(small("VENDOR/etc/fstab.tulip"))
 
 
@@ -100,6 +108,7 @@ def check_boot(boot, prebuilts, panel, expected_fstab):
             found = True
     if not found:
         raise ValueError("No Tulip fstab in the build's own boot ramdisk")
+    return ramdisk
 
 
 def raw_image(path, name, work):
@@ -123,17 +132,109 @@ def raw_image(path, name, work):
     return raw
 
 
-def ext4_text(image, path):
+def ext4_text(image, path, limit=MIB):
     listing = subprocess.run(["debugfs", "-R", f"stat {path}", image], capture_output=True)
     if listing.returncode or not re.search(rb"^Inode:\s*\d+\s+Type:\s*regular\b", listing.stdout, re.M):
         return None
     size = re.search(rb"\bSize:\s*(\d+)", listing.stdout)
-    if not size or int(size[1]) > MIB:
+    if not size or int(size[1]) > limit:
         raise ValueError(f"Invalid size for {path} inside {image.name}")
     data = subprocess.check_output(["debugfs", "-R", f"cat {path}", image], stderr=subprocess.PIPE)
     if len(data) != int(size[1]):
         raise ValueError(f"Incomplete read of {path} inside {image.name}")
     return data
+
+
+def check_modprobe(system):
+    # init.modules.rc invokes this absolute path. Resolve Android toolbox symlinks
+    # inside the ext4 filesystem, without following links on the build host.
+    path = "/system/bin/modprobe"
+    for _ in range(4):
+        info = subprocess.run(["debugfs", "-R", f"stat {path}", system], capture_output=True)
+        mode = re.search(rb"Type:\s*regular\s+Mode:\s*([0-7]+)", info.stdout)
+        if mode and int(mode[1], 8) & 0o111 and re.search(rb"\bSize:\s*[1-9]", info.stdout):
+            return
+        target = re.search(rb'Fast link dest: "(?:/system/bin/|\./)?([a-zA-Z0-9_.-]+)"', info.stdout)
+        if not target:
+            break
+        path = "/system/bin/" + target[1].decode()
+    raise ValueError("Missing, empty or non-executable /system/bin/modprobe in system.img")
+
+
+def check_module_index(read, names, mount, dependencies):
+    expected = {n + ".ko" for n in names}
+    load = read("modules.load")
+    if not load or load.decode().split() != [n + ".ko" for n in names]:
+        raise ValueError(f"{mount} modules.load does not match Tulip manifest")
+    dep = read("modules.dep")
+    if not dep or read("modules.alias") is None or read("modules.softdep") is None:
+        raise ValueError(f"{mount} missing Android module indexes")
+    indexed = set()
+    for line in dep.decode().splitlines():
+        path, deps = line.split(":", 1)
+        for entry in [path, *deps.split()]:
+            name = entry.removeprefix(mount + "/lib/modules/")
+            if name not in expected:
+                raise ValueError(f"Unresolvable dependency {entry}")
+        driver = Path(path).name.removesuffix(".ko")
+        needed = {Path(d).name.removesuffix(".ko") for d in deps.split()}
+        if needed != dependencies[driver]:
+            raise ValueError(f"Wrong dependency list for {driver}")
+        if path in indexed:
+            raise ValueError(f"Duplicate index entry {path}")
+        indexed.add(path)
+    if {Path(p).name for p in indexed} != expected or len(indexed) != len(expected):
+        raise ValueError(f"{mount} modules.dep does not cover the required drivers")
+
+
+def check_payload(prebuilts, panel, vendor, ramdisk):
+    helpers = runpy.run_path(str(ROOT / "scripts/stage-tulip-early-modules.py"))
+    panel_dtb = "sdm636-xiaomi-tulip" + ("-shenchao" if panel == "shenchao" else "") + ".dtb"
+    helpers["verify_artifact"](prebuilts, (panel_dtb,))
+    archive = prebuilts / "modules.tar"
+    dependencies = {}
+    check = runpy.run_path(str(ROOT / "scripts/check-tulip-modules.py"))["check"]
+    release, _ = check(archive, DEVICE, dependency_map=dependencies)
+    if release != "7.3.8-sdm660+":
+        raise ValueError(f"Unexpected Tulip module release {release}")
+    vendor_names = (DEVICE / "modules.all").read_text().split()
+    early_names = (DEVICE / "modules.early").read_text().split()
+
+    def boot_file(name):
+        return subprocess.check_output(["bsdtar", "-xOf", "-", "lib/modules/" + name], input=ramdisk)
+
+    def vendor_file(name):
+        return ext4_text(vendor, "/lib/modules/" + name, 64 * MIB)
+
+    check_module_index(vendor_file, vendor_names, "/vendor", dependencies)
+    check_module_index(boot_file, early_names, "", dependencies)
+    if ext4_text(vendor, "/etc/init/init.modules.rc") != (DEVICE / "init.modules.rc").read_bytes():
+        raise ValueError("Vendor init.modules.rc differs from the checked load command")
+    remaining = set(vendor_names)
+    with tarfile.open(archive) as modules:
+        for member in modules:
+            if not member.isfile() or "/lib/modules/" + release + "/kernel/" not in "/" + member.name:
+                continue
+            name = Path(member.name).name
+            driver = name.partition(".ko")[0]
+            if driver not in remaining or not re.fullmatch(re.escape(driver) + r"\.ko(?:\.(?:xz|gz|zst))?", name):
+                continue
+            data = modules.extractfile(member).read()
+            if name.endswith(".zst"):
+                data = subprocess.check_output(["zstd", "-dq", "-c"], input=data)
+            elif name.endswith(".xz"):
+                data = lzma.decompress(data)
+            elif name.endswith(".gz"):
+                data = gzip.decompress(data)
+            if b"vermagic=" + release.encode() + b" " not in data:
+                raise ValueError(f"{driver} vermagic does not match {release}")
+            if vendor_file(driver + ".ko") != data:
+                raise ValueError(f"Vendor module differs from the artifact: {driver}")
+            if driver in early_names and boot_file(driver + ".ko") != data:
+                raise ValueError(f"Boot module differs from the artifact: {driver}")
+            remaining.remove(driver)
+    if remaining:
+        raise ValueError(f"Missing artifact modules: {sorted(remaining)}")
 
 
 def match_image_metadata(z, system, vendor, fstab):
@@ -186,7 +287,7 @@ def main():
     parser.add_argument("target_files", type=Path)
     parser.add_argument("new_output_dir", type=Path)
     parser.add_argument("--qemu-kernel", type=Path, help="QEMU debug ARM64 Image; omit for package checks only")
-    parser.add_argument("--prebuilts", type=Path, default=ROOT / "out-73")
+    parser.add_argument("--prebuilts", type=Path, required=True, help="Complete matching kernel CI artifact")
     parser.add_argument("--panel", choices=("shenchao", "tianma"), default="shenchao")
     args = parser.parse_args()
     if not args.target_files.is_file() or (args.qemu_kernel and not args.qemu_kernel.is_file()):
@@ -216,9 +317,11 @@ def main():
                         digest.update(chunk)
                 hashes.append(f"{digest.hexdigest()}  {member}\n")
             boot = images / "boot.img"
-            check_boot(boot, args.prebuilts, args.panel, fstab)
+            ramdisk = check_boot(boot, args.prebuilts, args.panel, fstab)
             system, vendor = (raw_image(images / (name + ".img"), name, work) for name in ("system", "vendor"))
             match_image_metadata(z, system, vendor, fstab)
+            check_modprobe(system)
+            check_payload(args.prebuilts, args.panel, vendor, ramdisk)
             (out / "source-image-sha256.txt").write_text("".join(hashes))
             print("Tulip package checks passed; this is not a handset boot test.", flush=True)
             if args.qemu_kernel:
@@ -231,5 +334,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, struct.error, BadZipFile, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, KeyError, struct.error, BadZipFile, tarfile.TarError, subprocess.CalledProcessError) as error:
         sys.exit(f"Tulip demo: {error}")
