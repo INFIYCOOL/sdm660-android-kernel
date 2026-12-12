@@ -10,7 +10,8 @@ kernel=$(realpath "$1")
 sdk=$(realpath "$2")
 out=$(realpath -m "$3")
 device="$repo/android/device/generic/sdm660/tulip"
-cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5 rdinit=/init"
+# The SDM660 tree rewrites rdinit= as rd_nit=. The kernel already defaults to /init.
+cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5"
 # Direct firmware requests after the vendor mount use the same path as the Android product.
 cmdline+=" firmware_class.path=/vendor/firmware/"
 cmdline+=" androidboot.hardware=tulip androidboot.boot_devices=soc@0/c0c4000.mmc"

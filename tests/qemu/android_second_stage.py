@@ -232,7 +232,7 @@ def main():
                "-device", "virtio-rng-device,rng=rng0", "-device", "virtio-scsi-device,id=scsi0",
                "-drive", f"file={str(overlay).replace(',', ',,')},format=qcow2,if=none,id=android",
                "-device", "scsi-hd,drive=android,bus=scsi0.0", "-append",
-               "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on rdinit=/init " + " ".join(android_args)]
+               "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on " + " ".join(android_args)]
         with log.open("xb") as console:
             try:
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,

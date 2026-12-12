@@ -77,7 +77,7 @@ timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-
     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
     -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on rdinit=/init $boot_args" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on $boot_args" \
     > "$log" 2>&1 || status=$?
 tail -40 "$log"
 test "$status" = 0

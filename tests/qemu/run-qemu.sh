@@ -7,7 +7,7 @@ kernel="${1:?kernel image}"; initrd="${2:?initramfs}"; log="${3:-qemu-console.lo
 qemu_status=0
 timeout 300 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 2G -nographic -no-reboot \
   -kernel "$kernel" -initrd "$initrd" \
-  -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init" > "$log" 2>&1 || qemu_status=$?
+  -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7" > "$log" 2>&1 || qemu_status=$?
 echo "console log: $log ($(wc -l < "$log") lines)"
 if [ ! -s "$log" ]; then
   echo "no console output at all: check CONFIG_SERIAL_AMBA_PL011_CONSOLE in the debug fragment" >&2
