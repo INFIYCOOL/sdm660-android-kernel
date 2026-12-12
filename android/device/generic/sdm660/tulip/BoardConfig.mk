@@ -18,7 +18,7 @@ BOARD_KERNEL_CMDLINE += androidboot.boot_devices=soc@0/c0c4000.mmc androidboot.h
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 3221225472
 BOARD_VENDORIMAGE_PARTITION_SIZE := 2147483648
 
-# LK uses a single boot ramdisk. Load RNG and touch before mounting vendor.
+# LK uses a single boot ramdisk. Stage entropy, input, PMIC and board drivers before vendor.
 TARGET_KERNEL_USE ?= mainline
 TULIP_KMOD_DIR := device/generic/sdm660/shared/prebuilt-kernel/android-$(TARGET_KERNEL_USE)/modules
 TULIP_MODULES := $(shell cat device/generic/sdm660/tulip/modules.all)

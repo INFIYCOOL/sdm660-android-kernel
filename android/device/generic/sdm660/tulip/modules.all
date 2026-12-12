@@ -79,3 +79,4 @@ gpio-ir-tx
 rc-core
 ipa
 rmnet
+arm_smccc_trng

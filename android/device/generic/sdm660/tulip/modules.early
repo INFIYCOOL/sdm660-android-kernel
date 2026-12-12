@@ -1,3 +1,17 @@
 rng-core
+arm_smccc_trng
 qcom-rng
 novatek-nvt-ts
+qcom-vadc-common
+qcom-spmi-adc5
+qcom-spmi-temp-alarm
+qcom-spmi-rradc
+qcom_smbx
+pmi8998_fg
+qcom-pmi8998-haptics
+led-class-multicolor
+qcom-pbs
+leds-qcom-lpg
+rc-core
+gpio-ir-tx
+qcom_stats
