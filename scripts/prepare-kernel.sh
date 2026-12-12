@@ -3,8 +3,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 kdir="${1:?kernel directory}"
-# sdm660-7.3.y (Linux 7.3.6). The previous base, qcom-sdm660-7.2.y at 5690ded61 (7.2.3), needs the patches of the 7.2 series.
-revision=0118400a8373373d698f86f4a123f190d423a7ca
+# SDM660 7.3.6 plus the pinned kernel.org stable deltas below.
+revision=7932d6f404dee758d47fd428c8ea7867b3202fb6
 if [[ ! -e "$kdir/.git" ]]; then
   mkdir -p "$kdir"
   if [[ -n "$(ls -A "$kdir")" ]]; then
@@ -24,9 +24,19 @@ if [[ "$(git -C "$kdir" rev-parse HEAD)" != "$revision" ]]; then
 fi
 # Later patches may edit files created by earlier ones. Inspect them in reverse
 # order on a private index so a second preparation also recognizes stacked edits.
-patches=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
 work=$(mktemp -d "$(git -C "$kdir" rev-parse --absolute-git-dir)/port-prepare.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+# Check the compressed upstream files before feeding either one to Git.
+(
+    cd "$root/patches/stable"
+    sha256sum -c SHA256SUMS
+)
+patches=()
+for delta in patch-7.3.6-7 patch-7.3.7-8; do
+    xz -dc "$root/patches/stable/$delta.xz" > "$work/$delta"
+    patches+=("$work/$delta")
+done
+patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
 export GIT_INDEX_FILE="$work/index"
 git -C "$kdir" read-tree --empty
 git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"
@@ -52,6 +62,8 @@ git -C "$kdir" read-tree "$before"
 for ((i=${#missing[@]}-1; i>=0; i--)); do
     git -C "$kdir" apply --cached "${missing[i]}"
 done
+git -C "$kdir" show :Makefile > "$work/Makefile"
+grep -Fxq 'SUBLEVEL = 8' "$work/Makefile"
 git -C "$kdir" diff --cached --binary "$before" > "$work/changes"
 if [[ -s "$work/changes" ]]; then
     git -C "$kdir" apply "$work/changes"
