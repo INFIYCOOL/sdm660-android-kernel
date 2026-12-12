@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Use the unmodified phone kernel and capture its console in guest RAM.
+set -euo pipefail
+artifact=$(realpath "${1:?Neutron artifact directory}")
+out=${2:?new output directory}
+mkdir "$out"
+(cd "$artifact" && sha256sum -c SHA256SUMS)
+sha256sum "$artifact"/{Image.gz,modules.tar,sdm660_android_defconfig.built} > "$out/inputs.txt"
+work=$(mktemp -d "$out/guest.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/rd"
+python3 -I -B scripts/stage-tulip-early-modules.py "$artifact" "$work/rd"
+count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
+aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -o "$work/rd/init" \
+    tests/qemu/{init,verity-fec,neutron}.c
+bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
+(cd "$work/rd" && find . -print0 | cpio --null -o -H newc | gzip -1) > "$work/rd.gz"
+gzip -dc "$artifact/Image.gz" > "$work/Image"
+sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
+
+# QEMU virt RAM starts at 0x40000000. Reserve 1 MiB, 32 MiB below the end.
+dtb="$work/virt.dtb"
+board=(qemu-system-aarch64 -cpu max -smp 2 -m 768M -nographic -no-reboot)
+"${board[@]}" -machine "virt,dumpdtb=$dtb"
+node=/reserved-memory/ramoops@6e000000
+fdtput -p -t x "$dtb" /reserved-memory '#address-cells' 2
+fdtput -t x "$dtb" /reserved-memory '#size-cells' 2
+fdtput "$dtb" /reserved-memory ranges
+fdtput -p -t s "$dtb" "$node" compatible ramoops
+fdtput -t x "$dtb" "$node" reg 0 6e000000 0 100000
+fdtput -t x "$dtb" "$node" console-size 80000
+fdtput -t x "$dtb" "$node" record-size 20000
+rc=0
+timeout 180 "${board[@]}" -object "memory-backend-file,id=ram,size=768M,mem-path=$work/ram,share=on" \
+    -machine virt,memory-backend=ram -dtb "$dtb" -kernel "$work/Image" -initrd "$work/rd.gz" \
+    -append 'panic=-1 loglevel=7 printk.devkmsg=on' || rc=$?
+dd if="$work/ram" bs=1M skip=736 count=1 status=none | strings -a > "$out/console.log"
+tail -45 "$out/console.log"
+test "$rc" -eq 0
+grep -F "Inserted $count early modules on " "$out/console.log"
+grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
+grep -F 'reboot: Power down' "$out/console.log"
+if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:' "$out/console.log"; then
+    exit 1
+fi

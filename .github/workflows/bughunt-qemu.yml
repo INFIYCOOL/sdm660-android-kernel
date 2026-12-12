@@ -5,6 +5,10 @@ name: bughunt-qemu
 on:
   workflow_dispatch:
     inputs:
+      neutron_run:
+        description: "Test an existing Neutron artifact on this branch instead of rebuilding the debug kernel"
+        type: string
+        default: ""
       android_first_stage:
         description: "Also exercise AOSP first-stage mounts with a virtual GPT disk"
         type: boolean
@@ -18,11 +22,55 @@ permissions:
   contents: read
 
 concurrency:
-  group: bughunt-qemu-${{ github.ref }}
+  group: bughunt-qemu-${{ github.ref }}-${{ inputs.neutron_run || 'debug' }}
   cancel-in-progress: false
 
 jobs:
+  neutron:
+    if: inputs.neutron_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.neutron_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > source-run.json
+          jq -e --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/build-kernel-neutron.yml" and .conclusion == "success"
+            and .head_branch == $branch and .head_repository.full_name == $repo' source-run.json
+          jq -r .head_sha source-run.json
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.neutron_run }}
+          name: kernel-artifacts-neutron
+          path: neutron
+      - name: Boot the unmodified Neutron kernel and insert its signed early modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio kmod zstd cryptsetup-bin device-tree-compiler qemu-system-arm
+          bash tests/qemu/run-neutron.sh neutron out-neutron-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutron-qemu
+          path: |
+            source-run.json
+            out-neutron-test/console.log
+            out-neutron-test/inputs.txt
+
   qemu:
+    if: inputs.neutron_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

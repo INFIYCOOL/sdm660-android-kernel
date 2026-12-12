@@ -44,6 +44,11 @@ bool test_fscrypt(const char *type);
 #define STRESS_SECONDS 25
 
 bool test_verity_fec(void);
+#ifdef TULIP_NEUTRON
+bool test_early_modules(void);
+bool test_usb_class(void);
+bool test_io_controller(void);
+#endif
 
 static int failures;
 static atomic_int stop;
@@ -337,7 +342,12 @@ int main(void)
 
 	/* The initramfs holds only this binary, so stdio is closed until /dev/console is opened here. */
 	{
+#ifdef TULIP_NEUTRON
+		/* The phone kernel has ramoops but no emulated PL011 console. */
+		int fd = open("/dev/kmsg", O_WRONLY);
+#else
 		int fd = open("/dev/console", O_RDWR);
+#endif
 
 		if (fd >= 0) {
 			dup2(fd, 0);
@@ -350,6 +360,11 @@ int main(void)
 	}
 
 	printf("ANDROID-FEATURES: start\n");
+#ifdef TULIP_NEUTRON
+	check(test_early_modules(), "Tulip early modules inserted in Android order");
+	check(test_usb_class(), "Android USB class supports two gadgets, removal and ID reuse");
+	check(test_io_controller(), "Android legacy blkio exposes BFQ and I/O priority");
+#endif
 	check(stat("/proc/uid_io/stats", &st) == 0, "/proc/uid_io/stats exists");
 	check(stat("/proc/uid_cputime/show_uid_stat", &st) == 0, "/proc/uid_cputime/show_uid_stat exists");
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
