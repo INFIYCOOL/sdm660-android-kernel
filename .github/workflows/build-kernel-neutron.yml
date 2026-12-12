@@ -23,6 +23,9 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
             device-tree-compiler zstd kmod cpio mkbootimg libarchive-tools curl xz-utils git python3
 
+      - name: Check Tulip framebuffer and reserved memory
+        run: python3 -I -B tests/test-tulip-memory.py
+
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
       - name: Check Android quota2 revision 3 accounting

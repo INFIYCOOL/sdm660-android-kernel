@@ -93,20 +93,21 @@ def find_dtb(blob):
         i += 4
 
 
-def root_props(dtb):
+def tree_props(dtb):
     total, off_struct, off_str = struct.unpack(">3I", dtb[4:16])
     strings = dtb[off_str:off_str + struct.unpack(">I", dtb[32:36])[0]]
-    pos, depth, props = off_struct, 0, {}
+    pos, stack, nodes = off_struct, [], {}
     while pos + 4 <= len(dtb):
         tok = struct.unpack(">I", dtb[pos:pos + 4])[0]
         pos += 4
         if tok == FDT_BEGIN_NODE:
             end = dtb.index(b"\0", pos)
+            stack.append(dtb[pos:end].decode())
+            nodes["/".join(stack)] = {}
             pos = (end + 4) & ~3
-            depth += 1
         elif tok == FDT_END_NODE:
-            depth -= 1
-            if depth <= 0:
+            stack.pop()
+            if not stack:
                 break
         elif tok == FDT_PROP:
             length, nameoff = struct.unpack(">2I", dtb[pos:pos + 8])
@@ -114,15 +115,18 @@ def root_props(dtb):
             name = strings[nameoff:strings.index(b"\0", nameoff)].decode()
             value = dtb[pos:pos + length]
             pos = (pos + length + 3) & ~3
-            if depth == 1:
-                props[name] = value
+            nodes["/".join(stack)][name] = value
         elif tok in (FDT_NOP,):
             continue
         elif tok == FDT_END:
             break
         else:
             break
-    return props
+    return nodes
+
+
+def root_props(dtb):
+    return tree_props(dtb)[""]
 
 
 def cells(value):
