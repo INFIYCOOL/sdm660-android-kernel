@@ -109,7 +109,7 @@ def physical_layout(image):
     return str(UUID(next(p["uuid"] for p in parts if p["name"] == "system"))), areas
 
 
-def check_files(image, extent, work, alternatives):
+def check_files(image, extent, work, alternatives, optional=()):
     offset, length = extent
     # Inspect filesystem contents without mounting an untrusted image on the host.
     with tempfile.NamedTemporaryFile(dir=work) as raw, image.open("rb") as src:
@@ -129,7 +129,8 @@ def check_files(image, extent, work, alternatives):
         kind = subprocess.check_output(["blkid", "-p", "-s", "TYPE", "-o", "value", raw.name], text=True).strip()
         if kind not in ("ext4", "erofs"):
             raise ValueError(f"Unsupported Android filesystem: {kind}")
-        for choices in alternatives:
+        present = set()
+        for choices in [*alternatives, *((p,) for p in optional)]:
             for path in choices:
                 if kind == "ext4":
                     result = subprocess.run(["debugfs", "-R", f"stat {path}", raw.name], capture_output=True)
@@ -138,13 +139,28 @@ def check_files(image, extent, work, alternatives):
                 else:
                     found = subprocess.run(["dump.erofs", f"--path={path}", raw.name], capture_output=True).returncode == 0
                 if found:
+                    present.add(path)
                     print(f"{kind}: {path}", flush=True)
                     break
             else:
+                if choices[0] in optional:
+                    continue
                 raise ValueError(f"Android filesystem lacks {' or '.join(choices)}")
 
+        return present
 
-def judge(lines, physical=False):
+
+def sdk_boot_args(vendor_files):
+    # Prefer the vendor's installed rc after switch_root. The test ramdisk still
+    # carries the five-partition fstab under its original Tulip suffix.
+    if "/etc/init/hw/init.ranchu.rc" in vendor_files:
+        return ["androidboot.hardware=ranchu", "androidboot.fstab_suffix=tulip",
+                "androidboot.super_partition=super"]
+    return ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
+
+
+def judge(lines, physical=False, require="entry"):
+    """Report independent observations, then require the requested boot milestone."""
     devices, mounted = {}, set()
     required = {"system", "vendor"} if physical else PARTITIONS
     switched = entered = mounts_before_entry = False
@@ -152,6 +168,8 @@ def judge(lines, physical=False):
     first_denial = None
     enforcing = None
     coldboot_denied = False
+    policy_loaded = enforcement_lost = service_ready = zygote = completed = False
+    first_avc = None
     for line in lines:
         if physical:
             mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
@@ -169,14 +187,28 @@ def judge(lines, physical=False):
         if re.search(r"\binit: init second stage started!\s*$", line) and switched:
             entered = True
             mounts_before_entry = required <= mounted
-        mode = re.search(r"\benforcing=([01])\s+old_enforcing=", line)
+        if re.search(r"\btype=1403\b.*\blsm=selinux\s+res=1\b", line):
+            policy_loaded = True
+        mode = re.search(r"\benforcing=([01])\s+old_enforcing=[01]\b", line)
         if mode:
             enforcing = mode[1] == "1"
-        if entered and "SELinux permission check failed" in line:
+            enforcement_lost |= not enforcing
+        denied = re.search(r"\bavc:\s*denied\b", line)
+        if denied and not first_avc:
+            first_avc = line.strip()
+        if "SELinux permission check failed" in line or (denied and "tclass=property_service" in line):
             if not first_denial:
                 first_denial = line.strip()
-            if "Unable to set property 'ro.cold_boot_done'" in line:
+            if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done\b)", line):
                 coldboot_denied = True
+        if entered:
+            # A start request or a wait action is not positive evidence of readiness.
+            if re.search(r"\binit: processing action \(servicemanager\.ready=true\)", line):
+                service_ready = True
+            if re.search(r"\binit: .*\bservice 'zygote' has pid \d+\b", line, re.I):
+                zygote = True
+            if re.search(r"\binit: processing action \(sys\.boot_completed=1\)", line):
+                completed = True
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
         if not diagnostic and (early_failure or init_failure):
@@ -188,11 +220,31 @@ def judge(lines, physical=False):
     detail += f"\nSELinux enforcing transition={enforcing}, coldboot property denied={coldboot_denied}"
     if first_denial:
         detail += f"\nFirst property denial after second stage: {first_denial}"
-    return mounts_before_entry and not fatal, detail
+    if first_avc:
+        detail += f"\nFirst AVC denial: {first_avc}"
+    policy = policy_loaded and enforcing is True and not enforcement_lost
+    milestones = {
+        "FIRST_STAGE_MOUNTS_PASS": mounts_before_entry,
+        "SECOND_STAGE_ENTERED": entered,
+        "SELINUX_POLICY_LOADED_AND_ENFORCING": policy,
+        "NO_UNHANDLED_PROPERTY_DENIALS": entered and not first_denial,
+        "NO_AVC_DENIALS": entered and not first_avc,
+        "SERVICE_MANAGER_READY": service_ready,
+        "ZYGOTE_STARTED": zygote,
+        "SYS_BOOT_COMPLETED": completed,
+    }
+    for name, observed in milestones.items():
+        detail += f"\n{name}={int(observed)}"
+    entry = mounts_before_entry and not fatal
+    clean = entry and policy and not first_avc and not first_denial
+    passed = {"entry": entry, "enforcing": clean,
+              "framework": clean and service_ready and zygote and completed}[require]
+    return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require", choices=("entry", "enforcing", "framework"), default="enforcing")
     parser.add_argument("--tulip-physical", action="store_true", help="physical disk prepared from a checked Tulip product")
     for arg in ("kernel", "boot_img", "disk_img", "new_output_dir"):
         parser.add_argument(arg, type=Path)
@@ -217,13 +269,16 @@ def main():
             vendor_checks += [("/etc/fstab.tulip",), ("/etc/init/init.tulip.rc",)]
         else:
             boot_uuid, areas = sdk_layout(args.disk_img)
-            android_args = ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
-        android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
         print(f"Boot disk selected by PARTUUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)
         check_files(args.disk_img, areas["system"], work, [("/system/bin/init",),
                     ("/system/bin/bootstrap/linker64", "/system/bin/linker64"),
                     ("/system/lib64/bootstrap/libc.so", "/system/lib64/libc.so"), ("/system/etc/selinux/plat_sepolicy.cil",)])
-        check_files(args.disk_img, areas["vendor"], work, vendor_checks)
+        optional = () if args.tulip_physical else ("/etc/init/hw/init.ranchu.rc", "/etc/fstab.ranchu")
+        present = check_files(args.disk_img, areas["vendor"], work, vendor_checks, optional)
+        if not args.tulip_physical:
+            android_args = sdk_boot_args(present)
+            print("SDK boot options:", *android_args, flush=True)
+        android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
         overlay = work / "guest.qcow2"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", args.disk_img.resolve(), overlay], check=True)
         cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "2", "-m", "3G",
@@ -241,10 +296,10 @@ def main():
                 rc = None
         print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")
     with log.open(errors="replace") as console:
-        passed, detail = judge(console, physical=args.tulip_physical)
+        passed, detail = judge(console, physical=args.tulip_physical, require=args.require)
     print(detail)
     if passed and rc in (0, None):
-        print("Real Android init entered second stage. Framework boot is not verified.")
+        print(f"Guest reached the requested {args.require} milestone.")
         return 0
     return 1
 

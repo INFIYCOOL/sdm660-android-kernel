@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -10,7 +11,14 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-HANDOFF = REPO / "handoff/tulip-7.3.6"
+if "TULIP_QEMU_FIXTURES" in os.environ:
+    fixtures = Path(os.environ["TULIP_QEMU_FIXTURES"]).resolve()
+    PHYSICAL = fixtures / "tulip-android.img"
+    LOG = fixtures / "{}/android-first-stage.log"
+else:
+    archive = REPO / "handoff/tulip-7.3.6"
+    PHYSICAL = archive / "images/boot-tulip-android-7.3.6-physical.img"
+    LOG = archive / "logs/{}.log"
 runner = runpy.run_path(str(HERE / "android_second_stage.py"))
 MIB = runner["MIB"]
 
@@ -31,7 +39,7 @@ class ConsoleEvidence(unittest.TestCase):
     def test_neither_mount_fixture_is_real_second_stage(self):
         for layout in ("physical", "logical-system"):
             with self.subTest(layout=layout):
-                log = (HANDOFF / f"logs/{layout}.log").read_text().splitlines()
+                log = Path(str(LOG).format(layout)).read_text().splitlines()
                 self.assertFalse(runner["judge"](log)[0])
 
     def test_entry_requires_all_prior_mounts_and_root_switch(self):
@@ -56,6 +64,38 @@ class ConsoleEvidence(unittest.TestCase):
         self.assertIn("SELinux enforcing transition=True", detail)
         self.assertIn("coldboot property denied=True", detail)
         self.assertIn(denial, detail)
+
+    def enforcing_lines(self):
+        return [*self.mounts(), "audit: type=1403 audit(1:2): lsm=selinux res=1",
+                "audit: enforcing=1 old_enforcing=0", self.entry]
+
+    def test_sdk_uses_present_vendor_hardware_with_first_stage_suffix(self):
+        selected = runner["sdk_boot_args"]({"/etc/init/hw/init.ranchu.rc"})
+        self.assertIn("androidboot.hardware=ranchu", selected)
+        self.assertIn("androidboot.fstab_suffix=tulip", selected)
+        self.assertIn("androidboot.hardware=tulip", runner["sdk_boot_args"](set()))
+
+    def test_enforcing_requires_policy_mode_and_clean_console(self):
+        lines = self.enforcing_lines()
+        self.assertTrue(runner["judge"](lines, require="enforcing")[0])
+        for log in (lines[:-3] + lines[-2:], lines[:-2] + lines[-1:],
+                    [*lines, "audit: enforcing=0 old_enforcing=1"],
+                    [*lines, "init: SELinux permission check failed"],
+                    [*lines, "avc:  denied { open } tclass=file"],
+                    [*lines, "avc: denied { set } property=ro.cold_boot_done tclass=property_service"]):
+            passed, detail = runner["judge"](log, require="enforcing")
+            self.assertFalse(passed, detail)
+            self.assertIn("SECOND_STAGE_ENTERED=1", detail)
+
+    def test_framework_needs_positive_evidence_after_entry(self):
+        proof = ["init: processing action (servicemanager.ready=true) from (/system/etc/init/hw/init.rc:1)",
+                 "init: ... started service 'zygote' has pid 161",
+                 "init: processing action (sys.boot_completed=1) from (/system/etc/init/hw/init.rc:2)"]
+        lines = self.enforcing_lines()
+        self.assertTrue(runner["judge"]([*lines, *proof], require="framework")[0])
+        for log in ([*proof, *lines], [*lines, "init: starting service 'zygote'..."],
+                    [*lines, *proof, "Kernel panic"], *([*lines, *proof[:i], *proof[i+1:]] for i in range(3))):
+            self.assertFalse(runner["judge"](log, require="framework")[0])
 
     def test_wrong_mapper_cannot_satisfy_a_mount(self):
         log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]
@@ -120,7 +160,7 @@ class ImageInspection(unittest.TestCase):
 
     def test_ramdisk_contains_pinned_aosp_init(self):
         ramdisk = self.work / "ramdisk.gz"
-        runner["extract_ramdisk"](HANDOFF / "images/boot-tulip-android-7.3.6-physical.img", ramdisk)
+        runner["extract_ramdisk"](PHYSICAL, ramdisk)
         init = subprocess.check_output(["bsdtar", "-xOf", ramdisk, "init"])
         self.assertEqual(hashlib.sha256(init).hexdigest(), "791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b")
 

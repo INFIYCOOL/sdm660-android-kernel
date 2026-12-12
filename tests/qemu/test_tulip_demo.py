@@ -1,4 +1,5 @@
 import io
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -12,12 +13,24 @@ ROOT = HERE.parents[1]
 DEMO = runpy.run_path(str(HERE / "tulip_demo.py"))
 GUEST = runpy.run_path(str(HERE / "android_second_stage.py"))
 DEVICE = ROOT / "android/device/generic/sdm660"
-HANDOFF = ROOT / "handoff/tulip-7.3.6"
+# Offline historical regressions remain available. CI always supplies its own fixture set.
+if "TULIP_QEMU_FIXTURES" in os.environ:
+    fixtures = Path(os.environ["TULIP_QEMU_FIXTURES"]).resolve()
+    PREBUILTS = fixtures / "current"
+    PHYSICAL = fixtures / "tulip-android.img"
+    LOGICAL = fixtures / "tulip-retrofit.img"
+    PHYSICAL_LOG = fixtures / "physical/android-first-stage.log"
+else:
+    archive = ROOT / "handoff/tulip-7.3.6"
+    PREBUILTS = ROOT / "out-73"
+    PHYSICAL = archive / "images/boot-tulip-android-7.3.6-physical.img"
+    LOGICAL = archive / "images/boot-tulip-android-7.3.6-logical-system.img"
+    PHYSICAL_LOG = archive / "logs/physical.log"
 FSTAB = (DEVICE / "tulip/fstab.ramdisk").read_bytes()
 
 
 def package(changes):
-    entries = {"META/misc_info.txt": b"vintf_enforce=true\n", "META/kernel_version.txt": b"7.3.6\n",
+    entries = {"META/misc_info.txt": b"vintf_enforce=true\n", "META/kernel_version.txt": b"7.3.8\n",
                "META/kernel_configs.txt": b"CONFIG_SECURITY_SELINUX=y\n", "VENDOR/etc/fstab.tulip": FSTAB,
                "VENDOR/build.prop": b"ro.product.vendor.device=tulip\n"}
     entries.update({f"IMAGES/{name}.img": b"metadata fixture only" for name in DEMO["LIMIT"]})
@@ -43,7 +56,7 @@ class TargetFiles(unittest.TestCase):
                 DEMO["validate_product"](z)
 
     def test_physical_console_evidence_is_separate(self):
-        lines = (HANDOFF / "logs/physical.log").read_text().split("ANDROID FIRST STAGE HANDOFF PASS", 1)[0].splitlines()
+        lines = PHYSICAL_LOG.read_text().split("ANDROID FIRST STAGE HANDOFF PASS", 1)[0].splitlines()
         self.assertFalse(GUEST["judge"](lines, physical=True)[0])
         entered = [*lines, "init: init second stage started!"]
         self.assertTrue(GUEST["judge"](entered, physical=True)[0])
@@ -53,12 +66,10 @@ class TargetFiles(unittest.TestCase):
         self.assertFalse(GUEST["judge"]([*entered, "Kernel panic"], physical=True)[0])
 
     def test_known_board_boot_and_layout(self):
-        physical = HANDOFF / "images/boot-tulip-android-7.3.6-physical.img"
-        logical = HANDOFF / "images/boot-tulip-android-7.3.6-logical-system.img"
         entries = DEMO["physical_fstab"](FSTAB)
-        DEMO["check_boot"](physical, ROOT / "out-73", "shenchao", entries)
+        DEMO["check_boot"](PHYSICAL, PREBUILTS, "shenchao", entries)
         with self.assertRaisesRegex(ValueError, "physical-layout"):
-            DEMO["check_boot"](logical, ROOT / "out-73", "shenchao", entries)
+            DEMO["check_boot"](LOGICAL, PREBUILTS, "shenchao", entries)
 
 
 class ProductAssembly(unittest.TestCase):
@@ -72,8 +83,8 @@ class ProductAssembly(unittest.TestCase):
     def test_demo_builds_the_expected_kernel_and_board(self):
         dest = self.work / "kernel"
         subprocess.run(["make", "--no-print-directory", "-C", ROOT / "android", "-f", "device/generic/sdm660/build/tasks/kernel.mk",
-                        "TARGET_PRODUCT=tulip_demo", "TARGET_DEVICE=tulip", f"PREBUILT_KDIR={ROOT / 'out-73'}", f"PRODUCT_OUT={self.work}", dest], check=True)
-        self.assertEqual(dest.read_bytes(), (ROOT / "out-73/Image.gz").read_bytes() + (ROOT / "out-73/sdm636-xiaomi-tulip-shenchao.dtb").read_bytes())
+                        "TARGET_PRODUCT=tulip_demo", "TARGET_DEVICE=tulip", f"PREBUILT_KDIR={PREBUILTS}", f"PRODUCT_OUT={self.work}", dest], check=True)
+        self.assertEqual(dest.read_bytes(), (PREBUILTS / "Image.gz").read_bytes() + (PREBUILTS / "sdm636-xiaomi-tulip-shenchao.dtb").read_bytes())
 
     def test_demo_enforcing_legacy_panel_unchanged(self):
         makefile = "include device/generic/sdm660/tulip/BoardConfig.mk\ninclude device/generic/sdm660/build/tasks/kernel.mk\nfacts:\n\t@printf '%s\\n' '$(DTB)' '$(BOARD_KERNEL_CMDLINE)'\n"

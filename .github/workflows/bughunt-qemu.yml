@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       android_second_stage:
-        description: "Run the three mount regressions, then the Google SDK control (not the Tulip ROM)"
+        description: "Run mounts and require enforcing SELinux without denials on the Android SDK guest"
         type: boolean
         default: false
 
@@ -57,7 +57,14 @@ jobs:
           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN DM_VERITY_FEC UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
           done
-          make -j"$(nproc)" Image
+          make -j"$(nproc)" Image.gz qcom/sdm636-xiaomi-tulip-shenchao.dtb
+          test "$(make -s kernelrelease)" = '7.3.8-sdm660+'
+          mkdir -p ../out-qemu/current
+          cp arch/arm64/boot/{Image.gz,dts/qcom/sdm636-xiaomi-tulip-shenchao.dtb} ../out-qemu/current/
+          cd ..
+          gzip -dc out-qemu/current/Image.gz | cmp - linux/arch/arm64/boot/Image
+          cmp dtbs/sdm636-xiaomi-tulip-shenchao.dtb out-qemu/current/sdm636-xiaomi-tulip-shenchao.dtb
+          sha256sum linux/arch/arm64/boot/Image linux/.config out-qemu/current/* > out-qemu/guest-inputs.txt
 
       - name: Build the QEMU test init
         run: |
@@ -86,19 +93,21 @@ jobs:
           else
             rm -- "$download/sdk.zip"
           fi
-          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu/physical
-          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
 
-          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image \
-            handoff/tulip-2026-12-11/images/boot-tulip-shenchao-physical-vendor.img out-qemu/mixed mixed
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-mixed.img mixed system
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-mixed.img out-qemu/mixed mixed
+          sha256sum out-qemu/sdk-ramdisk.img out-qemu/tulip-*.img >> out-qemu/guest-inputs.txt
 
-      - name: Boot the installed AOSP init with its own platform and vendor policy
+      - name: Require second-stage SDK init and enforcing SELinux without denials
         if: inputs.android_second_stage
         run: |
           set -euo pipefail
           sudo apt-get install -y qemu-utils
+          export TULIP_QEMU_FIXTURES="$PWD/out-qemu"
           python3 -I -B tests/qemu/test_android_second_stage.py
           python3 -I -B tests/qemu/test_tulip_demo.py
           images=$(mktemp -d "$RUNNER_TEMP/tulip-partitions.XXXXXXXX")
@@ -110,8 +119,9 @@ jobs:
           cp "$images/source.properties" out-qemu/second-stage-source.properties
           sha256sum "$images/system.img" | tee out-qemu/second-stage-inputs.txt
           TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
-            out-73 out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
-          python3 -I -B tests/qemu/android_second_stage.py linux/arch/arm64/boot/Image "$images/emulator-only.img" \
+            out-qemu/current out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
+          sha256sum "$images/emulator-only.img" >> out-qemu/guest-inputs.txt
+          python3 -I -B tests/qemu/android_second_stage.py --require enforcing linux/arch/arm64/boot/Image "$images/emulator-only.img" \
             "$images/system.img" out-qemu/second-stage 2>&1 | tee out-qemu/second-stage-result.txt
 
       - uses: actions/upload-artifact@v4
@@ -120,6 +130,7 @@ jobs:
           name: qemu-bughunt
           retention-days: 7
           path: |
+            out-qemu/guest-inputs.txt
             out-qemu/qemu-console.log
             out-qemu/qemu-console.log.problems
             out-qemu/physical/android-first-stage.log
