@@ -12,7 +12,6 @@ for f in getpid open close rename mkdir symlink mount umount2 write read sleep u
 done
 "${CC:-cc}" "${flags[@]}" -static -DTULIP_TEST init.c mock.c "${wrap[@]}" -o "$work/mock"
 "${RUNNER:-env}" "$work/mock"
-mkdir -p "$work/dev/block/platform/soc@0/c0c4000.mmc/by-name"
-"${CC:-cc}" "${flags[@]}" -static -DTULIP_TEST -DTULIP_QCOM init.c qcom.c mock.c \
-    "${wrap[@]}" -Wl,--wrap=access,--wrap=fork,--wrap=pause -o "$work/mock-qcom"
-"${RUNNER:-env}" "$work/mock-qcom" "$work/dev"
+"${CC:-cc}" "${flags[@]}" -static -DTULIP_TEST -DTULIP_QCOM init.c mock.c \
+    "${wrap[@]}" -Wl,--wrap=access,--wrap=readlink,--wrap=pause -o "$work/mock-qcom"
+"${RUNNER:-env}" "$work/mock-qcom"

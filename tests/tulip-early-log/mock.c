@@ -16,19 +16,21 @@ static int identified, configured;
 static const char *opened;
 
 #ifdef TULIP_QCOM
-int link_controller(int dev);
-static int protected_disk, workers;
+static int protected_disk, reported;
 int __wrap_access(const char *path, int flag) {
     assert(!strcmp(path, "/dev/qseecom") && flag == F_OK);
     return -1;
 }
-pid_t __wrap_fork(void) {
-    assert(protected_disk && mounts == 0);
-    workers++;
-    return 1;
+ssize_t __wrap_readlink(const char *path, char *buf, size_t size) {
+    assert(!strcmp(path, "/sys/block/mmcblk0"));
+    const char *target = mode == 8 ? "../devices/platform/soc@0/c0c4000.mmc/mmc_host/mmc0/" :
+            "../devices/platform/soc/c0c4000.sdhci/mmc_host/mmc0/mmc0:0001/block/mmcblk0";
+    assert(strlen(target) < size);
+    memcpy(buf, target, strlen(target));
+    return mode == 9 ? -1 : (ssize_t)strlen(target);
 }
 int __wrap_pause(void) {
-    assert(mode >= 4 && workers == 0);
+    assert(mode >= 4 && !reported);
     longjmp(done, 2);
 }
 #endif
@@ -69,6 +71,10 @@ int __wrap_umount2(const char *path, int flags) {
 ssize_t __wrap_write(int fd, const void *data, size_t size) {
     assert(fd == 100);
 #ifdef TULIP_QCOM
+    if (strstr(data, "mmcblk0p5 partition fixture")) {
+        assert(protected_disk);
+        reported++;
+    }
     if (!strcmp(opened, "/sys/block/mmcblk0/force_ro")) {
         assert(size == 1 && !memcmp(data, "1", size));
         if (mode == 5)
@@ -100,9 +106,16 @@ ssize_t __wrap_read(int fd, void *buf, size_t size) {
         value = mode == 4 ? "SD\n" : "MMC\n";
     if (strstr(opened, "/uevent"))
         value = mode == 7 ? "PARTNAME=other\n" : "PARTNAME=system\n";
+    if (strstr(opened, "mmcblk0p64/uevent"))
+        value = mode == 10 ? "PARTNAME=other\n" : "PARTNAME=userdata\n";
+    if (strstr(opened, "mmcblk0p5/uevent"))
+        value = "MAJOR=179\nPARTNAME=fixture\nPARTUUID=not-for-log\n";
     if (strstr(opened, "/ro")) {
         assert(protected_disk);
         value = (mode == 6 && strstr(opened, "mmcblk0p61")) ? "0\n" : "1\n";
+        if ((mode == 11 && strstr(opened, "p64/ro")) || (mode == 12 && strstr(opened, "p5/ro")) ||
+            (mode == 13 && strstr(opened, "p53/ro")) || (mode == 14 && strstr(opened, "p60/ro")))
+            value = "0\n";
     }
 #endif
     assert(strlen(value) < size);
@@ -119,26 +132,16 @@ int __wrap_execv(const char *path, char *const argv[]) {
 int main(int argc, char **args) {
     int cases = 4;
 #ifdef TULIP_QCOM
-    cases = 8;
-    assert(argc == 2 && chdir(args[1]) == 0);
-    assert(link_controller(AT_FDCWD) == 1);
-    assert(symlinkat("/dev/block/mmcblk0p61", AT_FDCWD,
-                     "block/platform/soc@0/c0c4000.mmc/by-name/system") == 0);
-    assert(link_controller(AT_FDCWD) == 0);
-    assert(link_controller(AT_FDCWD) == 0);
-    assert(unlink("block/platform/soc/c0c4000.sdhci") == 0);
-    assert(symlinkat("other", AT_FDCWD, "block/platform/soc/c0c4000.sdhci") == 0);
-    assert(link_controller(AT_FDCWD) == -1);
-#else
+    cases = 15;
+#endif
     (void)argc;
     (void)args;
-#endif
     for (mode = 0; mode < cases; ++mode) {
         char *argv[] = { "/init", "test", NULL };
         mounts = attempts = waits = ready = restored = 0;
         identified = configured = 0;
 #ifdef TULIP_QCOM
-        protected_disk = workers = 0;
+        protected_disk = reported = 0;
 #endif
         switch (setjmp(done)) {
         case 0:
@@ -149,7 +152,7 @@ int main(int argc, char **args) {
             continue;
         }
 #ifdef TULIP_QCOM
-        assert(mode < 4 && workers == 1 && protected_disk == 1);
+        assert(mode < 4 && reported == 1 && protected_disk == 1);
 #endif
         assert(waits <= 300);
         assert(identified == 1 && configured == (mode == 0));
@@ -158,7 +161,7 @@ int main(int argc, char **args) {
     }
     puts("PASS Android handoff after delayed UDC, absent UDC, configfs failure and no host");
 #ifdef TULIP_QCOM
-    puts("PASS controller alias, storage identity, read-only write failure and readback mismatch");
+    puts("PASS native controller, partition names, storage identity and read-only checks");
 #endif
     return 0;
 }

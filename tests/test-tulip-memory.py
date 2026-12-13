@@ -41,7 +41,7 @@ def check_tree(nodes):
 
 class TulipReservations(unittest.TestCase):
     def test_both_panels(self):
-        for suffix in ("", "-shenchao"):
+        for suffix in ("", "-shenchao", "-shenchao.qcom"):
             path = ROOT / "dtbs" / f"sdm636-xiaomi-tulip{suffix}.dtb"
             with self.subTest(panel=path.name):
                 nodes = read_tree(path.read_bytes())

@@ -363,6 +363,9 @@ int main(void)
 	printf("ANDROID-FEATURES: start\n");
 #ifdef TULIP_NEUTRON
 	check(test_early_modules(), "Tulip early modules inserted in Android order");
+	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
+	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),
+	      "Tulip platform path matches Qualcomm vendor");
 	check(test_usb_class(), "Android USB class supports two gadgets, removal and ID reuse");
 	check(test_io_controller(), "Android legacy blkio accepts BFQ and I/O priority writes");
 	check(!access("/proc/bootconfig", R_OK), "Android can open /proc/bootconfig");

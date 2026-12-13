@@ -48,13 +48,16 @@ def retrofit_image(kernel_dir, sdk, dest):
 def build(compiler, dest, qcom_vendor, original):
     cmdline, kernel, rd = payload(original)
     cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
-    sources = [f'-DTULIP_KERNEL_ID="{digest(kernel)[:16]}"',
-               repo / 'tests/tulip-early-log/init.c']
+    sources = [repo / 'tests/tulip-early-log/init.c']
     if qcom_vendor:
         # Select the ramdisk fstab before switch_root and vendor's qcom files afterwards.
         cmdline = cmdline.replace('androidboot.hardware=tulip',
                                   'androidboot.hardware=qcom androidboot.fstab_suffix=tulip')
-        sources.extend(['-DTULIP_QCOM', repo / 'tests/tulip-early-log/qcom.c'])
+        # ueventd computes SELinux labels from its own path list before any
+        # userspace symlink can participate in the lookup.
+        kernel, cmdline = runpy.run_path(str(tools / 'tulip-vendor-dtb.py'))['adapt'](kernel, cmdline)
+        sources.append('-DTULIP_QCOM')
+    sources.append(f'-DTULIP_KERNEL_ID="{digest(kernel)[:16]}"')
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         work = Path(tmp)
         launcher = work / 'init'

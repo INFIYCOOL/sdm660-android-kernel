@@ -26,6 +26,7 @@ sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
 dtb="$work/virt.dtb"
 board=(qemu-system-aarch64 -cpu max -smp 2 -m 768M -nographic -no-reboot)
 "${board[@]}" -machine "virt,dumpdtb=$dtb"
+python3 -I -B tests/test-tulip-vendor-dtb.py --guest "$dtb"
 node=/reserved-memory/ramoops@6e000000
 fdtput -p -t x "$dtb" /reserved-memory '#address-cells' 2
 fdtput -t x "$dtb" /reserved-memory '#size-cells' 2
@@ -42,6 +43,7 @@ dd if="$work/ram" bs=1M skip=736 count=1 status=none | strings -a > "$out/consol
 tail -45 "$out/console.log"
 test "$rc" -eq 0
 grep -F "Inserted $count early modules on " "$out/console.log"
+grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
