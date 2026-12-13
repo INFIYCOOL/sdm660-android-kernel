@@ -32,11 +32,16 @@ struct qmi_tlv *qmi_tlv_init(unsigned txn, unsigned msg_id, unsigned msg_type)
 	struct qmi_packet *pkt;
 	struct qmi_tlv *tlv;
 
-	tlv = malloc(sizeof(struct qmi_tlv));
-	memset(tlv, 0, sizeof(struct qmi_tlv));
+	tlv = calloc(1, sizeof(*tlv));
+	if (!tlv)
+		return NULL;
 
 	tlv->size = sizeof(struct qmi_packet);
 	tlv->allocated = malloc(tlv->size);
+	if (!tlv->allocated) {
+		free(tlv);
+		return NULL;
+	}
 	tlv->buf = tlv->allocated;
 
 	pkt = tlv->buf;
@@ -53,11 +58,13 @@ struct qmi_tlv *qmi_tlv_decode(void *buf, size_t len, unsigned *txn, unsigned ms
 	struct qmi_packet *pkt = buf;
 	struct qmi_tlv *tlv;
 
-	if (pkt->flags != msg_type)
+	if (!pkt || len < sizeof(*pkt) || pkt->flags != msg_type ||
+	    pkt->msg_len != len - sizeof(*pkt))
 		return NULL;
 
-	tlv = malloc(sizeof(struct qmi_tlv));
-	memset(tlv, 0, sizeof(struct qmi_tlv));
+	tlv = calloc(1, sizeof(*tlv));
+	if (!tlv)
+		return NULL;
 
 	tlv->buf = buf;
 	tlv->size = len;
@@ -92,19 +99,16 @@ void qmi_tlv_free(struct qmi_tlv *tlv)
 static struct qmi_tlv_item *qmi_tlv_get_item(struct qmi_tlv *tlv, unsigned id)
 {
 	struct qmi_tlv_item *item;
-	struct qmi_packet *pkt;
-	unsigned offset = 0;
-	void *pkt_data;
+	size_t offset = sizeof(struct qmi_packet);
 
-	pkt = tlv->buf;
-	pkt_data = pkt->data;
-
-	while (offset < tlv->size) {
-		item = pkt_data + offset;
+	while (tlv && offset <= tlv->size && tlv->size - offset >= sizeof(*item)) {
+		item = (struct qmi_tlv_item *)((uint8_t *)tlv->buf + offset);
+		offset += sizeof(*item);
+		if (item->len > tlv->size - offset)
+			return NULL;
 		if (item->key == id)
-			return pkt_data + offset;
-
-		offset += sizeof(struct qmi_tlv_item) + item->len;
+			return item;
+		offset += item->len;
 	}
 	return NULL;
 }
@@ -124,30 +128,22 @@ void *qmi_tlv_get(struct qmi_tlv *tlv, unsigned id, size_t *len)
 void *qmi_tlv_get_array(struct qmi_tlv *tlv, unsigned id, unsigned len_size, size_t *len, size_t *size)
 {
 	struct qmi_tlv_item *item;
-	unsigned count;
-	void *ptr;
+	uint32_t count = 0;
+	size_t payload;
 
 	item = qmi_tlv_get_item(tlv, id);
-	if (!item)
+	if (!item || (len_size != 1 && len_size != 2 && len_size != 4) || item->len < len_size)
 		return NULL;
 
-	ptr = item->data;
-	switch (len_size) {
-	case 4:
-		count = *(uint32_t*)ptr++;
-		break;
-	case 2:
-		count = *(uint16_t*)ptr++;
-		break;
-	case 1:
-		count = *(uint8_t*)ptr++;
-		break;
-	}
-
+	/* The little-endian count follows a packed three-byte TLV header. */
+	for (unsigned i = 0; i < len_size; i++)
+		count |= (uint32_t)item->data[i] << (8 * i);
+	payload = item->len - len_size;
+	if (count ? count > payload || payload % count : payload != 0)
+		return NULL;
 	*len = count;
-	*size = (item->len - len_size) / count;
-
-	return ptr;
+	*size = count ? payload / count : 0;
+	return item->data + len_size;
 }
 
 static struct qmi_tlv_item *qmi_tlv_alloc_item(struct qmi_tlv *tlv, unsigned id, size_t len)
@@ -157,13 +153,20 @@ static struct qmi_tlv_item *qmi_tlv_alloc_item(struct qmi_tlv *tlv, unsigned id,
 	bool migrate;
 	void *newp;
 
+	if (len > UINT16_MAX || tlv->size + sizeof(*item) + len >
+	    sizeof(struct qmi_packet) + UINT16_MAX || id > UINT8_MAX) {
+		tlv->error = EMSGSIZE;
+		return NULL;
+	}
 	/* If using user provided buffer, migrate data */
 	migrate = !tlv->allocated;
 
 	new_size = tlv->size + sizeof(struct qmi_tlv_item) + len;
 	newp = realloc(tlv->allocated, new_size);
-	if (!newp)
+	if (!newp) {
+		tlv->error = ENOMEM;
 		return NULL;
+	}
 
 	if (migrate)
 		memcpy(newp, tlv->buf, tlv->size);
@@ -182,16 +185,14 @@ int qmi_tlv_set(struct qmi_tlv *tlv, unsigned id, void *buf, size_t len)
 {
 	struct qmi_tlv_item *item;
 
-	if (!tlv)
+	if (!tlv || (len && !buf))
 		return -EINVAL;
 
 	item = qmi_tlv_alloc_item(tlv, id, len);
-	if (!item) {
-		tlv->error = ENOMEM;
-		return -ENOMEM;
-	}
-
-	memcpy(item->data, buf, len);
+	if (!item)
+		return -tlv->error;
+	if (len)
+		memcpy(item->data, buf, len);
 
 	return 0;
 }
@@ -200,32 +201,21 @@ int qmi_tlv_set_array(struct qmi_tlv *tlv, unsigned id, unsigned len_size, void 
 {
 	struct qmi_tlv_item *item;
 	size_t array_size;
-	void *ptr;
 
-	if (!tlv)
+	if (!tlv || (len_size != 1 && len_size != 2 && len_size != 4) ||
+	    (len && (!size || !buf)))
 		return -EINVAL;
+	if ((len_size == 1 && len > UINT8_MAX) || (len && size > (UINT16_MAX - len_size) / len))
+		return -EMSGSIZE;
 
 	array_size = len * size;
 	item = qmi_tlv_alloc_item(tlv, id, len_size + array_size);
-	if (!item) {
-		tlv->error = ENOMEM;
-		return -ENOMEM;
-	}
-
-	ptr = item->data;
-
-	switch (len_size) {
-	case 4:
-		*(uint32_t*)ptr++ = len;
-		break;
-	case 2:
-		*(uint16_t*)ptr++ = len;
-		break;
-	case 1:
-		*(uint8_t*)ptr++ = len;
-		break;
-	}
-	memcpy(ptr, buf, array_size);
+	if (!item)
+		return -tlv->error;
+	for (unsigned i = 0; i < len_size; i++)
+		item->data[i] = len >> (8 * i);
+	if (array_size)
+		memcpy(item->data + len_size, buf, array_size);
 
 	return 0;
 }

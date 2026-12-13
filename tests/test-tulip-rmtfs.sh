@@ -16,6 +16,8 @@ qrtr=("$vendor"/qrtr/lib/{logging,qrtr,qmi}.c -I"$vendor/qrtr/src")
 "${CC:-cc}" "${cc_opts[@]}" "${qrtr[@]}" \
     "$vendor"/tqftpserv/{tqftpserv,translate}.c -o "$work/tqftpserv"
 "${CC:-cc}" "${cc_opts[@]}" "$vendor"/qrtr/{lib/logging,src/lookup,src/util}.c -o "$work/qrtr-lookup"
+"${CC:-cc}" "${cc_opts[@]}" tests/tulip-qmi-tlv.c -o "$work/qmi-tlv"
+"$work/qmi-tlv"
 "${CC:-cc}" "${cc_opts[@]}" tests/tulip-rmtfs.c "$vendor"/rmtfs/{storage,rproc,sharedmem}.c \
     -Wl,--wrap=open -o "$work/test"
 cd "$work"
