@@ -1,0 +1,17 @@
+Subject: [PATCH] arm64: dts: qcom: select the Tulip ERM vibration motor
+
+The PM660 defaults to a linear resonant actuator. Xiaomi's Tulip board
+uses a rotating mass motor with a square waveform. Keep the board
+override local to Tulip and retain the PMIC timing and brake settings.
+
+Reference: https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/xiaomi/longcheer/tulip/tulip-base.dtsi#L22-L25
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -304,3 +304,5 @@
+ &pm660_haptics {
++	qcom,actuator-type = <HAP_TYPE_ERM>;
++	qcom,wave-shape = <HAP_WAVE_SQUARE>;
+ 	status = "okay";
+ };

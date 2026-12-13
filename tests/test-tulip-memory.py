@@ -45,6 +45,9 @@ class TulipReservations(unittest.TestCase):
             path = ROOT / "dtbs" / f"sdm636-xiaomi-tulip{suffix}.dtb"
             with self.subTest(panel=path.name):
                 nodes = read_tree(path.read_bytes())
+                motor, = [v for k, v in nodes.items() if k.endswith('/vibrator@c000')]
+                self.assertEqual(motor['qcom,actuator-type'], struct.pack('>I', 1))
+                self.assertEqual(motor['qcom,wave-shape'], struct.pack('>I', 1))
                 start, end, count = check_tree(nodes)
                 print(f"{path.name}  {count} fixed ranges  framebuffer [{start:#x}, {end:#x})")
 

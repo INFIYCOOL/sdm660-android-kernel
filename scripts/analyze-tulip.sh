@@ -12,6 +12,12 @@ make sdm660_android_defconfig
 make -s kernelrelease | tee "$logs/release"
 grep -Fx '7.3.8-sdm660+' "$logs/release"
 cp .config "$logs/defconfig.built"
+# Build board-only changes on the same pinned sources as the phone kernel.
+make -j"$(nproc)" qcom/sdm636-xiaomi-tulip{,-shenchao}.dtb 2>&1 | tee "$logs/dtb.log"
+for panel in sdm636-xiaomi-tulip{,-shenchao}.dtb; do
+    cp "arch/arm64/boot/dts/qcom/$panel" "$logs/$panel"
+    cmp "$root/dtbs/$panel" "$logs/$panel"
+done
 sparse --version > "$logs/sparse.version"
 test "$(scripts/checker-valid.sh sparse --arch=arm64 -mlittle-endian -m64)" = 1 || {
     echo "sparse lacks the required kernel extensions" >&2

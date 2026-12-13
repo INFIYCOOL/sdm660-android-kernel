@@ -1,5 +1,6 @@
 """Build and validate the separate Shenchao DTB for the Qualcomm vendor."""
 import argparse
+import hashlib
 from pathlib import Path
 import runpy
 import subprocess
@@ -42,7 +43,18 @@ def adapt(kernel, cmdline):
     stock = stock_path.read_bytes()
     vendor = vendor_path.read_bytes()
     boot = 'androidboot.boot_devices=soc@0/c0c4000.mmc'
-    if not kernel.endswith(stock) or cmdline.split().count(boot) != 1:
+    original = kernel[-len(stock):]
+    if original != stock:
+        # The signed 5fc236c artifact predates the Tulip-only motor override.
+        # Permit precisely that source when the only difference is LRA -> ERM.
+        if hashlib.sha256(original).hexdigest() != 'a1f5e6146f1de2ac3744ddd020f16ca2ddfe9efc7527d311e252ebe021499647':
+            raise ValueError('unrecognized Shenchao source DTB')
+        expected = tree(original)
+        motor = expected['/soc@0/spmi@800f000/pmic@1/vibrator@c000']
+        motor['qcom,actuator-type'] = (1).to_bytes(4, 'big')
+        if tree(stock) != expected:
+            raise ValueError('unexpected change beyond Tulip ERM override')
+    if cmdline.split().count(boot) != 1:
         raise ValueError('expected stock Shenchao kernel payload and boot device')
     verify(stock, vendor)
     return kernel[:-len(stock)] + vendor, cmdline.replace(boot, 'androidboot.boot_devices=soc/c0c4000.sdhci')
