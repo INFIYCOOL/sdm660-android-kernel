@@ -5,6 +5,9 @@
 #include <hidl/Status.h>
 #include <log/log.h>
 #include <android-base/strings.h>
+#include <android-base/properties.h>
+#include <dirent.h>
+#include "tulip-battery.h"
 #include <string>
 #include <fstream>
 
@@ -49,7 +52,13 @@ extern "C" IHealth* HIDL_FETCH_IHealth(const char* instance) {
     auto config = std::make_unique<healthd_config>();
     InitHealthdConfig(config.get());
 
-    if (auto supplies = opendir(POWERSUPPLY_DIR.c_str())) {
+    if (::android::base::GetProperty("ro.hardware", "") == "tulip") {
+        // Both the SMB charger and fuel gauge provide a status attribute.
+        // Leave discovery to BatteryMonitor if the gauge has not probed yet.
+        auto status = tulipBatteryStatus(POWERSUPPLY_DIR);
+        if (!status.empty())
+            config->batteryStatusPath = status.c_str();
+    } else if (auto supplies = opendir(POWERSUPPLY_DIR.c_str())) {
         while (dirent *ent = readdir(supplies)) {
             if ((ent->d_type == DT_DIR && ent->d_name[0] != '.') || ent->d_type == DT_LNK) {
                 std::string supplyPath = POWERSUPPLY_DIR + "/" + ent->d_name;

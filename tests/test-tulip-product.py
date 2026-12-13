@@ -1,5 +1,6 @@
 """Exercise the Tulip make inputs independently of an AOSP checkout."""
 from pathlib import Path
+import runpy
 import subprocess
 import unittest
 
@@ -14,6 +15,52 @@ all:
 
 
 class Product(unittest.TestCase):
+    def test_device_permissions(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_COPY_FILES)'
+'''
+        for product in ('tulip', 'tulip_demo', 'control'):
+            output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
+                                     'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
+                                    text=True, capture_output=True, check=True).stdout.split()
+            rules = [pair for pair in output if pair.endswith('/ueventd.rc')]
+            self.assertEqual(len(rules), 1)
+            override = any('set_wlan_mac' in entry for entry in output)
+            if product == 'control':
+                self.assertTrue(override)
+                self.assertTrue(rules[0].endswith(':vendor/ueventd.rc'))
+                continue
+            self.assertFalse(override)
+            self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
+            data = (ANDROID / DEVICE / 'ueventd.rc').read_text()
+            sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
+            self.assertEqual({s[0] for s in sysfs}, {
+                '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
+            for fields in sysfs:
+                self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
+
+    def test_pmic_paths(self):
+        root = ANDROID.parent
+        tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']
+        rules = (ANDROID / DEVICE / 'sepolicy/genfs_contexts').read_text()
+        for panel in ('', '-shenchao'):
+            dt = tree((root / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
+            for pmic, node, kind in ((0, 'rtc@6000', 'rtc'), (0, 'battery@4000', 'power'),
+                                     (0, 'charger@1000', 'power'), (3, 'pwm', 'lights'),
+                                     (3, 'leds@d800', 'lights')):
+                path = f'/soc@0/spmi@800f000/pmic@{pmic}/{node}'
+                self.assertEqual(dt[path].get('status', b'okay\0'), b'okay\0')
+                platform = (f'/soc@0/800f000.spmi/spmi-0/0-0{pmic}/'
+                            f'800f000.spmi:pmic@{pmic}:{node}/')
+                self.assertTrue(any(platform in line and f'sysfs_{kind}:s0' in line
+                                    for line in rules.splitlines()))
+            self.assertEqual(dt['/soc@0/spmi@800f000/pmic@3/leds@d800']['label'], b'backlight\0')
+            led = dt['/soc@0/spmi@800f000/pmic@3/pwm/led@3']
+            self.assertEqual(led['function'], b'status\0')
+            self.assertEqual(led['color'], bytes(4))
+
     def config(self, *args):
         cmd = ['make', '-s', '-f', '-', 'TARGET_COPY_OUT_RAMDISK=root',
                'TARGET_COPY_OUT_VENDOR=vendor', 'TARGET_PRODUCT=tulip_demo', *args]
