@@ -16,11 +16,17 @@ count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
 vendor_count=$(wc -l < "$work"/rd/lib/modules/*/modules.vendor)
 test "$((count + vendor_count))" -eq "$(wc -w < android/device/generic/sdm660/tulip/modules.all)"
 vendor=android/device/generic/sdm660/shared/vendor
-aarch64-linux-gnu-gcc -static -O1 -Wall -Wextra -Werror -DANDROID -I"$vendor/qrtr/lib" -I"$vendor/qrtr/src" \
-    "$vendor"/qrtr/lib/{logging,qrtr,qmi}.c "$vendor"/tqftpserv/{tqftpserv,translate}.c -o "$work/rd/tqftpserv"
+qrtr=(-I"$vendor/qrtr/lib" -I"$vendor/qrtr/src" "$vendor"/qrtr/lib/{logging,qrtr,qmi}.c)
+daemon=(aarch64-linux-gnu-gcc -static -O1 -pthread -Wall -Wextra -Werror -DANDROID)
+"${daemon[@]}" "${qrtr[@]}" "$vendor"/tqftpserv/{tqftpserv,translate}.c -o "$work/rd/tqftpserv"
+"${daemon[@]}" "${qrtr[@]}" "$vendor"/rmtfs/{qmi_rmtfs,rmtfs,rproc,sharedmem,storage,util}.c -o "$work/rd/rmtfs"
 mkdir -p "$work/rd/data/vendor/tmp/tqftpserv"
 python3 -I -B -c 'import sys; sys.stdout.buffer.write(bytes(range(256)) * 4)' > "$work/rd/data/vendor/tmp/tqftpserv/fixture"
+mkdir "$work/rd/partitions"
+printf 'Tulip test sector' > "$work/rd/partitions/modemst1"
+truncate -s 512 "$work/rd/partitions/modemst1"
 aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
+    "${qrtr[@]}" -I"$vendor/rmtfs" "$vendor/rmtfs/qmi_rmtfs.c" \
     tests/qemu/{init,verity-fec,neutron,fscrypt,qrtr-transfer}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
 # No virtio-mmio in the handset kernel. Use loop images in the guest's RAM.
@@ -50,6 +56,13 @@ fdtput -p -t s "$dtb" "$node" compatible ramoops
 fdtput -t x "$dtb" "$node" reg 0 "$ramoops" 0 100000
 fdtput -t x "$dtb" "$node" console-size 80000
 fdtput -t x "$dtb" "$node" record-size 20000
+# A guest-only 1 MiB no-map reservation below ramoops. There is no remote VM.
+region=$(printf '%x' "$((0x40000000 + (offset_mb - 2) * 1024 * 1024))")
+node=/reserved-memory/memory@$region
+fdtput -p -t s "$dtb" "$node" compatible qcom,rmtfs-mem
+fdtput -t x "$dtb" "$node" reg 0 "$region" 0 100000
+fdtput -t x "$dtb" "$node" qcom,client-id 1
+fdtput "$dtb" "$node" no-map
 rc=0
 timeout 240 "${board[@]}" -object "memory-backend-file,id=ram,size=${ram_mb}M,mem-path=$work/ram,share=on" \
     -machine virt,memory-backend=ram -dtb "$dtb" -kernel "$work/Image" -initrd "$work/rd.gz" \
@@ -64,6 +77,7 @@ grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
 grep -F 'PASS: Tulip sensor manager, five IIO drivers, registry and PD mapper registered' "$out/console.log"
 grep -F 'PASS: QRTR node 1 answered a service lookup' "$out/console.log"
 grep -F 'PASS: Tulip tqftpserv published over QRTR and completed a multi-block transfer' "$out/console.log"
+grep -F 'PASS: Tulip RMTFS QMI sector round trip kept backing storage read-only' "$out/console.log"
 grep -F 'PASS: system DMA heap allocation, mapping and CPU synchronization' "$out/console.log"
 grep -F 'PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"

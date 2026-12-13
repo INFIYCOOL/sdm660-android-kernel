@@ -2,14 +2,18 @@
 /* Local to the QEMU guest. Exercise the product daemon against its RAM fixture. */
 #include <endian.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/qrtr.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "qmi_rmtfs.h"
 
 static ssize_t receive(int fd, void *buf, size_t size, struct sockaddr_qrtr *peer)
 {
@@ -42,7 +46,87 @@ static bool download(int fd, struct sockaddr_qrtr service)
 	return true;
 }
 
-bool test_qrtr_transfer(void)
+static bool transact(int fd, struct sockaddr_qrtr service, unsigned id, unsigned txn,
+		     void *request, struct qmi_elem_info *req_ei,
+		     void *response, struct qmi_elem_info *resp_ei)
+{
+	DEFINE_QRTR_PACKET(pkt, 512);
+	struct sockaddr_qrtr source;
+	unsigned int reply_txn, reply_id;
+	ssize_t n = qmi_encode_message(&pkt, QMI_REQUEST, id, txn, request, req_ei);
+	if (n <= 0 || sendto(fd, pkt.data, n, 0, (void *)&service, sizeof(service)) != n)
+		return false;
+	n = receive(fd, pkt.data, sizeof(pkt_buf), &source);
+	if (n < 7 || source.sq_port != service.sq_port)
+		return false;
+	pkt.data_len = n;
+	return !qmi_decode_header(&pkt, &reply_id) && reply_id == id &&
+	       qmi_decode_message(response, &reply_txn, &pkt, QMI_RESPONSE, id, resp_ei) > 0 &&
+	       reply_txn == txn;
+}
+
+static bool sector(int fd, struct sockaddr_qrtr service, unsigned txn,
+		   unsigned caller, uint32_t address, bool write)
+{
+	struct rmtfs_iovec_req req = {
+		.caller_id = caller, .direction = write, .iovec_len = 1,
+		.iovec = {{ .sector_addr = 0, .phys_offset = address, .num_sector = 1 }},
+	};
+	struct rmtfs_iovec_resp resp = { .result.result = QMI_RMTFS_RESULT_FAILURE };
+	return transact(fd, service, QMI_RMTFS_RW_IOVEC, txn, &req, rmtfs_iovec_req_ei,
+			&resp, rmtfs_iovec_resp_ei) && !resp.result.result;
+}
+
+static bool modem_storage(int fd, struct sockaddr_qrtr service)
+{
+	struct rmtfs_open_req req = { .path = "/boot/modem_fs1" };
+	struct rmtfs_open_resp opened = {0};
+	struct rmtfs_alloc_buf_req alloc = { .buff_size = 512 };
+	struct rmtfs_alloc_buf_resp region = {0};
+	struct rmtfs_close_req release;
+	struct rmtfs_close_resp closed = { .result.result = QMI_RMTFS_RESULT_FAILURE };
+	char original[512] = "Tulip test sector", change[512] = "RAM only", buf[512];
+	int mem = open("/dev/qcom_rmtfs_mem1", O_RDWR);
+	int backing = open("/partitions/modemst1", O_RDONLY);
+	const char *stage = "open";
+	bool ok = false;
+	if (mem < 0 || backing < 0 ||
+	    !transact(fd, service, QMI_RMTFS_OPEN, 1, &req, rmtfs_open_req_ei,
+		      &opened, rmtfs_open_resp_ei) || opened.result.result || !opened.caller_id_valid)
+		goto out;
+	stage = "allocate";
+	alloc.caller_id = release.caller_id = opened.caller_id;
+	if (!transact(fd, service, QMI_RMTFS_ALLOC_BUFF, 2, &alloc, rmtfs_alloc_buf_req_ei,
+		      &region, rmtfs_alloc_buf_resp_ei) || region.result.result ||
+	    !region.buff_address_valid || !region.buff_address || region.buff_address > UINT32_MAX)
+		goto out;
+	stage = "read";
+	if (!sector(fd, service, 3, opened.caller_id, region.buff_address, false) ||
+	    pread(mem, buf, 512, 0) != 512 || memcmp(original, buf, 512))
+		goto out;
+	stage = "shadow write and readback";
+	if (pwrite(mem, change, 512, 0) != 512 ||
+	    !sector(fd, service, 4, opened.caller_id, region.buff_address, true) ||
+	    pwrite(mem, original, 512, 0) != 512 ||
+	    !sector(fd, service, 5, opened.caller_id, region.buff_address, false) ||
+	    pread(mem, buf, 512, 0) != 512 || memcmp(change, buf, 512))
+		goto out;
+	stage = "close and compare backing file";
+	ok = transact(fd, service, QMI_RMTFS_CLOSE, 6, &release, rmtfs_close_req_ei,
+		      &closed, rmtfs_close_resp_ei) && !closed.result.result &&
+	     pread(backing, buf, 512, 0) == 512 && !memcmp(original, buf, 512);
+out:
+	if (!ok)
+		fprintf(stderr, "RMTFS fixture failed at %s (errno %d)\n", stage, errno);
+	if (mem >= 0)
+		close(mem);
+	if (backing >= 0)
+		close(backing);
+	return ok;
+}
+
+static bool run_service(const char *const argv[], uint32_t service,
+			bool (*exercise)(int, struct sockaddr_qrtr))
 {
 	struct sockaddr_qrtr ns = { .sq_family = AF_QIPCRTR, .sq_node = 1, .sq_port = QRTR_PORT_CTRL };
 	struct qrtr_ctrl_pkt lookup = { .cmd = htole32(QRTR_TYPE_NEW_LOOKUP) }, reply;
@@ -52,11 +136,11 @@ bool test_qrtr_transfer(void)
 	if (child < 0)
 		return false;
 	if (!child) {
-		execl("/tqftpserv", "tqftpserv", (char *)NULL);
+		execv(argv[0], (char *const *)argv);
 		_exit(127);
 	}
 	int fd = socket(AF_QIPCRTR, SOCK_DGRAM, 0);
-	lookup.server.service = htole32(4096);
+	lookup.server.service = htole32(service);
 	if (fd < 0 || sendto(fd, &lookup, sizeof(lookup), 0, (void *)&ns, sizeof(ns)) != sizeof(lookup))
 		goto out;
 	/* Registration can race the initial empty list. The subscription remains active. */
@@ -73,13 +157,25 @@ bool test_qrtr_transfer(void)
 		/* Keep the name service's end-of-list message off the data socket. */
 		close(fd);
 		fd = socket(AF_QIPCRTR, SOCK_DGRAM, 0);
-		ok = fd >= 0 && download(fd, peer);
+		ok = fd >= 0 && exercise(fd, peer);
 		break;
 	}
 out:
 	if (fd >= 0)
 		close(fd);
-	kill(child, SIGTERM);
+	kill(child, SIGKILL);
 	while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
 	return ok;
+}
+
+bool test_qrtr_transfer(void)
+{
+	const char *argv[] = { "/tqftpserv", NULL };
+	return run_service(argv, 4096, download);
+}
+
+bool test_qrtr_storage(void)
+{
+	const char *argv[] = { "/rmtfs", "-o", "/partitions", "-P", "-r", NULL };
+	return run_service(argv, 14, modem_storage);
 }
