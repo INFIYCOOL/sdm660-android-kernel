@@ -60,6 +60,43 @@ static bool add_test_key(int fd, struct fscrypt_policy_v2 *policy)
 }
 
 #ifdef TULIP_NEUTRON
+static bool key_status(int fd, const struct fscrypt_key_specifier *key, unsigned expected)
+{
+	struct fscrypt_get_key_status_arg status = { .key_spec = *key };
+	return !ioctl(fd, FS_IOC_GET_ENCRYPTION_KEY_STATUS, &status) && status.status == expected;
+}
+
+/* Use an unencrypted directory so the test itself does not pin the key. */
+static bool lock_and_unlock(const struct fscrypt_policy_v2 *policy, const char *name)
+{
+	struct fscrypt_remove_key_arg remove = { .key_spec.type = FSCRYPT_KEY_SPEC_TYPE_IDENTIFIER };
+	struct fscrypt_policy_v2 restored = *policy;
+	bool ok = false;
+	int root = open("/tmp", O_RDONLY | O_DIRECTORY);
+	if (root < 0)
+		return false;
+	memcpy(remove.key_spec.u.identifier, policy->master_key_identifier, FSCRYPT_KEY_IDENTIFIER_SIZE);
+	if (!key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
+	    ioctl(root, FS_IOC_REMOVE_ENCRYPTION_KEY, &remove) || remove.removal_status_flags ||
+	    !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_ABSENT))
+		goto out;
+	int dir = openat(root, "encrypted", O_RDONLY | O_DIRECTORY);
+	if (dir < 0)
+		goto out;
+	int file = openat(dir, name, O_RDONLY);
+	bool locked = file < 0 && (errno == ENOENT || errno == ENOKEY);
+	if (file >= 0)
+		close(file);
+	close(dir);
+	ok = locked && add_test_key(root, &restored) &&
+	     !memcmp(restored.master_key_identifier, policy->master_key_identifier,
+	             FSCRYPT_KEY_IDENTIFIER_SIZE) &&
+	     key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT);
+out:
+	close(root);
+	return ok;
+}
+
 static bool exercise_casefold(int dir)
 {
 	int flags;
@@ -132,6 +169,16 @@ static bool exercise_policy(const char *type, const char *disk, unsigned feature
 	stage = "restore key";
 	if (!add_test_key(dir, &policy))
 		goto out;
+#ifdef TULIP_NEUTRON
+	close(dir);
+	dir = -1;
+	stage = "key removal and reinstallation";
+	if (!lock_and_unlock(&policy, name))
+		goto out;
+	dir = open("/tmp/encrypted", O_DIRECTORY | O_RDONLY);
+	if (dir < 0)
+		goto out;
+#endif
 	stage = "read";
 	file = openat(dir, lookup, O_RDONLY);
 	ok = file >= 0 && read(file, data, sizeof(data)) == sizeof(data) &&
@@ -177,34 +224,66 @@ bool test_tulip_storage(bool userdata)
 			   userdata ? 0x1499 : 0x0499);
 }
 
+static bool probe_image(const char *path, unsigned features, int errors)
+{
+	struct tulip_probe report;
+	int image = open(path, O_RDONLY);
+	int loop = open("/dev/loop2", O_RDONLY);
+	bool ok = false;
+
+	if (image >= 0 && loop >= 0 && !ioctl(loop, LOOP_SET_FD, image)) {
+		int rc = tulip_probe_ro("/dev/loop2", "/tmp", features, &report);
+		ok = !rc && report.attempted && report.errors == errors;
+		if (!ok)
+			fprintf(stderr, "read-only %s probe rc=%d features=%#x matched=%d errors=%d\n",
+				path, rc, report.features, report.matching, report.errors);
+		if (ioctl(loop, LOOP_CLR_FD, 0))
+			ok = false;
+	}
+	if (loop >= 0)
+		close(loop);
+	if (image >= 0)
+		close(image);
+	return ok;
+}
+
 bool test_tulip_probes(void)
 {
-	const char *images[] = { "/ext4.img", "/cache.img", "/userdata.img" };
-	const unsigned features[] = { 0, 0x0499, 0x1499 };
+	return probe_image("/ext4.img", 0, 0) && probe_image("/cache.img", 0x0499, 0) &&
+	       probe_image("/userdata.img", 0x1499, 0);
+}
 
-	for (unsigned i = 0; i < 3; ++i) {
-		struct tulip_probe report;
-		int image = open(images[i], O_RDONLY);
-		int loop = open("/dev/loop2", O_RDONLY);
-		bool ok = false;
-
-		if (image >= 0 && loop >= 0 && !ioctl(loop, LOOP_SET_FD, image)) {
-			int rc = tulip_probe_ro("/dev/loop2", "/tmp", features[i], &report);
-			ok = !rc && report.attempted && !report.errors;
-			if (!ok)
-				fprintf(stderr, "read-only %s probe rc=%d features=%#x matched=%d errors=%d\n",
-					images[i], rc, report.features, report.matching, report.errors);
-			if (ioctl(loop, LOOP_CLR_FD, 0))
-				ok = false;
-		}
-		if (loop >= 0)
-			close(loop);
-		if (image >= 0)
-			close(image);
-		if (!ok)
-			return false;
+/* Only the disposable QEMU tmpfs files. Set ERROR_INVALID_BLKADDR in both
+ * copies of s_errors after all writable tests. Leave all block addresses valid. */
+static bool probe_saved_flag(const char *path, unsigned features)
+{
+	struct tulip_probe report = {0};
+	struct stat st;
+	unsigned char flag = 1 << 2;
+	int fd = open(path, O_RDWR | O_NOFOLLOW);
+	if (fd < 0)
+		return false;
+	bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == 96 * 1024 * 1024 &&
+		  !tulip_superblocks(fd, features, &report) && !report.errors &&
+		  pwrite(fd, &flag, 1, 1024 + 2794) == 1 && pwrite(fd, &flag, 1, 5120 + 2794) == 1;
+	close(fd);
+	if (!ok || !probe_image(path, features, 1))
+		return false;
+	fd = open(path, O_RDONLY | O_NOFOLLOW);
+	if (fd < 0)
+		return false;
+	for (int i = 0; i < 2; ++i) {
+		unsigned char saved;
+		if (pread(fd, &saved, 1, 1024 + i * 4096 + 2794) != 1 || saved != flag)
+			ok = false;
 	}
-	return true;
+	close(fd);
+	return ok;
+}
+
+bool test_saved_flags(void)
+{
+	return probe_saved_flag("/cache.img", 0x0499) && probe_saved_flag("/userdata.img", 0x1499);
 }
 #endif
 

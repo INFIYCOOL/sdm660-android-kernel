@@ -52,6 +52,7 @@ timeout 240 "${board[@]}" -object "memory-backend-file,id=ram,size=${ram_mb}M,me
 dd if="$work/ram" bs=1M skip="$offset_mb" count=1 status=none | strings -a > "$out/console.log"
 tail -45 "$out/console.log"
 test "$rc" -eq 0
+grep -F 'PASS: initramfs extracted all four full-size storage fixtures' "$out/console.log"
 grep -F "Inserted $count early modules on " "$out/console.log"
 grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
@@ -64,6 +65,7 @@ grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
 grep -F 'PASS: Tulip cache F2FS 0x0499 fscrypt remount' "$out/console.log"
 grep -F 'PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount' "$out/console.log"
 grep -F 'PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts' "$out/console.log"
+grep -F 'PASS: Tulip read-only F2FS mounts preserve saved invalid_blkaddr flags' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
 grep -F 'reboot: Power down' "$out/console.log"
 if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:|rootfs image is not initramfs|Initramfs unpacking failed|/initrd.image: incomplete write|failed to load regulatory\.db|regulatory\.db is malformed' "$out/console.log"; then

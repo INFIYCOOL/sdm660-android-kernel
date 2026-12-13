@@ -47,6 +47,7 @@ bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
 bool test_tulip_storage(bool userdata);
 bool test_tulip_probes(void);
+bool test_saved_flags(void);
 bool test_tulip_sensors(void);
 bool test_tulip_qrtr(void);
 bool test_system_heap(void);
@@ -402,6 +403,7 @@ int main(void)
 	check(test_tulip_storage(false), "Tulip cache F2FS 0x0499 fscrypt remount");
 	check(test_tulip_storage(true), "Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount");
 	check(test_tulip_probes(), "Tulip read-only probes mount and release ext4 and both F2FS layouts");
+	check(test_saved_flags(), "Tulip read-only F2FS mounts preserve saved invalid_blkaddr flags");
 #endif
 #endif
 	test_binder();
