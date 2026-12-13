@@ -80,3 +80,11 @@ rc-core
 ipa
 rmnet
 arm_smccc_trng
+kfifo_buf
+sns_smgr
+qcom_smgr
+qcom_smgr_accel
+qcom_smgr_gyro
+qcom_smgr_mag
+qcom_smgr_prox
+qcom_smgr_pressure

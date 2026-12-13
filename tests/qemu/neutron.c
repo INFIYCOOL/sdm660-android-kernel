@@ -5,12 +5,45 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <dirent.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+
+bool test_tulip_sensors(void)
+{
+	const char *modules[] = {
+		"qcom_smgr", "qcom_smgr_accel", "qcom_smgr_gyro",
+		"qcom_smgr_mag", "qcom_smgr_pressure", "qcom_smgr_prox",
+	};
+	char path[160];
+
+	if (access("/sys/bus/iio", F_OK))
+		return false;
+	for (size_t i = 0; i < sizeof(modules) / sizeof(*modules); i++) {
+		const char *prefix = i ? "platform:" : "qrtr:";
+		snprintf(path, sizeof(path), "/sys/module/%s/drivers", modules[i]);
+		DIR *dir = opendir(path);
+		bool found = false;
+		if (dir) {
+			struct dirent *entry;
+			while ((entry = readdir(dir))) {
+				if (strncmp(entry->d_name, prefix, strlen(prefix)) == 0 &&
+				    !faccessat(dirfd(dir), entry->d_name, F_OK, 0))
+					found = true;
+			}
+			closedir(dir);
+		}
+		if (!found) {
+			fprintf(stderr, "No %s driver registered for %s\n", prefix, modules[i]);
+			return false;
+		}
+	}
+	return true;
+}
 
 bool test_modules(const char *stage, const char *path)
 {

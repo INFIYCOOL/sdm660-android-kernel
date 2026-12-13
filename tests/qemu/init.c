@@ -47,6 +47,7 @@ bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
 bool test_tulip_storage(bool userdata);
 bool test_tulip_probes(void);
+bool test_tulip_sensors(void);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
@@ -370,6 +371,7 @@ int main(void)
 	check(!access("/sys/class/bluetooth", F_OK), "Bluetooth class registered");
 	check(!access("/sys/class/sound", F_OK), "ALSA sound class registered");
 	check(!access("/sys/class/video4linux", F_OK), "V4L2 video class registered");
+	check(test_tulip_sensors(), "Tulip QRTR sensor manager and five IIO drivers registered");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),
 	      "Tulip platform path matches Qualcomm vendor");

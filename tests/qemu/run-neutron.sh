@@ -52,6 +52,7 @@ test "$rc" -eq 0
 grep -F "Inserted $count early modules on " "$out/console.log"
 grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
+grep -F 'PASS: Tulip QRTR sensor manager and five IIO drivers registered' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
 grep -F 'PASS: Tulip cache F2FS 0x0499 fscrypt remount' "$out/console.log"
