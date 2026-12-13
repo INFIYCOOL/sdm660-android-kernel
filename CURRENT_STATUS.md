@@ -2,9 +2,11 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
-[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [46 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49095684845). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [47 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49097787175). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
 
-[Patch 0017](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49073349907) selects the ERM motor on both Tulip panels. QEMU loaded the 17 early modules followed by all 65 vendor modules. The phone image retains the 17 early modules. [Stock firmware staging](docs/FIRMWARE.md) now checks DSP and trusted app segments, TAS2557 headers and Bluetooth ROM pairs.
+[Tulip product changes and packaging](handoff/tulip-7.3.8/d7f934e/README.md) cover the sensor manager, lights, battery status, Wi-Fi MAC handling and infrared. QEMU loaded the 17 early modules and the other 73 vendor modules. The separate phone diagnostic retains only the 17 early modules. The Android device files need a product build and hardware validation.
+
+[Patch 0017](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49073349907) selects the ERM motor on both Tulip panels. [Stock firmware staging](docs/FIRMWARE.md) now checks DSP and trusted app segments, TAS2557 headers and Bluetooth ROM pairs.
 
 Patch 0016 exposes Android USB gadget state. The kernel also supports the legacy memory controller, BFQ, I/O priority, synthetic events and F2FS compression. The full GCC phone build below predates patch 0015. [Targeted GCC and sparse checks](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49013720157) cover patch 0016. The older [bf04c97 images](handoff/tulip-7.3.8/bf04c97/README.md) remain available for comparison.
 

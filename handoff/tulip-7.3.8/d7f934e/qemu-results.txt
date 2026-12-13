@@ -1,0 +1,58 @@
+Selected guest output from https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49097787175
+
+436d439394393026088c2c8cc90d2f632929cf1e416dd8614f50d37cc98df887  Image.gz
+bc5159a4600098debc19ad81f654bbb59e6115042dd126068a596347f90ec0c3  modules.tar
+f3a23e5b5818f4e832869c7a9d7c9b93bd5a7d6e53bb1600955413eee6995024  sdm660_android_defconfig.built
+
+[   20.453354] ANDROID-FEATURES: start
+[   20.748715] Inserted 17 early modules on 7.3.8-sdm660+
+[   20.749447] PASS: Tulip early modules inserted in Android order
+[   24.171863] Inserted 73 vendor modules on 7.3.8-sdm660+
+[   24.172389] PASS: remaining Tulip modules inserted after early drivers
+[   24.173982] PASS: Wi-Fi cfg80211 class registered
+[   24.174625] PASS: Bluetooth class registered
+[   24.175496] PASS: ALSA sound class registered
+[   24.176017] PASS: V4L2 video class registered
+[   24.187387] PASS: Tulip QRTR sensor manager and five IIO drivers registered
+[   24.189672] PASS: Tulip platform path matches Qualcomm vendor
+[   24.216072] PASS: Android USB class supports two gadgets, removal and ID reuse
+[   24.243440] PASS: Android legacy blkio accepts BFQ and I/O priority writes
+[   24.244434] PASS: Android can open /proc/bootconfig
+[   24.251700] PASS: tracefs creates and removes a synthetic event
+[   24.252681] PASS: /proc/uid_io/stats exists
+[   24.253255] PASS: /proc/uid_cputime/show_uid_stat exists
+[   24.253824] PASS: /proc/uid_procstat/set exists
+[   24.257371] PASS: /proc/net/xt_quota exists (xt_quota2 initialised)
+[   24.605924] PASS: dm-verity FEC recovers a damaged AVB-style data block
+[   24.806367] PASS: fscrypt v2 emmc_optimized on ext4
+[   25.165220] PASS: fscrypt v2 emmc_optimized on f2fs
+[   25.509254] PASS: Tulip cache F2FS 0x0499 fscrypt remount
+[   25.799325] PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount
+[   26.023307] PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts
+[   26.026600] PASS: binderfs control device opens
+[   26.029437] PASS: binder negotiates ABI and accepts a context manager
+[   26.030167] PASS: hwbinder negotiates ABI and accepts a context manager
+[   26.030818] PASS: vndbinder negotiates ABI and accepts a context manager
+[   26.038433] PASS: /proc/pressure/cpu
+[   26.040049] PASS: /proc/pressure/io
+[   26.040884] PASS: /proc/pressure/memory
+[   26.061025] PASS: Android legacy cpuset controller exposes CPU and memory masks
+[   26.074354] PASS: Android legacy memory controller exposes child usage and limits
+[   26.080701] PASS: Android userspace can negotiate the user-mode-only userfaultfd API
+[   26.082046] PASS: memfd_create
+[   26.082766] PASS: memfd ftruncate
+[   26.083604] PASS: memfd write
+[   26.084320] PASS: memfd seals incl. F_SEAL_FUTURE_WRITE
+[   26.084722] PASS: memfd read back
+[   26.090512] PASS: uid_io/stats has a line for uid 0
+[   26.091522] PASS: create /tmp/fsync-test
+[   26.093093] PASS: completed 20 writes and fsyncs
+[   26.098069] PASS: fsync counter rose by at least 20 (patch 0003)
+[   26.140690] PASS: started all UID stress workers
+[   51.155660] PASS: UID stress worker completed its operations
+[   51.156154] PASS: UID stress worker completed its operations
+[   51.161604] PASS: UID stress worker completed its operations
+[   51.161998] PASS: UID stress worker completed its operations
+[   51.164781] PASS: UID stress worker completed its operations
+[   51.165139] ANDROID-FEATURES: OK (0 failures)
+[   51.174932] reboot: Power down
