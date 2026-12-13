@@ -15,8 +15,13 @@ python3 -I -B scripts/stage-tulip-early-modules.py --qemu-vendor "$artifact" "$w
 count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
 vendor_count=$(wc -l < "$work"/rd/lib/modules/*/modules.vendor)
 test "$((count + vendor_count))" -eq "$(wc -w < android/device/generic/sdm660/tulip/modules.all)"
+vendor=android/device/generic/sdm660/shared/vendor
+aarch64-linux-gnu-gcc -static -O1 -Wall -Wextra -Werror -DANDROID -I"$vendor/qrtr/lib" -I"$vendor/qrtr/src" \
+    "$vendor"/qrtr/lib/{logging,qrtr,qmi}.c "$vendor"/tqftpserv/{tqftpserv,translate}.c -o "$work/rd/tqftpserv"
+mkdir -p "$work/rd/data/vendor/tmp/tqftpserv"
+python3 -I -B -c 'import sys; sys.stdout.buffer.write(bytes(range(256)) * 4)' > "$work/rd/data/vendor/tmp/tqftpserv/fixture"
 aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
-    tests/qemu/{init,verity-fec,neutron,fscrypt}.c
+    tests/qemu/{init,verity-fec,neutron,fscrypt,qrtr-transfer}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
 # No virtio-mmio in the handset kernel. Use loop images in the guest's RAM.
 truncate -s 128M "$work/rd/ext4.img" "$work/rd/f2fs.img"
@@ -58,6 +63,7 @@ grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
 grep -F 'PASS: Tulip sensor manager, five IIO drivers, registry and PD mapper registered' "$out/console.log"
 grep -F 'PASS: QRTR node 1 answered a service lookup' "$out/console.log"
+grep -F 'PASS: Tulip tqftpserv published over QRTR and completed a multi-block transfer' "$out/console.log"
 grep -F 'PASS: system DMA heap allocation, mapping and CPU synchronization' "$out/console.log"
 grep -F 'PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"

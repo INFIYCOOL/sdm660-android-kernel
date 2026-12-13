@@ -88,7 +88,8 @@ static int translate_readonly(const char *file)
 	class_dir = fdopendir(class_fd);
 	if (!class_dir) {
 		warn("failed to opendir");
-		goto close_class;
+		close(class_fd);
+		return -1;
 	}
 
 	while ((de = readdir(class_dir)) != NULL) {
@@ -104,12 +105,12 @@ static int translate_readonly(const char *file)
 		if (firmware_fd < 0)
 			continue;
 
-		n = read(firmware_fd, firmware_value, sizeof(firmware_value));
+		n = read(firmware_fd, firmware_value, sizeof(firmware_value) - 1);
 		close(firmware_fd);
-		if (n < 0) {
+		if (n <= 0 || firmware_value[n - 1] != '\n') {
 			continue;
 		}
-		firmware_value[n] = '\0';
+		firmware_value[n - 1] = '\0';
 
 		if (strlen(FIRMWARE_BASE) + strlen(firmware_value) + 1 +
 		    strlen(file) + 1 > sizeof(path))
@@ -128,10 +129,8 @@ static int translate_readonly(const char *file)
 			warn("failed to open %s", path);
 	}
 
+	/* fdopendir transferred ownership of class_fd. */
 	closedir(class_dir);
-
-close_class:
-	close(class_fd);
 
 	return fd;
 }

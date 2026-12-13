@@ -8,7 +8,14 @@ trap 'rm -rf -- "$work"' EXIT
 export TMPDIR="$work"
 vendor=android/device/generic/sdm660/shared/vendor
 cc_opts=(-DANDROID -Wall -Wextra -Werror -O1 -pthread -I"$vendor/rmtfs" -I"$vendor/qrtr/lib")
-"${CC:-cc}" "${cc_opts[@]}" -fsyntax-only "$vendor/rmtfs/rmtfs.c"
+# Link the source lists in Android.bp with the Android paths enabled. The host
+# fixtures below never execute these daemons or contact a QRTR endpoint.
+qrtr=("$vendor"/qrtr/lib/{logging,qrtr,qmi}.c -I"$vendor/qrtr/src")
+"${CC:-cc}" "${cc_opts[@]}" "${qrtr[@]}" \
+    "$vendor"/rmtfs/{qmi_rmtfs,rmtfs,rproc,sharedmem,storage,util}.c -o "$work/rmtfs"
+"${CC:-cc}" "${cc_opts[@]}" "${qrtr[@]}" \
+    "$vendor"/tqftpserv/{tqftpserv,translate}.c -o "$work/tqftpserv"
+"${CC:-cc}" "${cc_opts[@]}" "$vendor"/qrtr/{lib/logging,src/lookup,src/util}.c -o "$work/qrtr-lookup"
 "${CC:-cc}" "${cc_opts[@]}" tests/tulip-rmtfs.c "$vendor"/rmtfs/{storage,rproc,sharedmem}.c \
     -Wl,--wrap=open -o "$work/test"
 cd "$work"

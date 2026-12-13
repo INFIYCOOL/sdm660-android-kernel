@@ -16,8 +16,7 @@ void print_hex_dump(const char *prefix, const void *buf, size_t len)
 	uint8_t ch;
 	char line[16 * 3 + 16 + 1];
 	int li;
-	int i;
-	int j;
+	size_t i, j;
 
 	for (i = 0; i < len; i += 16) {
 		linelen = MIN(16, len - i);
@@ -43,6 +42,6 @@ void print_hex_dump(const char *prefix, const void *buf, size_t len)
 
 		line[li] = '\0';
 
-		printf("%s %04x: %s\n", prefix, i, line);
+		printf("%s %04zx: %s\n", prefix, i, line);
 	}
 }

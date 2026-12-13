@@ -50,6 +50,7 @@ bool test_tulip_probes(void);
 bool test_saved_flags(void);
 bool test_tulip_sensors(void);
 bool test_tulip_qrtr(void);
+bool test_qrtr_transfer(void);
 bool test_system_heap(void);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
@@ -382,6 +383,7 @@ int main(void)
 	check(!access("/sys/class/video4linux", F_OK), "V4L2 video class registered");
 	check(test_tulip_sensors(), "Tulip sensor manager, five IIO drivers, registry and PD mapper registered");
 	check(test_tulip_qrtr(), "QRTR node 1 answered a service lookup");
+	check(test_qrtr_transfer(), "Tulip tqftpserv published over QRTR and completed a multi-block transfer");
 	check(test_system_heap(), "system DMA heap allocation, mapping and CPU synchronization");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),

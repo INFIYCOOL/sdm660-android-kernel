@@ -239,7 +239,8 @@ static int qmi_encode_struct_elem(struct qmi_elem_info *ei_array,
 				  uint32_t elem_len, uint32_t out_buf_len,
 				  int enc_level)
 {
-	int i, rc, encoded_bytes = 0;
+	uint32_t i;
+	int rc, encoded_bytes = 0;
 	struct qmi_elem_info *temp_ei = ei_array;
 
 	for (i = 0; i < elem_len; i++) {
@@ -514,7 +515,8 @@ static int qmi_decode_struct_elem(struct qmi_elem_info *ei_array,
 				  uint32_t elem_len, uint32_t tlv_len,
 				  int dec_level)
 {
-	int i, rc, decoded_bytes = 0;
+	uint32_t i, decoded_bytes = 0;
+	int rc;
 	struct qmi_elem_info *temp_ei = ei_array;
 
 	for (i = 0; i < elem_len && decoded_bytes < tlv_len; i++) {
@@ -529,7 +531,7 @@ static int qmi_decode_struct_elem(struct qmi_elem_info *ei_array,
 
 	if ((dec_level <= 2 && decoded_bytes != tlv_len) ||
 	    (dec_level > 2 && (i < elem_len || decoded_bytes > tlv_len))) {
-		LOGW("%s: Fault in decoding: dl(%d), db(%d), tl(%d), i(%d), el(%d)\n",
+		LOGW("%s: Fault in decoding: dl(%d), db(%u), tl(%u), i(%u), el(%u)\n",
 		     __func__, dec_level, decoded_bytes, tlv_len,
 		     i, elem_len);
 		return -EFAULT;
