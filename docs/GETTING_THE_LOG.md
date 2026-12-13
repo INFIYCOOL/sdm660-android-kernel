@@ -13,7 +13,7 @@ bash scripts/capture-tulip-early.sh
 With Tulip in fastboot and a bootloader supporting temporary boot, use another terminal from the same directory.
 
 ```sh
-fastboot boot handoff/tulip-7.3.8/9b4c823/boot-tulip-qcom-sdhci.img
+fastboot boot handoff/tulip-7.3.8/28632a1/boot-tulip-qcom-erm.img
 ```
 
 The diagnostic launcher waits up to 10 seconds for `a800000.usb` and up to 12 seconds for configuration, then emits eight one-second markers after a successful bind. Look for `tulip-initlog: handing PID 1 to Android /init`. The reader matches `1d6b:0104` with serial `tulip-initlog` and product `Tulip Android early log`. It appends reconnects to the same `out/tulip-adb/early-*.log`. Stop it with Ctrl+C after the failure or reboot. Check the saved byte count. An empty file means the PC received no serial bytes. Record whether the reader ever printed `Connected`.
@@ -22,7 +22,7 @@ The Qualcomm test requires the observed Tulip eMMC layout. It marks mmcblk0 read
 
 This stream carries kernel console messages, including Android init messages sent to kmsg. Early messages can overflow the USB console buffer. Android USB reconfiguration or a reboot can end the stream. The diagnostic gadget can also prevent Android from starting ADB. Review logs for identifiers before sharing.
 
-The launcher prints `kernel+dtb sha256 prefix` for comparison with the [image notes](../handoff/tulip-7.3.8/9b4c823/README.md). This identifies the compressed kernel plus the appended Shenchao DTB. The checksum of the complete boot image includes the ramdisk as well. The `android_usb reports CONFIGURED` marker indicates a host configured the serial gadget. It says nothing about Android ADB authorization.
+The launcher prints `kernel+dtb sha256 prefix` for comparison with the [image notes](../handoff/tulip-7.3.8/28632a1/README.md). This identifies the compressed kernel plus the appended Shenchao DTB. The checksum of the complete boot image includes the ramdisk as well. The `android_usb reports CONFIGURED` marker indicates a host configured the serial gadget. It says nothing about Android ADB authorization.
 
 ### Rebuild and test
 
@@ -32,7 +32,7 @@ Use the extracted Neutron artifact from [run 49014051430](https://github.com/INF
 bash tests/tulip-early-log/test.sh
 python3 -I -B scripts/make-tulip-early-log.py --qcom-vendor \
     --kernel-dir out/neutron --sdk-ramdisk out/aosp-api36-r02-ramdisk.img \
-    out/boot-tulip-qcom-sdhci.img
+    out/boot-tulip-qcom-erm.img
 ```
 
 Omitting both inputs selects the older `bf04c97` retrofit base with three early modules. A rebuild can differ in launcher code, timestamps and cpio metadata. Check the kernel prefix and module provenance separately.

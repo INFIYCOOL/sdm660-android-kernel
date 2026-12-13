@@ -2,13 +2,15 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. Both compilers built the phone kernel. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
-[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/9b4c823/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49014051430) · [38 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49071636946). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/28632a1/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49014051430) · [43 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49073104528). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+
+[Patch 0017](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49073349907) selects the ERM motor on both Tulip panels. QEMU loaded the 17 early modules followed by all 65 vendor modules. The phone image retains the 17 early modules. [Stock firmware staging](docs/FIRMWARE.md) now checks DSP and trusted app segments, TAS2557 headers and Bluetooth ROM pairs.
 
 Patch 0016 exposes Android USB gadget state. The kernel also supports the legacy memory controller, BFQ, I/O priority, synthetic events and F2FS compression. The full GCC phone build below predates patch 0015. [Targeted GCC and sparse checks](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49013720157) cover patch 0016. The older [bf04c97 images](handoff/tulip-7.3.8/bf04c97/README.md) remain available for comparison.
 
 ## Handset update
 
-The 125-second capture from the [5fc236c diagnostic](handoff/tulip-7.3.8/5fc236c/README.md) confirms USB configuration, 17 early modules, six ext4 mounts, Android second stage and the vendor Qualcomm init scripts. Mounts of data, cache and persist then failed. SELinux reported generic block labels. The vendor QSEECom daemon exited with status 255 on 22 attempts. The new 9b4c823 image changes the platform path used by ueventd to select labels. Its behavior on physical Tulip hardware is pending. The secure service and hardware RNG remain unresolved.
+The 125-second capture from the [5fc236c diagnostic](handoff/tulip-7.3.8/5fc236c/README.md) confirms USB configuration, 17 early modules, six ext4 mounts, Android second stage and the vendor Qualcomm init scripts. Mounts of data, cache and persist then failed. SELinux reported generic block labels. The vendor QSEECom daemon exited with status 255 on 22 attempts. The 28632a1 diagnostic retains the 9b4c823 change to the platform path used by ueventd to select labels. Its behavior on physical Tulip hardware is pending. The secure service and hardware RNG remain unresolved.
 
 ### Earlier captures
 
