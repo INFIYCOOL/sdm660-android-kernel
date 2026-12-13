@@ -45,6 +45,7 @@ bool test_fscrypt(const char *type);
 
 bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
+bool test_tulip_storage(bool userdata);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
@@ -384,6 +385,10 @@ int main(void)
 #ifdef TULIP_TEST_FSCRYPT
 	check(test_fscrypt("ext4"), "fscrypt v2 emmc_optimized on ext4");
 	check(test_fscrypt("f2fs"), "fscrypt v2 emmc_optimized on f2fs");
+#ifdef TULIP_NEUTRON
+	check(test_tulip_storage(false), "Tulip cache F2FS 0x0499 fscrypt remount");
+	check(test_tulip_storage(true), "Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount");
+#endif
 #endif
 	test_binder();
 	test_psi();

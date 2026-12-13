@@ -16,10 +16,11 @@ test "$((count + vendor_count))" -eq "$(wc -w < android/device/generic/sdm660/tu
 aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
     tests/qemu/{init,verity-fec,neutron,fscrypt}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
-# No virtio-mmio in the handset kernel. Use two loop images in the guest's RAM.
+# No virtio-mmio in the handset kernel. Use loop images in the guest's RAM.
 truncate -s 128M "$work/rd/ext4.img" "$work/rd/f2fs.img"
 mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes "$work/rd/ext4.img"
 mkfs.f2fs -f -O encrypt,extra_attr,inode_checksum,compression "$work/rd/f2fs.img"
+bash tests/qemu/make-tulip-f2fs.sh "$work/rd"
 (cd "$work/rd" && find . -print0 | cpio --null -o -H newc | gzip -1) > "$work/rd.gz"
 gzip -dc "$artifact/Image.gz" > "$work/Image"
 sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
@@ -53,6 +54,8 @@ grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
+grep -F 'PASS: Tulip cache F2FS 0x0499 fscrypt remount' "$out/console.log"
+grep -F 'PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
 grep -F 'reboot: Power down' "$out/console.log"
 if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:' "$out/console.log"; then

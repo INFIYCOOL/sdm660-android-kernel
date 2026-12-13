@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <linux/fscrypt.h>
 #ifdef TULIP_NEUTRON
+#include <linux/fs.h>
 #include <linux/loop.h>
 #endif
 #include <stdbool.h>
@@ -57,7 +58,37 @@ static bool add_test_key(int fd, struct fscrypt_policy_v2 *policy)
 	return ok;
 }
 
-static bool exercise_policy(const char *type, const char *disk)
+#ifdef TULIP_NEUTRON
+static bool exercise_casefold(void)
+{
+	int flags, dir, file;
+	struct stat a, b;
+	bool ok = false;
+
+	if (mkdir("/tmp/fold", 0700))
+		return false;
+	dir = open("/tmp/fold", O_DIRECTORY | O_RDONLY);
+	if (dir < 0)
+		return false;
+	if (ioctl(dir, FS_IOC_GETFLAGS, &flags))
+		goto out;
+	flags |= FS_CASEFOLD_FL;
+	if (ioctl(dir, FS_IOC_SETFLAGS, &flags))
+		goto out;
+	/* Capital A-ring versus lowercase a + combining ring. */
+	file = openat(dir, "\xc3\x85.TXT", O_CREAT | O_EXCL | O_RDWR, 0600);
+	if (file >= 0) {
+		ok = !fstat(file, &a) && !fstatat(dir, "a\xcc\x8a.txt", &b, 0) &&
+		     a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+		close(file);
+	}
+out:
+	close(dir);
+	return ok;
+}
+#endif
+
+static bool exercise_policy(const char *type, const char *disk, unsigned features)
 {
 	struct fscrypt_policy_v2 policy = {
 		.version = FSCRYPT_POLICY_V2,
@@ -69,10 +100,24 @@ static bool exercise_policy(const char *type, const char *disk)
 	const char *stage = "mount";
 	bool mounted = false, ok = false;
 	int dir = -1, file = -1;
+	const char *options = "inlinecrypt";
+	unsigned long flags = MS_NODEV | MS_NOSUID;
 
-	if (!disk || mount(disk, "/tmp", type, MS_NODEV | MS_NOSUID, "inlinecrypt"))
+	if (features) {
+		options = "discard,background_gc=off,inline_xattr,fsync_mode=nobarrier";
+		flags |= MS_NOATIME;
+	}
+
+	if (!disk || mount(disk, "/tmp", type, flags, options))
 		goto out;
 	mounted = true;
+#ifdef TULIP_NEUTRON
+	if (features == 0x1499) {
+		stage = "Unicode casefold";
+		if (!exercise_casefold())
+			goto out;
+	}
+#endif
 	stage = "set policy";
 	if (mkdir("/tmp/encrypted", 0700))
 		goto out;
@@ -91,7 +136,7 @@ static bool exercise_policy(const char *type, const char *disk)
 	if (umount("/tmp"))
 		goto out;
 	mounted = false;
-	if (mount(disk, "/tmp", type, MS_NODEV | MS_NOSUID, "inlinecrypt"))
+	if (mount(disk, "/tmp", type, flags, options))
 		goto out;
 	mounted = true;
 	stage = "keyless lookup";
@@ -120,17 +165,17 @@ out:
 	return ok;
 }
 
-bool test_fscrypt(const char *type)
-{
 #ifdef TULIP_NEUTRON
+static bool loop_policy(const char *type, const char *path, unsigned features)
+{
 	/* Keep the same mount and encryption checks on kernels without virtio. */
 	const char *disk = "/dev/loop1";
-	int image = open(!strcmp(type, "ext4") ? "/ext4.img" : "/f2fs.img", O_RDWR);
+	int image = open(path, O_RDWR);
 	int loop = open(disk, O_RDWR);
 	bool ok = false;
 
 	if (image >= 0 && loop >= 0 && !ioctl(loop, LOOP_SET_FD, image)) {
-		ok = exercise_policy(type, disk);
+		ok = exercise_policy(type, disk, features);
 		if (ioctl(loop, LOOP_CLR_FD, 0))
 			ok = false;
 	} else {
@@ -141,7 +186,20 @@ bool test_fscrypt(const char *type)
 	if (image >= 0)
 		close(image);
 	return ok;
+}
+
+bool test_tulip_storage(bool userdata)
+{
+	return loop_policy("f2fs", userdata ? "/userdata.img" : "/cache.img",
+			   userdata ? 0x1499 : 0x0499);
+}
+#endif
+
+bool test_fscrypt(const char *type)
+{
+#ifdef TULIP_NEUTRON
+	return loop_policy(type, !strcmp(type, "ext4") ? "/ext4.img" : "/f2fs.img", 0);
 #else
-	return exercise_policy(type, find_disk(type));
+	return exercise_policy(type, find_disk(type), 0);
 #endif
 }
