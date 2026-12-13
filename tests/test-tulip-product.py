@@ -136,6 +136,23 @@ all:
         for stage in ('--early', '--late'):
             self.assertIn('mount_all /vendor/etc/fstab.tulip ' + stage, rc)
 
+    def test_transfer_directory(self):
+        d = ANDROID / DEVICE
+        rc = (d / 'init.tulip.rc').read_text()
+        path = '/data/vendor/tmp/tqftpserv'
+        self.assertLess(rc.index('mkdir ' + path + ' 0700 root root'),
+                        rc.index('restorecon_recursive ' + path))
+        self.assertLess(rc.index('restorecon_recursive ' + path), rc.index('start tqftpserv'))
+        policy = d.parent / 'shared/sepolicy'
+        context = 'vendor_tqftpserv_transfer_file'
+        self.assertIn(path + '(/.*)? u:object_r:' + context + ':s0',
+                      (policy / 'file_contexts').read_text())
+        rules = (policy / 'tqftpserv.te').read_text().splitlines()
+        changes = [r for r in rules if r.startswith('allow ') and
+                   any(p in r.split() for p in ('rename', 'unlink', 'remove_name'))]
+        self.assertEqual(len(changes), 2)
+        self.assertTrue(all(r.startswith('allow tqftpserv ' + context + ':') for r in changes))
+
     def test_remoteproc_ownership(self):
         src = '''LOCAL_PATH := device/generic/sdm660/shared
 include device/generic/sdm660/shared/device.mk

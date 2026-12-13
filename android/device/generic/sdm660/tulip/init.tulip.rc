@@ -22,6 +22,8 @@ on late-fs
 on post-fs-data
     setprop sys.use_memfd true
     mkdir /data/vendor/tmp 0770 root root
+    mkdir /data/vendor/tmp/tqftpserv 0700 root root
+    restorecon_recursive /data/vendor/tmp/tqftpserv
     start tqftpserv
     # PAS auto-boots the ADSP. Only rmtfs starts MSS, after publishing its
     # storage service. Do not block Android init waiting on the modem.
