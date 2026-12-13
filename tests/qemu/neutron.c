@@ -3,12 +3,14 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <dirent.h>
 #include <endian.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
+#include <linux/loop.h>
 #include <linux/qrtr.h>
 #include <poll.h>
 #include <string.h>
@@ -17,8 +19,10 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* The in-kernel name service answers even without a physical modem. */
@@ -40,6 +44,64 @@ bool test_tulip_qrtr(void)
 		  len == sizeof(peer) && peer.sq_node == ns.sq_node && peer.sq_port == ns.sq_port &&
 		  !memcmp(&reply, &end, sizeof(end));
 	close(p.fd);
+	return ok;
+}
+
+static bool read_firmware_markers(void)
+{
+	const char *names[] = { "keymaster.mdt", "keymaster64.mdt", "keymaster64.b00" };
+	char expected[64], data[64];
+
+	struct statvfs fs;
+	if (setgroups(0, NULL) || setgid(1000) || setuid(1000) ||
+	    chdir("/vendor/firmware_mnt/image") || statvfs(".", &fs) ||
+	    !(fs.f_flag & ST_RDONLY))
+		return false;
+	for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
+		struct stat st;
+		if (stat(names[i], &st) || !S_ISREG(st.st_mode) ||
+		    st.st_uid != 1000 || st.st_gid != 1000 || (st.st_mode & 0777) != 0440)
+			return false;
+		int fd = open(names[i], O_RDONLY);
+		if (fd < 0)
+			return false;
+		int length = snprintf(expected, sizeof(expected), "Tulip fixture %s", names[i]);
+		ssize_t n = read(fd, data, sizeof(data));
+		close(fd);
+		if (n != length || memcmp(data, expected, length))
+			return false;
+	}
+	return true;
+}
+
+bool test_firmware_mount(void)
+{
+	const char *target = "/vendor/firmware_mnt";
+	int image = open("/firmware.img", O_RDONLY);
+	int loop = open("/dev/loop3", O_RDONLY);
+	bool ok = false;
+
+	if (image < 0 || loop < 0 || ioctl(loop, LOOP_SET_FD, image))
+		goto out;
+	/* Exercise Linux ownership and filename handling. The guest has no Android policy. */
+	if (!mount("/dev/loop3", target, "vfat", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+		   "shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337")) {
+		int status;
+		pid_t child = fork();
+		if (!child)
+			_exit(read_firmware_markers() ? 0 : 1);
+		ok = child > 0 && waitpid(child, &status, 0) == child &&
+		     WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		if (umount(target))
+			ok = false;
+	}
+	if (ioctl(loop, LOOP_CLR_FD, 0))
+		ok = false;
+out:
+	if (loop >= 0)
+		close(loop);
+	if (image >= 0)
+		close(image);
 	return ok;
 }
 

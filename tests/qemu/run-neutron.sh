@@ -5,6 +5,7 @@ artifact=$(realpath "${1:?Neutron artifact directory}")
 out=${2:?new output directory}
 mkdir "$out"
 (cd "$artifact" && sha256sum -c SHA256SUMS)
+bash scripts/check-tulip-storage.sh "$artifact/sdm660_android_defconfig.built"
 sha256sum "$artifact"/{Image.gz,modules.tar,sdm660_android_defconfig.built} > "$out/inputs.txt"
 work=$(mktemp -d "$out/guest.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -29,6 +30,14 @@ aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT 
     "${qrtr[@]}" -I"$vendor/rmtfs" "$vendor/rmtfs/qmi_rmtfs.c" \
     tests/qemu/{init,verity-fec,neutron,fscrypt,qrtr-transfer}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
+# The reference loader reads long names from the modem's read-only VFAT mount.
+# Populate the guest image with plain text markers only.
+mkfs.vfat -C "$work/rd/firmware.img" 8192
+mmd -i "$work/rd/firmware.img" ::/image
+for name in keymaster.mdt keymaster64.mdt keymaster64.b00; do
+    printf 'Tulip fixture %s' "$name" | mcopy -i "$work/rd/firmware.img" - "::/image/$name"
+done
+mkdir -p "$work/rd/vendor/firmware_mnt"
 # No virtio-mmio in the handset kernel. Use loop images in the guest's RAM.
 truncate -s 128M "$work/rd/ext4.img" "$work/rd/f2fs.img"
 mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes "$work/rd/ext4.img"
@@ -38,8 +47,8 @@ bash tests/qemu/make-tulip-f2fs.sh "$work/rd"
 gzip -dc "$artifact/Image.gz" > "$work/Image"
 sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
 
-# The tmpfs root is capped at half of RAM. Leave space for all four
-# filesystem images, uncompressed drivers and the verity fixture.
+# The tmpfs root is capped at half of RAM. Leave space for the filesystem
+# images, uncompressed drivers, firmware and the verity fixture.
 # QEMU virt RAM starts at 0x40000000. Reserve 1 MiB, 32 MiB below the end.
 ram_mb=2048
 offset_mb=$((ram_mb - 32))
@@ -70,7 +79,7 @@ timeout 240 "${board[@]}" -object "memory-backend-file,id=ram,size=${ram_mb}M,me
 dd if="$work/ram" bs=1M skip="$offset_mb" count=1 status=none | strings -a > "$out/console.log"
 tail -45 "$out/console.log"
 test "$rc" -eq 0
-grep -F 'PASS: initramfs extracted all four full-size storage fixtures' "$out/console.log"
+grep -F 'PASS: initramfs extracted all five full-size storage fixtures' "$out/console.log"
 grep -F "Inserted $count early modules on " "$out/console.log"
 grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
@@ -78,6 +87,7 @@ grep -F 'PASS: Tulip sensor manager, five IIO drivers, registry and PD mapper re
 grep -F 'PASS: QRTR node 1 answered a service lookup' "$out/console.log"
 grep -F 'PASS: Tulip tqftpserv published over QRTR and completed a multi-block transfer' "$out/console.log"
 grep -F 'PASS: Tulip RMTFS QMI sector round trip kept backing storage read-only' "$out/console.log"
+grep -F 'PASS: Tulip system UID reads both Keymaster filenames on read-only VFAT' "$out/console.log"
 grep -F 'PASS: system DMA heap allocation, mapping and CPU synchronization' "$out/console.log"
 grep -F 'PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"

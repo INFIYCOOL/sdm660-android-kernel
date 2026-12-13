@@ -82,6 +82,7 @@ jobs:
           cp configs/sdm660_android_defconfig linux/arch/arm64/configs/
           cd linux
           make sdm660_android_defconfig
+          bash "$GITHUB_WORKSPACE/scripts/check-tulip-storage.sh" .config
           make -j"$(nproc)" Image.gz modules
           make -j"$(nproc)" qcom/sdm636-xiaomi-tulip.dtb \
                             qcom/sdm636-xiaomi-tulip-shenchao.dtb \

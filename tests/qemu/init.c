@@ -52,6 +52,7 @@ bool test_tulip_sensors(void);
 bool test_tulip_qrtr(void);
 bool test_qrtr_transfer(void);
 bool test_qrtr_storage(void);
+bool test_firmware_mount(void);
 bool test_system_heap(void);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
@@ -374,8 +375,9 @@ int main(void)
 	      !stat("/userdata.img", &st) && st.st_size == 96 * 1024 * 1024 &&
 	      !stat("/cache.img", &st) && st.st_size == 96 * 1024 * 1024 &&
 	      !stat("/ext4.img", &st) && st.st_size == 128 * 1024 * 1024 &&
-	      !stat("/f2fs.img", &st) && st.st_size == 128 * 1024 * 1024,
-	      "initramfs extracted all four full-size storage fixtures");
+	      !stat("/f2fs.img", &st) && st.st_size == 128 * 1024 * 1024 &&
+	      !stat("/firmware.img", &st) && st.st_size == 8 * 1024 * 1024,
+	      "initramfs extracted all five full-size storage fixtures");
 	check(test_modules("early", "modules.load"), "Tulip early modules inserted in Android order");
 	check(test_modules("vendor", "modules.vendor"), "remaining Tulip modules inserted after early drivers");
 	check(!access("/sys/class/ieee80211", F_OK), "Wi-Fi cfg80211 class registered");
@@ -386,6 +388,7 @@ int main(void)
 	check(test_tulip_qrtr(), "QRTR node 1 answered a service lookup");
 	check(test_qrtr_transfer(), "Tulip tqftpserv published over QRTR and completed a multi-block transfer");
 	check(test_qrtr_storage(), "Tulip RMTFS QMI sector round trip kept backing storage read-only");
+	check(test_firmware_mount(), "Tulip system UID reads both Keymaster filenames on read-only VFAT");
 	check(test_system_heap(), "system DMA heap allocation, mapping and CPU synchronization");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),

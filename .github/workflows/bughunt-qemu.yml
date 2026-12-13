@@ -64,7 +64,7 @@ jobs:
       - name: Boot the unmodified Neutron kernel and insert its signed early modules
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio kmod zstd cryptsetup-bin device-tree-compiler qemu-system-arm e2fsprogs f2fs-tools
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio kmod zstd cryptsetup-bin device-tree-compiler qemu-system-arm e2fsprogs f2fs-tools dosfstools mtools
           bash tests/qemu/run-neutron.sh neutron out-neutron-test
       - uses: actions/upload-artifact@v4
         if: always()
