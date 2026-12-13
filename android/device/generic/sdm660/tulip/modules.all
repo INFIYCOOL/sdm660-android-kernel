@@ -1,4 +1,6 @@
 rmtfs_mem
+qcom_pd_mapper
+qcom_sns_reg
 qcom-rng
 rng-core
 qcom_q6v5_mss

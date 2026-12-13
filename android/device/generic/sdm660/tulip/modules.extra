@@ -1,5 +1,7 @@
 rmnet
 arm_smccc_trng
+qcom_pd_mapper
+qcom_sns_reg
 qcom_smgr_accel
 qcom_smgr_gyro
 qcom_smgr_mag

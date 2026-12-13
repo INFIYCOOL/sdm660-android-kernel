@@ -19,11 +19,14 @@ class Product(unittest.TestCase):
     def test_runtime_drivers(self):
         d = ANDROID / DEVICE
         extras = (d / 'modules.extra').read_text().split()
-        self.assertEqual(set(extras), {'rmnet', 'arm_smccc_trng'} |
+        self.assertEqual(set(extras), {'rmnet', 'arm_smccc_trng', 'qcom_pd_mapper', 'qcom_sns_reg'} |
                          {'qcom_smgr_' + s for s in ('accel', 'gyro', 'mag', 'prox', 'pressure')})
         modules = (d / 'modules.all').read_text().split()
         self.assertTrue(set(extras + ['kfifo_buf', 'sns_smgr', 'qcom_smgr']) <= set(modules))
         self.assertEqual(len(modules), len(set(modules)))
+        for service in ('qcom_pd_mapper', 'qcom_sns_reg'):
+            for remote in ('qcom_q6v5_mss', 'qcom_q6v5_pas'):
+                self.assertLess(modules.index(service), modules.index(remote))
         self.assertEqual((d / 'init.modules.rc').read_text().split('/vendor/lib/modules ')[-1].split(),
                          modules)
 

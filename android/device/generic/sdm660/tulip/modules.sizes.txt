@@ -1,4 +1,6 @@
     104126  rmtfs_mem                        qcom,rmtfs-mem
+    105768  qcom_pd_mapper                   (extra)
+    102935  qcom_sns_reg                     (extra)
      93938  qcom_rng                         qcom,prng-ee
     142020  rng_core                         (dependency)
     173574  qcom_q6v5_mss                    qcom,sdm660-mss-pil

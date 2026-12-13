@@ -6,25 +6,82 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <dirent.h>
+#include <endian.h>
+#include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
+#include <linux/qrtr.h>
+#include <poll.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+
+/* The in-kernel name service answers even without a physical modem. */
+bool test_tulip_qrtr(void)
+{
+	struct sockaddr_qrtr ns = { .sq_family = AF_QIPCRTR, .sq_node = 1, .sq_port = QRTR_PORT_CTRL };
+	struct qrtr_ctrl_pkt request = { .cmd = htole32(QRTR_TYPE_NEW_LOOKUP) };
+	struct qrtr_ctrl_pkt end = { .cmd = htole32(QRTR_TYPE_NEW_SERVER) }, reply;
+	struct sockaddr_qrtr peer;
+	socklen_t len = sizeof(peer);
+	struct pollfd p = { .fd = socket(AF_QIPCRTR, SOCK_DGRAM, 0), .events = POLLIN };
+	if (p.fd < 0)
+		return false;
+	/* An unused service receives just the end-of-list notification. */
+	request.server.service = htole32(0x54455354);
+	bool ok = sendto(p.fd, &request, sizeof(request), 0, (void *)&ns, sizeof(ns)) == sizeof(request) &&
+		  poll(&p, 1, 3000) == 1 && (p.revents & POLLIN) &&
+		  recvfrom(p.fd, &reply, sizeof(reply), MSG_DONTWAIT, (void *)&peer, &len) == sizeof(reply) &&
+		  len == sizeof(peer) && peer.sq_node == ns.sq_node && peer.sq_port == ns.sq_port &&
+		  !memcmp(&reply, &end, sizeof(end));
+	close(p.fd);
+	return ok;
+}
+
+bool test_system_heap(void)
+{
+	struct dma_heap_allocation_data alloc = { .len = 4096, .fd_flags = O_RDWR | O_CLOEXEC };
+	struct dma_buf_sync sync = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW };
+	int heap = open("/dev/dma_heap/system", O_RDONLY);
+	if (heap < 0)
+		return false;
+	int rc = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc);
+	close(heap);
+	if (rc)
+		return false;
+	void *page = mmap(NULL, alloc.len, PROT_READ | PROT_WRITE, MAP_SHARED, alloc.fd, 0);
+	bool ok = false;
+	if (page != MAP_FAILED) {
+		if (!ioctl(alloc.fd, DMA_BUF_IOCTL_SYNC, &sync)) {
+			memset(page, 0x5a, alloc.len);
+			sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW;
+			ok = !ioctl(alloc.fd, DMA_BUF_IOCTL_SYNC, &sync);
+		}
+		munmap(page, alloc.len);
+	}
+	close(alloc.fd);
+	return ok;
+}
 
 bool test_tulip_sensors(void)
 {
 	const char *modules[] = {
 		"qcom_smgr", "qcom_smgr_accel", "qcom_smgr_gyro",
 		"qcom_smgr_mag", "qcom_smgr_pressure", "qcom_smgr_prox",
+		"qcom_sns_reg", "qcom_pd_mapper",
 	};
 	char path[160];
 
 	if (access("/sys/bus/iio", F_OK))
 		return false;
 	for (size_t i = 0; i < sizeof(modules) / sizeof(*modules); i++) {
-		const char *prefix = i ? "platform:" : "qrtr:";
+		const char *prefix = !i ? "qrtr:" : !strncmp(modules[i], "qcom_smgr_", 10) ?
+			"platform:" : "auxiliary:";
 		snprintf(path, sizeof(path), "/sys/module/%s/drivers", modules[i]);
 		DIR *dir = opendir(path);
 		bool found = false;
@@ -88,11 +145,24 @@ static bool disconnected(const char *path)
 	return len == sizeof("DISCONNECTED\n") - 1 && !memcmp(state, "DISCONNECTED\n", len);
 }
 
+static bool mount_function(const char *name, const char *options)
+{
+	char path[96];
+	snprintf(path, sizeof(path), GADGET "b/functions/ffs.%s", name);
+	if (mkdir(path, 0755) || mount(name, "/tmp", "functionfs", 0, options))
+		return false;
+	bool ok = !access("/tmp/ep0", F_OK);
+	return !umount("/tmp") && !rmdir(path) && ok;
+}
+
 bool test_usb_class(void)
 {
 	if (mkdir("/config", 0755) || mount("configfs", "/config", "configfs", 0, NULL))
 		return false;
 	bool ok = !mkdir(GADGET "a", 0755) && !mkdir(GADGET "b", 0755) &&
+		  mount_function("adb", "uid=2000,gid=2000") &&
+		  mount_function("mtp", "rmode=0770,fmode=0660,uid=1024,gid=1024,no_disconnect=1") &&
+		  mount_function("ptp", "rmode=0770,fmode=0660,uid=1024,gid=1024,no_disconnect=1") &&
 		  disconnected(ANDROID "android0/state") && disconnected(ANDROID "android1/state") &&
 		  !rmdir(GADGET "a") && access(ANDROID "android0/state", F_OK) && errno == ENOENT &&
 		  disconnected(ANDROID "android1/state") && !mkdir(GADGET "c", 0755) &&

@@ -48,6 +48,8 @@ bool test_verity_fec(void);
 bool test_tulip_storage(bool userdata);
 bool test_tulip_probes(void);
 bool test_tulip_sensors(void);
+bool test_tulip_qrtr(void);
+bool test_system_heap(void);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
@@ -371,11 +373,13 @@ int main(void)
 	check(!access("/sys/class/bluetooth", F_OK), "Bluetooth class registered");
 	check(!access("/sys/class/sound", F_OK), "ALSA sound class registered");
 	check(!access("/sys/class/video4linux", F_OK), "V4L2 video class registered");
-	check(test_tulip_sensors(), "Tulip QRTR sensor manager and five IIO drivers registered");
+	check(test_tulip_sensors(), "Tulip sensor manager, five IIO drivers, registry and PD mapper registered");
+	check(test_tulip_qrtr(), "QRTR node 1 answered a service lookup");
+	check(test_system_heap(), "system DMA heap allocation, mapping and CPU synchronization");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),
 	      "Tulip platform path matches Qualcomm vendor");
-	check(test_usb_class(), "Android USB class supports two gadgets, removal and ID reuse");
+	check(test_usb_class(), "Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse");
 	check(test_io_controller(), "Android legacy blkio accepts BFQ and I/O priority writes");
 	check(!access("/proc/bootconfig", R_OK), "Android can open /proc/bootconfig");
 	check(test_synthetic_events(), "tracefs creates and removes a synthetic event");

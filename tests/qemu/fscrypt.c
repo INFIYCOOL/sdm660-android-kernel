@@ -60,32 +60,13 @@ static bool add_test_key(int fd, struct fscrypt_policy_v2 *policy)
 }
 
 #ifdef TULIP_NEUTRON
-static bool exercise_casefold(void)
+static bool exercise_casefold(int dir)
 {
-	int flags, dir, file;
-	struct stat a, b;
-	bool ok = false;
-
-	if (mkdir("/tmp/fold", 0700))
-		return false;
-	dir = open("/tmp/fold", O_DIRECTORY | O_RDONLY);
-	if (dir < 0)
-		return false;
+	int flags;
 	if (ioctl(dir, FS_IOC_GETFLAGS, &flags))
-		goto out;
+		return false;
 	flags |= FS_CASEFOLD_FL;
-	if (ioctl(dir, FS_IOC_SETFLAGS, &flags))
-		goto out;
-	/* Capital A-ring versus lowercase a + combining ring. */
-	file = openat(dir, "\xc3\x85.TXT", O_CREAT | O_EXCL | O_RDWR, 0600);
-	if (file >= 0) {
-		ok = !fstat(file, &a) && !fstatat(dir, "a\xcc\x8a.txt", &b, 0) &&
-		     a.st_ino == b.st_ino && a.st_dev == b.st_dev;
-		close(file);
-	}
-out:
-	close(dir);
-	return ok;
+	return !ioctl(dir, FS_IOC_SETFLAGS, &flags);
 }
 #endif
 
@@ -102,6 +83,9 @@ static bool exercise_policy(const char *type, const char *disk, unsigned feature
 	bool mounted = false, ok = false;
 	int dir = -1, file = -1;
 	const char *options = "inlinecrypt";
+	/* Resolve a different Unicode spelling after restoring the encryption key. */
+	const char *name = features == 0x1499 ? "\xc3\x85.TXT" : "sample";
+	const char *lookup = features == 0x1499 ? "a\xcc\x8a.txt" : name;
 	unsigned long flags = MS_NODEV | MS_NOSUID;
 
 	if (features) {
@@ -112,13 +96,6 @@ static bool exercise_policy(const char *type, const char *disk, unsigned feature
 	if (!disk || mount(disk, "/tmp", type, flags, options))
 		goto out;
 	mounted = true;
-#ifdef TULIP_NEUTRON
-	if (features == 0x1499) {
-		stage = "Unicode casefold";
-		if (!exercise_casefold())
-			goto out;
-	}
-#endif
 	stage = "set policy";
 	if (mkdir("/tmp/encrypted", 0700))
 		goto out;
@@ -126,8 +103,13 @@ static bool exercise_policy(const char *type, const char *disk, unsigned feature
 	if (dir < 0 || !add_test_key(dir, &policy) ||
 	    ioctl(dir, FS_IOC_SET_ENCRYPTION_POLICY, &policy))
 		goto out;
+#ifdef TULIP_NEUTRON
+	stage = "encrypted Unicode casefold";
+	if (features == 0x1499 && !exercise_casefold(dir))
+		goto out;
+#endif
 	stage = "write";
-	file = openat(dir, "sample", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	file = openat(dir, name, O_CREAT | O_EXCL | O_WRONLY, 0600);
 	if (file < 0 || write(file, page, sizeof(page)) != sizeof(page) || fsync(file))
 		goto out;
 	close(file);
@@ -144,14 +126,14 @@ static bool exercise_policy(const char *type, const char *disk, unsigned feature
 	dir = open("/tmp/encrypted", O_DIRECTORY | O_RDONLY);
 	if (dir < 0)
 		goto out;
-	file = openat(dir, "sample", O_RDONLY);
+	file = openat(dir, name, O_RDONLY);
 	if (file >= 0 || (errno != ENOENT && errno != ENOKEY))
 		goto out;
 	stage = "restore key";
 	if (!add_test_key(dir, &policy))
 		goto out;
 	stage = "read";
-	file = openat(dir, "sample", O_RDONLY);
+	file = openat(dir, lookup, O_RDONLY);
 	ok = file >= 0 && read(file, data, sizeof(data)) == sizeof(data) &&
 	     !memcmp(page, data, sizeof(page));
 out:
