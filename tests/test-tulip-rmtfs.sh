@@ -20,6 +20,9 @@ qrtr=("$vendor"/qrtr/lib/{logging,qrtr,qmi}.c -I"$vendor/qrtr/src")
 "$work/qmi-tlv"
 "${CC:-cc}" "${cc_opts[@]}" "${qrtr[@]}" tests/tulip-qmi-wire.c "$vendor/rmtfs/qmi_rmtfs.c" -o "$work/qmi-wire"
 "$work/qmi-wire"
+"${CC:-cc}" "${cc_opts[@]}" -DTQFTP_FIXTURE -I"$vendor/tqftpserv" \
+    tests/tulip-tqftp.c "$vendor/tqftpserv/translate.c" -o "$work/tqftp"
+(cd "$work" && timeout 5 ./tqftp)
 "${CC:-cc}" "${cc_opts[@]}" tests/tulip-rmtfs.c "$vendor"/rmtfs/{storage,rproc,sharedmem}.c \
     -Wl,--wrap=open -o "$work/test"
 cd "$work"

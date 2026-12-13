@@ -46,6 +46,55 @@ static bool download(int fd, struct sockaddr_qrtr service)
 	return true;
 }
 
+static bool upload_ack(int fd, const struct sockaddr_qrtr *target, unsigned char block,
+		       size_t size, unsigned char expected)
+{
+	unsigned char packet[516] = { 0, 3, 0, block };
+	unsigned char ack[5];
+	struct sockaddr_qrtr from;
+	memset(packet + 4, block, size);
+	return sendto(fd, packet, size + 4, 0, (const void *)target, sizeof(*target)) ==
+			(ssize_t)size + 4 &&
+	       receive(fd, ack, sizeof(ack), &from) == 4 && from.sq_port == target->sq_port &&
+	       !ack[0] && ack[1] == 4 && !ack[2] && ack[3] == expected;
+}
+
+static bool upload(int fd, struct sockaddr_qrtr service)
+{
+	const char request[] = "\0\2/readwrite/fixture\0octet";
+	const char path[] = "/data/vendor/tmp/tqftpserv/fixture";
+	struct sockaddr_qrtr writer;
+	unsigned char buf[1025];
+	int file;
+	ssize_t n;
+
+	if (sendto(fd, request, sizeof(request), 0, (void *)&service, sizeof(service)) != sizeof(request) ||
+	    receive(fd, buf, sizeof(buf), &writer) != 4 || memcmp(buf, "\0\4\0\0", 4))
+		return false;
+	/* Duplicate block 1 and skip block 2. Neither should advance the file. */
+	if (!upload_ack(fd, &writer, 1, 512, 1) || !upload_ack(fd, &writer, 1, 512, 1) ||
+	    !upload_ack(fd, &writer, 3, 1, 1))
+		return false;
+	file = open(path, O_RDONLY);
+	if (file < 0)
+		return false;
+	n = read(file, buf, sizeof(buf));
+	close(file);
+	if (n != 1024 || buf[0] != 0 || buf[1023] != 255 || !upload_ack(fd, &writer, 2, 7, 2))
+		return false;
+	file = open(path, O_RDONLY);
+	if (file < 0)
+		return false;
+	n = read(file, buf, sizeof(buf));
+	close(file);
+	if (n != 519)
+		return false;
+	for (int i = 0; i < n; i++)
+		if (buf[i] != (i < 512 ? 1 : 2))
+			return false;
+	return true;
+}
+
 static bool transact(int fd, struct sockaddr_qrtr service, unsigned id, unsigned txn,
 		     void *request, struct qmi_elem_info *req_ei,
 		     void *response, struct qmi_elem_info *resp_ei)
@@ -172,6 +221,12 @@ bool test_qrtr_transfer(void)
 {
 	const char *argv[] = { "/tqftpserv", NULL };
 	return run_service(argv, 4096, download);
+}
+
+bool test_qrtr_upload(void)
+{
+	const char *argv[] = { "/tqftpserv", NULL };
+	return run_service(argv, 4096, upload);
 }
 
 bool test_qrtr_storage(void)

@@ -51,6 +51,7 @@ bool test_saved_flags(void);
 bool test_tulip_sensors(void);
 bool test_tulip_qrtr(void);
 bool test_qrtr_transfer(void);
+bool test_qrtr_upload(void);
 bool test_qrtr_storage(void);
 bool test_firmware_mount(void);
 bool test_system_heap(void);
@@ -387,6 +388,7 @@ int main(void)
 	check(test_tulip_sensors(), "Tulip sensor manager, five IIO drivers, registry and PD mapper registered");
 	check(test_tulip_qrtr(), "QRTR node 1 answered a service lookup");
 	check(test_qrtr_transfer(), "Tulip tqftpserv published over QRTR and completed a multi-block transfer");
+	check(test_qrtr_upload(), "Tulip QRTR upload handles retries, gaps and atomic shorter replacement");
 	check(test_qrtr_storage(), "Tulip RMTFS QMI sector round trip kept backing storage read-only");
 	check(test_firmware_mount(), "Tulip system UID reads both Keymaster filenames on read-only VFAT");
 	check(test_system_heap(), "system DMA heap allocation, mapping and CPU synchronization");

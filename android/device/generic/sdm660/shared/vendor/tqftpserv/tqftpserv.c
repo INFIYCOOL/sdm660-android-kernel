@@ -64,6 +64,9 @@ struct tftp_client {
 
 	uint16_t final_block;
 	bool final_sent;
+	uint16_t last_written;
+	struct tqftp_upload upload;
+	bool writing;
 
 	size_t blksize;
 	size_t rsize;
@@ -290,7 +293,7 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 		return;
 	}
 
-	fd = translate_open(filename, O_RDONLY);
+	fd = translate_open(filename);
 	if (fd < 0) {
 		printf("[TQFTP] unable to open %s (%d), reject\n", filename, errno);
 		tftp_send_error(sock, 1, "file not found");
@@ -352,52 +355,39 @@ static void handle_wrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 
 	printf("[TQFTP] WRQ: %s (%s)\n", filename, mode);
 
-	fd = translate_open(filename, O_WRONLY | O_CREAT);
-	if (fd < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to open %s (%d), reject\n", filename, errno);
-		return;
-	}
-
 	sock = qrtr_open(0);
-	if (sock < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to create new qrtr socket, reject\n");
-		close(fd);
+	if (sock < 0)
 		return;
-	}
-
-	ret = connect(sock, (struct sockaddr *)sq, sizeof(*sq));
-	if (ret < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to connect new qrtr socket to remote\n");
-		close(sock);
-		close(fd);
-		return;
-	}
+	if (connect(sock, (struct sockaddr *)sq, sizeof(*sq)) < 0)
+		goto close_socket;
 
 	client = calloc(1, sizeof(*client));
-	if (!client) {
-		close(sock);
-		close(fd);
-		return;
+	if (!client)
+		goto close_socket;
+
+	fd = upload_begin(filename, &client->upload);
+	if (fd < 0) {
+		tftp_send_error(sock, 2, "write unavailable");
+		free(client);
+		goto close_socket;
 	}
 	client->sq = *sq;
 	client->sock = sock;
 	client->fd = fd;
+	client->writing = true;
 
-	ret = tftp_send_ack(client->sock, 0);
+	ret = tftp_send_ack(sock, 0);
 	if (ret < 0) {
-		printf("[TQFTP] unable to send ack\n");
-		close(sock);
+		upload_finish(&client->upload);
 		close(fd);
 		free(client);
-		return;
+		goto close_socket;
 	}
-
-	// printf("[TQFTP] new writer added\n");
-
 	list_add(&writers, &client->node);
+	return;
+
+close_socket:
+	close(sock);
 }
 
 static int handle_reader(struct tftp_client *client)
@@ -460,7 +450,7 @@ static int handle_writer(struct tftp_client *client)
 	struct sockaddr_qrtr sq;
 	uint16_t block;
 	size_t payload;
-	unsigned char buf[516];
+	unsigned char buf[517];
 	socklen_t sl;
 	ssize_t len;
 	int opcode;
@@ -489,24 +479,55 @@ static int handle_writer(struct tftp_client *client)
 	}
 
 	payload = len - 4;
-
-	ret = write(client->fd, buf + 4, payload);
-	if (ret != (ssize_t)payload) {
-		printf("[TQFTP] failed to write data\n");
+	if (payload > 512) {
+		tftp_send_error(client->sock, 4, "oversized block");
 		return -1;
 	}
+	/* Lost ACKs cause repeats. Acknowledge the last contiguous block
+	 * without appending repeated or out-of-order bytes. */
+	if (block != (uint16_t)(client->last_written + 1))
+		return tftp_send_ack(client->sock, client->last_written) < 0 ? -1 : 1;
 
-	tftp_send_ack(client->sock, block);
-
+	size_t written = 0;
+	while (written < payload) {
+		ssize_t n = write(client->fd, buf + 4 + written, payload - written);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			tftp_send_error(client->sock, 3, "write failed");
+			return -1;
+		}
+		written += n;
+	}
+	if (payload < 512 && upload_publish(&client->upload, client->fd)) {
+		tftp_send_error(client->sock, 3, "publish failed");
+		return -1;
+	}
+	client->last_written = block;
+	if (tftp_send_ack(client->sock, block) < 0)
+		return -1;
 	return payload == 512 ? 1 : 0;
 }
 
 static void client_close_and_free(struct tftp_client *client)
 {
 	list_del(&client->node);
+	if (client->writing)
+		upload_finish(&client->upload);
 	close(client->sock);
 	close(client->fd);
 	free(client);
+}
+
+static void drop_clients(struct list_head *head, const struct qrtr_packet *pkt)
+{
+	struct tftp_client *client, *next;
+
+	list_for_each_entry_safe(client, next, head, node) {
+		if (client->sq.sq_node == pkt->node &&
+		    (pkt->type == QRTR_TYPE_BYE || client->sq.sq_port == pkt->port))
+			client_close_and_free(client);
+	}
 }
 
 int main(void)
@@ -595,21 +616,9 @@ int main(void)
 					return ret;
 				}
 
-				switch (pkt.type) {
-				case QRTR_TYPE_BYE:
-					// fprintf(stderr, "[TQFTP] got bye\n");
-					list_for_each_entry_safe(client, next, &writers, node) {
-						if (client->sq.sq_node == sq.sq_node)
-							client_close_and_free(client);
-					}
-					break;
-				case QRTR_TYPE_DEL_CLIENT:
-					// fprintf(stderr, "[TQFTP] got del_client\n");
-					list_for_each_entry_safe(client, next, &writers, node) {
-						if (!memcmp(&client->sq, &sq, sizeof(sq)))
-							client_close_and_free(client);
-					}
-					break;
+				if (pkt.type == QRTR_TYPE_BYE || pkt.type == QRTR_TYPE_DEL_CLIENT) {
+					drop_clients(&writers, &pkt);
+					drop_clients(&readers, &pkt);
 				}
 			} else {
 				if (len < 2)

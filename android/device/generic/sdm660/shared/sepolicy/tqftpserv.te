@@ -5,6 +5,7 @@ init_daemon_domain(tqftpserv);
 
 allow tqftpserv self:qipcrtr_socket { connect create getattr read setopt write };
 allow tqftpserv sysfs_remoteproc:dir { open read search };
+allow tqftpserv sysfs_remoteproc:lnk_file read;
 allow tqftpserv sysfs_remoteproc:file { open read };
-allow tqftpserv tqftpserv_vendor_data_file:dir { add_name create open read search write };
-allow tqftpserv tqftpserv_vendor_data_file:file { create getattr open read write };
+allow tqftpserv tqftpserv_vendor_data_file:dir { add_name create open read remove_name search write };
+allow tqftpserv tqftpserv_vendor_data_file:file { create getattr open read rename unlink write };
