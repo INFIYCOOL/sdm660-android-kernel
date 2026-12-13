@@ -136,6 +136,24 @@ fi
     printf '    device/generic/sdm660/%s/firmware/vendor-firmware/%s:$(TARGET_COPY_OUT_VENDOR)/firmware/%s \\\n' "$dev" "$f" "$f"
   done
   echo
+  if [[ $dev == tulip ]]; then
+    # Some product builds carry QTI HALs but lack a separate modem VFAT
+    # mount. Keep the kernel's /vendor/firmware layout intact in both cases.
+    echo 'ifeq ($(TULIP_QSEE_LOADER_FILES),true)'
+    if [[ ! -f "$out/keymaster.mdt" && ! -f "$out/keymaster64.mdt" ]]; then
+      echo '$(error Tulip QTI loader requires a complete Keymaster firmware set)'
+    else
+      echo '_tulip_loader_staged := true'
+      echo 'PRODUCT_COPY_FILES += \'
+      for file in "$out"/{keymaster,keymaster64,gatekeeper,cmnlib,cmnlib64}.{mdt,b[0-9][0-9]}; do
+        [[ -f $file ]] || continue
+        f=$(basename "$file")
+        printf '    device/generic/sdm660/tulip/firmware/vendor-firmware/%s:$(TARGET_COPY_OUT_VENDOR)/firmware_mnt/image/%s \\\n' "$f" "$f"
+      done
+      echo
+    fi
+    echo 'endif'
+  fi
 } > "$stage/device.mk"
 count="$(find "$out" -type f | wc -l)"
 python3 "$(dirname "$0")/publish-tree.py" "$stage" "$target"

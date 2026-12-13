@@ -80,6 +80,50 @@ done
 grep -q '^MISSING' <<<"$out" && bad "unexpected MISSING with a complete tree" || ok "no MISSING with complete tree"
 grep -q 'staged 37 files' <<<"$out" && ok "37 files staged" || { echo "$out"; bad "unexpected staged count"; }
 
+echo "run: QTI loader uses only validated app and common-library files"
+loader_product() {
+  make -s -C "$1" -f "$HERE/android/device/generic/sdm660/tulip/device.mk" -f - \
+    TARGET_COPY_OUT_VENDOR=vendor TULIP_QSEE_LOADER_FILES=true <<< 'all: ; @echo $(PRODUCT_COPY_FILES)'
+}
+loader_product "$TMP/android" > "$TMP/product"
+grep -q ':vendor/firmware_mnt/image/keymaster.mdt ' "$TMP/product"
+python3 -I -B - "$MK" "$VF" <<'PYTEST'
+from pathlib import Path
+import subprocess, sys
+mk, root = map(Path, sys.argv[1:])
+expected = {stem + '.' + suffix for stem in ('keymaster', 'keymaster64', 'gatekeeper', 'cmnlib', 'cmnlib64')
+            for suffix in ('mdt', 'b00', 'b01', 'b02')}
+for mode in ('false', 'true'):
+    run = subprocess.run(['make', '-s', '-f', str(mk), '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
+                          'TULIP_QSEE_LOADER_FILES=' + mode], text=True, check=True,
+                         input="all:\n\t@echo '$(PRODUCT_COPY_FILES)'\n", capture_output=True)
+    files = [pair.split(':', 1) for pair in run.stdout.split()]
+    paths = {dst: src for src, dst in files}
+    assert len(paths) == len(files)
+    targets = {Path(dst).name for dst in paths if dst.startswith('vendor/firmware_mnt/image/')}
+    assert targets == (expected if mode == 'true' else set())
+    for name in targets:
+        assert paths['vendor/firmware_mnt/image/' + name] == paths['vendor/firmware/' + name]
+        assert (root / name).is_file()
+PYTEST
+
+echo "run: reject ELF64 segments that cannot fit the QSEECom image length"
+python3 -I -B - "$HERE" "$VF/keymaster64.mdt" "$TMP" <<'PYTEST'
+from pathlib import Path
+import runpy, struct, sys
+repo, source, temp = map(Path, sys.argv[1:])
+header = bytearray(source.read_bytes())
+struct.pack_into('<Q', header, 64 + 2 * 56 + 32, 0xffffffff)
+corrupt = temp / 'keymaster64.mdt'
+corrupt.write_bytes(header)
+try:
+    runpy.run_path(str(repo / 'scripts/tulip-firmware-sets.py'))['segments'](corrupt, True)
+except ValueError as exc:
+    assert '32-bit length' in str(exc), exc
+else:
+    raise AssertionError("oversized image accepted")
+PYTEST
+
 echo "run: incomplete firmware cannot replace the published set"
 for file in adsp.b02 modem.b02 venus.mdt keymaster.b01 keymaster64.b02 cmnlib64.mdt gatekeeper.mdt tas2557_uCDSP.bin sns.reg; do
   name="$STOCK/firmware_mnt/image/$file"
@@ -138,6 +182,17 @@ out2="$(bash "$STAGE" "$TMP/empty" whyred "$ADIR2" 2>&1)" || bad "script failed 
 grep -q '^MISSING' <<<"$out2" && ok "reports MISSING" || bad "no MISSING reported"
 [ -f "$ADIR2/whyred/firmware/device.mk" ] && ok "empty device.mk still written" || bad "device.mk not written"
 grep -q '^    device/' "$ADIR2/whyred/firmware/device.mk" && bad "empty tree produced copy entries" || ok "no copy entries for empty tree"
+
+echo "run: reject missing, stale and empty firmware when the loader layout is required"
+if loader_product "$TMP/android2" > "$TMP/error" 2>&1; then bad "accepted missing staging"; fi
+grep -q 'Run scripts/stage-firmware.sh' "$TMP/error"
+mkdir -p "$ADIR2/tulip/firmware"
+echo '# old generator' > "$ADIR2/tulip/firmware/device.mk"
+if loader_product "$TMP/android2" > "$TMP/error" 2>&1; then bad "accepted obsolete staging"; fi
+grep -q 'Run scripts/stage-firmware.sh' "$TMP/error"
+bash "$STAGE" "$TMP/empty" tulip "$ADIR2" >/dev/null 2>&1
+if loader_product "$TMP/android2" > "$TMP/error" 2>&1; then bad "accepted absent Keymaster"; fi
+grep -q 'requires a complete Keymaster' "$TMP/error"
 
 echo "run: incomplete restage preserves the working set"
 if bash "$STAGE" "$TMP/empty" tulip "$ADIR" >/dev/null 2>&1; then bad "discarded staged firmware"; fi

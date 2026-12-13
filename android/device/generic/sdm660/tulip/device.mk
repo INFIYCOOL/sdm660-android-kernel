@@ -31,4 +31,12 @@ PRODUCT_COPY_FILES += \
     device/generic/sdm660/tulip/wireless-regdb/LICENSE:$(TARGET_COPY_OUT_VENDOR)/etc/wireless-regdb/LICENSE
 
 # Firmware staged from YOUR stock images by scripts/stage-firmware.sh (not redistributed)
+ifeq ($(TULIP_QSEE_LOADER_FILES),true)
+_tulip_loader_staged :=
+-include device/generic/sdm660/tulip/firmware/device.mk
+ifneq ($(_tulip_loader_staged),true)
+$(error Run scripts/stage-firmware.sh for Tulip before enabling TULIP_QSEE_LOADER_FILES)
+endif
+else
 $(call inherit-product-if-exists, device/generic/sdm660/tulip/firmware/device.mk)
+endif
