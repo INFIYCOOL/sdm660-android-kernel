@@ -15,6 +15,16 @@ your own images. Android can add `/vendor/firmware/` via `firmware_class.path`; 
 | Bluetooth (WCN3990) | `qca/crbtfw<rom>.tlv`, `qca/crnv<rom>.bin` | name pattern in `btqca.c` for WCN399x | bt_firmware / vendor/firmware | `<rom>` = chip ROM version, known only at runtime |
 | rmtfs (modem storage) | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P` in init.vendor.rc; file_contexts | eMMC partitions, not files | back up with scripts/00-backup-partitions.sh first |
 
+## Tulip firmware checks
+
+The Linux 7.3.8 staging script reads the ELF program headers for the modem, ADSP and Venus. It checks external segments against their expected sizes and leaves inline data inside the original file. See the [Qualcomm MDT loader](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/soc/qcom/mdt_loader.c) and the [modem loader](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/remoteproc/qcom_q6v5_mss.c).
+
+* Bluetooth requires a WCN3990 patch and NVM with the same two ROM digits. Only matched pairs are staged. The actual ROM version still needs a handset probe.
+* The TAS2557 speaker amplifier requests `tas2557_uCDSP.bin` or `tas2557_pg1p0_uCDSP.bin` depending on chip revision. Staging checks the minimum header length and magic. The amplifier driver must validate the rest.
+* When present, Keymaster and Gatekeeper need their numbered segments and a matching 32-bit or 64-bit common library. These files alone cannot provide the vendor QSEECom driver or unlock encrypted data.
+
+Use a single stock dump. Invalid sets stop publication. Missing optional apps or amplifier revisions cannot silently replace a previously staged copy. The offline tests use synthetic files. They establish file layout only. Signature verification and device operation remain untested. No stock dump is included in the diagnostic.
+
 ## Tulip Wi-Fi board data
 
 The WCN3990 SNOC driver requests board calibration by QMI board ID. The staging script prefers an existing `ath10k/WCN3990/hw1.0/` pair. For raw Tulip dumps it packs the 19,152-byte `bdwlan.bXX`, `bdwlan.XXX` and `bdwlan.bin` records into `board-2.bin`. The last filename maps to board ID `ff`. Conflicting IDs, multiple source directories and mismatched lengths stop publication. If the descriptor is absent during conversion, the script writes the Tulip non-BMI API 5 capabilities and TLV versions. [Tulip firmware recipe](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/blob/466518cfbaa8dfc70f3cd83adbc989537cbe48f8/extract-ath10k.sh) · [Driver lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/net/wireless/ath/ath10k/core.c#L1564)

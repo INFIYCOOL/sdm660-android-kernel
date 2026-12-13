@@ -53,8 +53,24 @@ copy_set() {
   done
 }
 copy_set '' mba.mbn
-copy_set '' modem.mdt 'modem.b[0-9][0-9]'
-copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
+if [[ $dev == tulip ]]; then
+  for pattern in modem.mdt adsp.mdt venus.mdt cmnlib.mdt cmnlib64.mdt keymaster.mdt gatekeeper.mdt \
+                 tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin 'crbtfw*.tlv' 'crnv*.bin'; do
+    stock_matches "$pattern"
+  done > "$work/tulip-inputs"
+  python3 -I -B "$(dirname "$0")/tulip-firmware-sets.py" "$work/tulip-inputs" "$out" "$work/missing"
+  missing=$((missing + $(<"$work/missing")))
+  for name in keymaster.mdt gatekeeper.mdt cmnlib.mdt cmnlib64.mdt tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin; do
+    if [[ -f "$target/vendor-firmware/$name" && ! -f "$out/$name" ]]; then
+      echo "Incomplete Tulip input would discard $name" >&2
+      exit 1
+    fi
+  done
+else
+  copy_set '' modem.mdt 'modem.b[0-9][0-9]'
+  copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
+  copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
+fi
 # Tulip vendor dumps can label the combined, signed ELF as .elf. Prefer the
 # canonical file if the dump carries both names. An MDT alone is incomplete.
 stock_matches a512_zap.mbn > "$work/zap-mbn"
@@ -70,7 +86,6 @@ fi
 if [[ $dev == tulip ]]; then
   copy_set qcom a530_pm4.fw a530_pfp.fw
 fi
-copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
 wifi=ath10k/WCN3990/hw1.0
 copy_set "$wifi" wlanmdsp.mbn
 if [[ $dev == tulip ]]; then
@@ -89,8 +104,10 @@ else
   copy_set "$wifi" board-2.bin
   copy_set "$wifi" firmware-5.bin
 fi
-copy_set qca 'crbtfw*.tlv'
-copy_set qca 'crnv*.bin'
+if [[ $dev != tulip ]]; then
+  copy_set qca 'crbtfw*.tlv'
+  copy_set qca 'crnv*.bin'
+fi
 
 # pd-mapper scans the directory containing each remoteproc's firmware.
 find "$ROOT" -path "$parent" -prune -o -type f -iname '*.jsn' -print0 | sort -z > "$work/maps"
