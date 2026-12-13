@@ -55,7 +55,8 @@ copy_set() {
 copy_set '' mba.mbn
 if [[ $dev == tulip ]]; then
   for pattern in modem.mdt adsp.mdt venus.mdt cmnlib.mdt cmnlib64.mdt keymaster.mdt gatekeeper.mdt \
-                 tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin 'crbtfw*.tlv' 'crnv*.bin'; do
+                 tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin sns.reg sns.reg-xiaomi,tulip \
+                 'crbtfw*.tlv' 'crnv*.bin'; do
     stock_matches "$pattern"
   done > "$work/tulip-inputs"
   python3 -I -B "$(dirname "$0")/tulip-firmware-sets.py" "$work/tulip-inputs" "$out" "$work/missing"
@@ -109,9 +110,9 @@ if [[ $dev != tulip ]]; then
   copy_set qca 'crnv*.bin'
 fi
 
-# pd-mapper scans the directory containing each remoteproc's firmware.
+# Legacy userspace pd-mapper scans the directory containing each remoteproc's firmware.
 find "$ROOT" -path "$parent" -prune -o -type f -iname '*.jsn' -print0 | sort -z > "$work/maps"
-if [[ ! -s "$work/maps" ]]; then echo 'MISSING  *.jsn'; missing=$((missing + 1)); fi
+if [[ $dev != tulip && ! -s "$work/maps" ]]; then echo 'MISSING  *.jsn'; missing=$((missing + 1)); fi
 while IFS= read -r -d '' file; do
   name="$(basename "$file")"; map="$out/${name%.*}.jsn"
   if [[ -f "$map" ]] && ! cmp -s "$map" "$file"; then

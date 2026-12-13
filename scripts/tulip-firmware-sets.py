@@ -103,6 +103,20 @@ def stage(paths, out):
             raise ValueError(f'ambiguous firmware source for {p.name}: select one stock dump')
         sources[p.name] = p
     missing = 0
+    # The SDM636 ADSP uses the binary SMGR registry. Prefer the board-specific
+    # file just as qcom_sns_reg_load_firmware() does. Keep it local to the build.
+    registry = sources.get('sns.reg-xiaomi,tulip', sources.get('sns.reg'))
+    if registry is None:
+        print('MISSING  Tulip sensor registry sns.reg')
+        missing += 1
+    else:
+        # The pinned driver's last group (3400) starts at 0x6100, spans
+        # 0x1c bytes and requires offset + length strictly below fw->size.
+        if registry.stat().st_size <= 0x611c:
+            raise ValueError('sns.reg: truncated SMGR registry')
+        directory = out / 'qcom/sensors'
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(registry, directory / 'sns.reg-xiaomi,tulip')
     if patches or nv:
         if not patches & nv:
             raise ValueError('no matching WCN3990 Bluetooth patch and NVM ROM version')

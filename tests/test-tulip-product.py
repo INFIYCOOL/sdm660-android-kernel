@@ -119,9 +119,27 @@ all:
         self.assertIn('setprop sys.usb.configfs 1', paths[imports[0][1:]].read_text())
         self.assertIn('setprop sys.usb.controller a800000.usb', rc)
         self.assertIn('on post-fs\n', paths['vendor/etc/init/init.modules.rc'].read_text())
-        self.assertIn('/vendor/bin/start_remoteprocs.sh', rc.split('on late-fs\n')[1].split('\n\n')[0])
+        self.assertNotIn('start_remoteprocs.sh', rc)
+        self.assertIn('    start tqftpserv\n', rc)
+        self.assertIn('    start rmtfs\n', rc)
+        self.assertIn('/dev/block/platform/soc@0/c0c4000.mmc/by-name -P -r -s', rc)
         for stage in ('--early', '--late'):
             self.assertIn('mount_all /vendor/etc/fstab.tulip ' + stage, rc)
+
+    def test_remoteproc_ownership(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES) $(PRODUCT_COPY_FILES)'
+'''
+        for product in ('tulip', 'tulip_demo', 'control'):
+            parts = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
+                                   input=src, cwd=ANDROID, text=True, capture_output=True,
+                                   check=True).stdout.split()
+            self.assertTrue({'rmtfs', 'tqftpserv'} <= set(parts))
+            for name in ('pd-mapper', 'qrtr-cfg', 'qrtr-ns', 'init.vendor.rc', 'start_remoteprocs.sh'):
+                self.assertEqual(any(p == name or p.endswith('/' + name) for p in parts),
+                                 product == 'control', (product, name))
 
     def test_retrofit(self):
         cmd, paths = self.config('TARGET_PRODUCT=tulip', f'TULIP_FSTAB={DEVICE}/fstab.retrofit-f2fs')

@@ -45,6 +45,7 @@ fixture('cmnlib64', secure=True, wide=True)
 fixture('keymaster', secure=True, wide=True)
 fixture('gatekeeper', secure=True)
 (image / 'tas2557_uCDSP.bin').write_bytes(b'5552' + bytes(100))
+(image / 'sns.reg').write_bytes(bytes(0x6200))
 PYTEST
 mk "$STOCK/vendor/firmware/a530_pm4.fw" pm4
 mk "$STOCK/vendor/firmware/a530_pfp.fw" pfp
@@ -67,7 +68,7 @@ grep -q 'PRODUCT_COPY_FILES += \\' "$MK" && ok "PRODUCT_COPY_FILES block" || bad
 
 for f in mba.mbn modem.jsn modem.mdt modem.b02 adsp.mdt adsp.b02 a512_zap.mbn tas2557_uCDSP.bin \
          {keymaster,cmnlib,cmnlib64,gatekeeper}.{mdt,b00,b01,b02} \
-         qcom/a530_pm4.fw qcom/a530_pfp.fw qcom/venus-4.4/venus.mdt \
+         qcom/a530_pm4.fw qcom/a530_pfp.fw qcom/venus-4.4/venus.mdt qcom/sensors/sns.reg-xiaomi,tulip \
          ath10k/WCN3990/hw1.0/firmware-5.bin ath10k/WCN3990/hw1.0/board-2.bin \
          ath10k/WCN3990/hw1.0/wlanmdsp.mbn qca/crbtfw21.tlv qca/crnv21.bin; do
   [ -f "$VF/$f" ] && ok "staged $f" || bad "not staged: $f"
@@ -76,10 +77,10 @@ for f in mba.mbn modem.jsn modem.mdt modem.b02 adsp.mdt adsp.b02 a512_zap.mbn ta
 done
 
 grep -q '^MISSING' <<<"$out" && bad "unexpected MISSING with a complete tree" || ok "no MISSING with complete tree"
-grep -q 'staged 32 files' <<<"$out" && ok "32 files staged" || { echo "$out"; bad "unexpected staged count"; }
+grep -q 'staged 33 files' <<<"$out" && ok "33 files staged" || { echo "$out"; bad "unexpected staged count"; }
 
 echo "run: incomplete firmware cannot replace the published set"
-for file in adsp.b02 modem.b02 venus.mdt keymaster.b01 cmnlib64.mdt gatekeeper.mdt tas2557_uCDSP.bin; do
+for file in adsp.b02 modem.b02 venus.mdt keymaster.b01 cmnlib64.mdt gatekeeper.mdt tas2557_uCDSP.bin sns.reg; do
   name="$STOCK/firmware_mnt/image/$file"
   mv "$name" "$TMP/intact"
   if [[ $file != cmnlib64.mdt ]]; then printf 'short' > "$name"; fi
@@ -92,6 +93,14 @@ done
 
 echo "run: previously staged optional firmware cannot disappear silently"
 raw="$STOCK/firmware_mnt/image"
+cp "$raw/sns.reg" "$raw/sns.reg-xiaomi,tulip"
+printf 'board' >> "$raw/sns.reg-xiaomi,tulip"
+bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
+cmp "$raw/sns.reg-xiaomi,tulip" "$VF/qcom/sensors/sns.reg-xiaomi,tulip"
+rm "$raw/sns.reg-xiaomi,tulip"
+mv "$raw/sns.reg" "$TMP/sns.reg"
+if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "discarded sensor registry"; fi
+mv "$TMP/sns.reg" "$raw/sns.reg"
 mv "$raw/keymaster.mdt" "$TMP/keymaster.mdt"
 if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "discarded Keymaster"; fi
 cmp "$TMP/keymaster.mdt" "$VF/keymaster.mdt"

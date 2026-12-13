@@ -81,16 +81,17 @@ PRODUCT_PACKAGES += \
     wificond
 
 PRODUCT_PACKAGES += \
-    pd-mapper \
-    qrtr-ns \
-    qrtr-cfg \
     qrtr-lookup \
     rmtfs \
     tqftpserv
 
+# Tulip uses the in-kernel QRTR name service and SDM636 domain table.
+ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+PRODUCT_PACKAGES += pd-mapper qrtr-ns qrtr-cfg
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/vendor/init.vendor.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.vendor.rc \
     $(LOCAL_PATH)/bin/start_remoteprocs.sh:$(TARGET_COPY_OUT_VENDOR)/bin/start_remoteprocs.sh
+endif
 
 # The mainline Tulip ath10k interface belongs to the Wi-Fi framework.
 # Do not wait indefinitely for wlan0 or cycle it during association.

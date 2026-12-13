@@ -17,12 +17,31 @@ on post-fs
     setrlimit 8 67108864 67108864
 
 on late-fs
-    # init.modules.rc loads the vendor modules synchronously at post-fs.
     mount_all /vendor/etc/fstab.tulip --late
-    exec - root -- /vendor/bin/start_remoteprocs.sh
 
 on post-fs-data
     setprop sys.use_memfd true
+    mkdir /data/vendor/tmp 0770 root root
+    start tqftpserv
+    # PAS auto-boots the ADSP. Only rmtfs starts MSS, after publishing its
+    # storage service. Do not block Android init waiting on the modem.
+    start rmtfs
+
+service tqftpserv /vendor/bin/tqftpserv
+    class core
+    user root
+    group system
+    disabled
+
+service rmtfs /vendor/bin/rmtfs -o /dev/block/platform/soc@0/c0c4000.mmc/by-name -P -r -s
+    class core
+    user root
+    group system
+    disabled
+    shutdown critical
+
+on shutdown
+    stop rmtfs
 
 on zygote-start
     mkdir /data/vendor/wifi 0770 wifi wifi

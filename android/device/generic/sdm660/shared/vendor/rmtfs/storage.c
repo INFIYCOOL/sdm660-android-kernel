@@ -13,8 +13,6 @@
 
 #define BY_PARTLABEL_PATH "/dev/disk/by-partlabel"
 
-#define MIN(x, y) ((x) < (y) ? (x) : (y))
-
 struct partition {
 	const char *path;
 	const char *actual;
@@ -167,11 +165,11 @@ struct rmtfd *storage_get(unsigned node, int caller_id)
 {
 	struct rmtfd *rmtfd;
 
-	if (caller_id >= MAX_CALLERS)
+	if (caller_id < 0 || caller_id >= MAX_CALLERS)
 		return NULL;
 
 	rmtfd = &rmtfds[caller_id];
-	if (rmtfd->node != node)
+	if (!rmtfd->partition || rmtfd->node != node)
 		return NULL;
 
 	return rmtfd;
@@ -197,16 +195,22 @@ void storage_exit(void)
 
 ssize_t storage_pread(const struct rmtfd *rmtfd, void *buf, size_t nbyte, off_t offset)
 {
-	ssize_t n;
+	size_t n = 0;
 
+	if (offset < 0) {
+		errno = EINVAL;
+		return -1;
+	}
 	if (!storage_read_only) {
-		n = pread(rmtfd->fd, buf, nbyte, offset);
-	} else {
-		n = MIN((ssize_t)nbyte, (ssize_t)rmtfd->shadow_len - offset);
-		if (n > 0)
-			memcpy(buf, (char*)rmtfd->shadow_buf + offset, n);
-		else
-			n = 0;
+		ssize_t got = pread(rmtfd->fd, buf, nbyte, offset);
+		if (got < 0)
+			return -1;
+		n = got;
+	} else if ((uint64_t)offset < rmtfd->shadow_len) {
+		n = rmtfd->shadow_len - offset;
+		if (n > nbyte)
+			n = nbyte;
+		memcpy(buf, (char*)rmtfd->shadow_buf + offset, n);
 	}
 
 	if (n < nbyte)
@@ -217,24 +221,24 @@ ssize_t storage_pread(const struct rmtfd *rmtfd, void *buf, size_t nbyte, off_t 
 
 ssize_t storage_pwrite(struct rmtfd *rmtfd, const void *buf, size_t nbyte, off_t offset)
 {
-	size_t new_len = offset + nbyte;
+	size_t new_len;
 	void *new_buf;
 
 	if (!storage_read_only)
 		return pwrite(rmtfd->fd, buf, nbyte, offset);
 
-	if (new_len >= STORAGE_MAX_SIZE) {
-		fprintf(stderr, "write to %zd bytes exceededs max size\n", new_len);
-		errno = -EINVAL;
+	if (offset < 0 || offset > STORAGE_MAX_SIZE || nbyte > STORAGE_MAX_SIZE - (size_t)offset) {
+		errno = EINVAL;
 		return -1;
 	}
+	new_len = offset + nbyte;
 
 	if (new_len > rmtfd->shadow_len) {
 		new_buf = realloc(rmtfd->shadow_buf, new_len);
-		if (!new_buf) {
-			errno = -ENOMEM;
+		if (!new_buf)
 			return -1;
-		}
+		if ((size_t)offset > rmtfd->shadow_len)
+			memset((char *)new_buf + rmtfd->shadow_len, 0, offset - rmtfd->shadow_len);
 
 		rmtfd->shadow_buf = new_buf;
 		rmtfd->shadow_len = new_len;
@@ -255,8 +259,8 @@ int storage_sync(struct rmtfd *rmtfd)
 
 static int storage_populate_shadow_buf(struct rmtfd *rmtfd, const char *file)
 {
-	ssize_t len;
-	ssize_t n;
+	off_t len;
+	size_t copied = 0;
 	void *buf;
 	int ret;
 	int fd;
@@ -271,7 +275,11 @@ static int storage_populate_shadow_buf(struct rmtfd *rmtfd, const char *file)
 		goto err_close_fd;
 	}
 
-	lseek(fd, 0, SEEK_SET);
+	if (!len || len > STORAGE_MAX_SIZE) {
+		errno = EINVAL;
+		ret = -1;
+		goto err_close_fd;
+	}
 
 	buf = calloc(1, len);
 	if (!buf) {
@@ -279,14 +287,22 @@ static int storage_populate_shadow_buf(struct rmtfd *rmtfd, const char *file)
 		goto err_close_fd;
 	}
 
-	n = read(fd, buf, len);
-	if (n < 0) {
-		ret = -1;
-		goto err_close_fd;
+	while (copied < (size_t)len) {
+		ssize_t n = pread(fd, (char *)buf + copied, len - copied, copied);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			if (!n)
+				errno = EIO;
+			free(buf);
+			ret = -1;
+			goto err_close_fd;
+		}
+		copied += n;
 	}
 
 	rmtfd->shadow_buf = buf;
-	rmtfd->shadow_len = n;
+	rmtfd->shadow_len = copied;
 
 	ret = 0;
 
