@@ -6,8 +6,10 @@ features=encrypt,extra_attr,project_quota,quota,verity
 work=$(mktemp -d "$dir/.f2fs.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 truncate -s 96M "$work/userdata.img" "$work/cache.img"
-mkfs.f2fs -f -O "$features,casefold" -C utf8 "$work/userdata.img"
-mkfs.f2fs -f -O "$features" "$work/cache.img"
+# f2fs-tools 1.16 builds a quota tree indexed at zero. Set the owner
+# explicitly so an unprivileged CI runner cannot put its own UID there.
+mkfs.f2fs -f -R 0:0 -O "$features,casefold" -C utf8 "$work/userdata.img"
+mkfs.f2fs -f -R 0:0 -O "$features" "$work/cache.img"
 python3 -I -B - "$work" "$dir" <<'PY'
 from pathlib import Path
 import os, struct, sys
