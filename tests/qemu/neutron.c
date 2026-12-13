@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "../tulip-early-log/firmware.h"
+#include "../../compat/tulip/qseecom-abi.h"
 
 /* The in-kernel name service answers even without a physical modem. */
 bool test_tulip_qrtr(void)
@@ -111,7 +112,33 @@ out:
 	return ok;
 }
 
-bool test_system_heap(void)
+/* Exercise the numeric request conversion with a real DMA-BUF mapping.
+ * No physical addresses, vendor app commands or secure calls are involved. */
+static bool check_qsee_window(int fd, void *page, unsigned long length)
+{
+	unsigned long base = (unsigned long)page;
+	struct tulip_qsee_offsets offsets;
+	struct tulip_qsee_window window;
+	union tulip_qsee_request in = { .mem64 = {
+		.fd = fd, .base = base, .length = length,
+	} };
+	struct stat st;
+
+	if (fstat(fd, &st) || st.st_size != (off_t)length ||
+	    tulip_qsee_window_init(&window, TULIP_QSEE_MEM64, &in, st.st_size))
+		return false;
+	in.cmd64 = (struct tulip_qsee_cmd64){
+		.request = base + 64, .request_len = 128,
+		.response = base + length - 64, .response_len = 64,
+	};
+	if (tulip_qsee_command(&offsets, &window, TULIP_QSEE_CMD64, &in) ||
+	    offsets.request != 64 || offsets.response != length - 64)
+		return false;
+	in.cmd64.response_len++;
+	return tulip_qsee_command(&offsets, &window, TULIP_QSEE_CMD64, &in) == -EINVAL;
+}
+
+bool test_system_heap(bool check_window)
 {
 	struct dma_heap_allocation_data alloc = { .len = 4096, .fd_flags = O_RDWR | O_CLOEXEC };
 	struct dma_buf_sync sync = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW };
@@ -129,6 +156,8 @@ bool test_system_heap(void)
 			memset(page, 0x5a, alloc.len);
 			sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW;
 			ok = !ioctl(alloc.fd, DMA_BUF_IOCTL_SYNC, &sync);
+			if (ok && check_window)
+				ok = check_qsee_window(alloc.fd, page, alloc.len);
 		}
 		munmap(page, alloc.len);
 	}

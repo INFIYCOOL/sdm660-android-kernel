@@ -90,6 +90,7 @@ grep -F 'PASS: Tulip QRTR upload handles retries, gaps and atomic shorter replac
 grep -F 'PASS: Tulip RMTFS QMI sector round trip kept backing storage read-only' "$out/console.log"
 grep -F 'PASS: Tulip system UID reads both Keymaster filenames on read-only VFAT' "$out/console.log"
 grep -F 'PASS: system DMA heap allocation, mapping and CPU synchronization' "$out/console.log"
+grep -F 'PASS: Tulip QSEECom ABI translates and bounds-checks an ARM64 DMA-BUF window' "$out/console.log"
 grep -F 'PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"

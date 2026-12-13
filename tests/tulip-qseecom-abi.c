@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Compare against the unmodified, pinned Xiaomi 4.19 UAPI, never a live TEE. */
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "qseecom.h"
+#include "../compat/tulip/qseecom-abi.h"
+
+#if UINTPTR_MAX == UINT32_MAX
+#define ABI(name) name##32
+#else
+#define ABI(name) name##64
+#endif
+
+#define SAME(a, b) _Static_assert((a) == (b), #a " differs from " #b)
+#define FIELD(a, b, c, d) SAME(offsetof(struct a, b), offsetof(struct c, d))
+SAME(ABI(TULIP_QSEE_LISTENER), QSEECOM_IOCTL_REGISTER_LISTENER_REQ);
+SAME(ABI(TULIP_QSEE_CMD), QSEECOM_IOCTL_SEND_CMD_REQ);
+SAME(ABI(TULIP_QSEE_MEM), QSEECOM_IOCTL_SET_MEM_PARAM_REQ);
+SAME(TULIP_QSEE_VERSION, QSEECOM_IOCTL_GET_QSEOS_VERSION_REQ);
+SAME(TULIP_QSEE_LOAD, QSEECOM_IOCTL_LOAD_APP_REQ);
+SAME(TULIP_QSEE_QUERY, QSEECOM_IOCTL_APP_LOADED_QUERY_REQ);
+FIELD(ABI(tulip_qsee_listener), base, qseecom_register_listener_req, virt_sb_base);
+FIELD(ABI(tulip_qsee_listener), length, qseecom_register_listener_req, sb_size);
+FIELD(ABI(tulip_qsee_mem), base, qseecom_set_sb_mem_param_req, virt_sb_base);
+FIELD(ABI(tulip_qsee_mem), length, qseecom_set_sb_mem_param_req, sb_len);
+FIELD(ABI(tulip_qsee_cmd), request_len, qseecom_send_cmd_req, cmd_req_len);
+FIELD(ABI(tulip_qsee_cmd), response, qseecom_send_cmd_req, resp_buf);
+FIELD(ABI(tulip_qsee_cmd), response_len, qseecom_send_cmd_req, resp_len);
+FIELD(tulip_qsee_load, elf_class, qseecom_load_img_req, app_arch);
+FIELD(tulip_qsee_load, id, qseecom_load_img_req, app_id);
+FIELD(tulip_qsee_query, elf_class, qseecom_qseos_app_load_query, app_arch);
+
+int main(void)
+{
+	struct tulip_qsee_window w = {0};
+	union tulip_qsee_request in = {0};
+	struct tulip_qsee_offsets out;
+	uintptr_t base = UINTPTR_MAX - 8192;
+	struct ABI(tulip_qsee_mem) mem = { .fd = 3, .base = base, .length = 4096 };
+
+	in.ABI(mem) = mem;
+	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4095) == -EINVAL);
+	assert(!tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4096));
+	assert(w.bits == sizeof(void *) * 8 && w.base == base && w.fd == 3);
+	in.ABI(mem).base = UINTPTR_MAX - 12;
+	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4096) == -EINVAL);
+	assert(w.base == base);
+	in.ABI(cmd) = (struct ABI(tulip_qsee_cmd)){
+		.request = base, .request_len = 64,
+		.response = base + 64, .response_len = 4032,
+	};
+	assert(!tulip_qsee_command(&out, &w, ABI(TULIP_QSEE_CMD), &in));
+	assert(out.request == 0 && out.response == 64 && out.response_len == 4032);
+	assert(tulip_qsee_command(&out, &w, w.bits == 32 ? TULIP_QSEE_CMD64 : TULIP_QSEE_CMD32,
+				  &in) == -ENOTTY);
+	in.ABI(cmd).response++;
+	assert(tulip_qsee_command(&out, &w, ABI(TULIP_QSEE_CMD), &in) == -EINVAL);
+	in.ABI(cmd).response = base - 1;
+	assert(tulip_qsee_command(&out, &w, ABI(TULIP_QSEE_CMD), &in) == -EINVAL);
+	in.ABI(cmd).response = base + 64;
+	in.ABI(cmd).request_len = UINT32_MAX;
+	assert(tulip_qsee_command(&out, &w, ABI(TULIP_QSEE_CMD), &in) == -EINVAL);
+	in.ABI(listener) = (struct ABI(tulip_qsee_listener)){
+		.id = 7, .fd = 4, .base = base, .length = 4096,
+	};
+	assert(!tulip_qsee_window_init(&w, ABI(TULIP_QSEE_LISTENER), &in, 4096));
+	assert(w.listener == 7 && w.fd == 4);
+	assert(tulip_qsee_command(&out, &w, ABI(TULIP_QSEE_CMD), &in) == -EINVAL);
+	printf("PASS Xiaomi 4.19 QSEECom %zu-bit layout and bounded shared buffers\n",
+	       sizeof(void *) * 8);
+	return 0;
+}

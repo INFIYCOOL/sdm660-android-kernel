@@ -55,7 +55,7 @@ bool test_qrtr_transfer(void);
 bool test_qrtr_upload(void);
 bool test_qrtr_storage(void);
 bool test_firmware_mount(void);
-bool test_system_heap(void);
+bool test_system_heap(bool check_window);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
@@ -392,7 +392,8 @@ int main(void)
 	check(test_qrtr_upload(), "Tulip QRTR upload handles retries, gaps and atomic shorter replacement");
 	check(test_qrtr_storage(), "Tulip RMTFS QMI sector round trip kept backing storage read-only");
 	check(test_firmware_mount(), "Tulip system UID reads both Keymaster filenames on read-only VFAT");
-	check(test_system_heap(), "system DMA heap allocation, mapping and CPU synchronization");
+	check(test_system_heap(false), "system DMA heap allocation, mapping and CPU synchronization");
+	check(test_system_heap(true), "Tulip QSEECom ABI translates and bounds-checks an ARM64 DMA-BUF window");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),
 	      "Tulip platform path matches Qualcomm vendor");
