@@ -1,0 +1,7 @@
+rmnet
+arm_smccc_trng
+qcom_smgr_accel
+qcom_smgr_gyro
+qcom_smgr_mag
+qcom_smgr_prox
+qcom_smgr_pressure
