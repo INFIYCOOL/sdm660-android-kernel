@@ -13,20 +13,31 @@ bash scripts/capture-tulip-early.sh
 With Tulip in fastboot and a bootloader supporting temporary boot, use another terminal from the same directory.
 
 ```sh
-fastboot boot handoff/tulip-7.3.8/4b94c34/boot-tulip-qcom-casefold.img
+fastboot boot handoff/tulip-7.3.8/b863606/boot-tulip-qcom-firmware.img
 ```
 
 The diagnostic launcher waits up to 10 seconds for `a800000.usb` and up to 12 seconds for configuration, then emits eight one-second markers after a successful bind. Look for `tulip-initlog: handing PID 1 to Android /init`. The reader matches `1d6b:0104` with serial `tulip-initlog` and product `Tulip Android early log`. It appends reconnects to the same `out/tulip-adb/early-*.log`. Stop it with Ctrl+C after the failure or reboot. Check the saved byte count. An empty file means the PC received no serial bytes. Record whether the reader ever printed `Connected`.
 
 The Qualcomm test requires the observed Tulip eMMC layout. It marks mmcblk0 read-only in memory until reboot. If the log says `halted before Android init`, the guard could not verify that state. Restart the phone with the power button. Otherwise check for `native eMMC path verified`, successful parsing of `init.qcom.rc` and `init.target.rc`, and any errors from `mount_all`, `qseecomd`, vold or Keymaster. Read-only errors on writable partitions are expected in this test.
 
-For the casefold build, look for `kernel+dtb sha256 prefix 5f34af44bbff4516`. Record the two F2FS feature masks, `copies_equal`, `saved_errors`, three `read-only probe=` results and the pre-init device summary. A successful probe verifies a temporary read-only mount. No encrypted files are opened. A skipped probe with errno 22 indicates unexpected metadata, including possible disagreement between the two copies. Preserve the log and avoid repair or formatting with this diagnostic.
+The latest image adds a `tulip-initlog: firmware-v1` line before the Android handoff. It checks five fixed filenames on the read-only modem VFAT volume. Save this line, including the errno. A value of 1 indicates a nonempty regular MDT file, 0 means absent and -1 means unverified. This checks metadata only. Trusted app loading still needs separate evidence.
+
+For both the casefold and firmware builds, look for `kernel+dtb sha256 prefix 5f34af44bbff4516`. Record the two F2FS feature masks, `copies_equal`, `saved_errors`, three `read-only probe=` results and the pre-init device summary. A successful probe verifies a temporary read-only mount. No encrypted files are opened. A skipped probe with errno 22 indicates unexpected metadata, including possible disagreement between the two copies. Preserve the log and avoid repair or formatting with this diagnostic.
 
 This stream carries kernel console messages, including Android init messages sent to kmsg. Early messages can overflow the USB console buffer. Android USB reconfiguration or a reboot can end the stream. The diagnostic gadget can also prevent Android from starting ADB. Review logs for identifiers before sharing.
 
-The launcher prints `kernel+dtb sha256 prefix` for comparison with the [image notes](../handoff/tulip-7.3.8/4b94c34/README.md). This identifies the compressed kernel plus the appended Shenchao DTB. The checksum of the complete boot image includes the ramdisk as well. The `android_usb reports CONFIGURED` marker indicates a host configured the serial gadget. It says nothing about Android ADB authorization.
+The launcher prints `kernel+dtb sha256 prefix` for comparison with the [image notes](../handoff/tulip-7.3.8/b863606/README.md). This identifies the compressed kernel plus the appended Shenchao DTB. The checksum of the complete boot image includes the ramdisk as well. The `android_usb reports CONFIGURED` marker indicates a host configured the serial gadget. It says nothing about Android ADB authorization.
 
 ### Rebuild and test
+
+To reproduce the current diagnostic from the pinned 4b94c34 image, use the ARM64 cross compiler and bsdtar. This replaces only the earlier launcher. Use a fresh output path.
+
+```sh
+mkdir -p out
+python3 -I -B scripts/make-tulip-early-log.py --refresh-casefold out/boot-tulip-qcom-firmware.img
+```
+
+### Build from the kernel artifact and SDK
 
 Use the extracted Neutron artifact from [run 49075197195](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) and the AOSP API 36 r02 ARM64 ramdisk. The builder needs bsdtar, lz4, kmod, zstd and a static ARM64 cross compiler. Use `--cc` to select the compiler. Choose a fresh output path.
 

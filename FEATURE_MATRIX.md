@@ -2,7 +2,7 @@
 | Feature | Mainline status | Notes |
 |---|---|---|
 | Boot + USB gadget | partial | The 28632a1 handset log reached Android second-stage init with USB configured. QEMU mounted ADB, MTP and PTP FunctionFS endpoints. Real transfers and framework startup remain unverified. |
-| Android storage and keys | partial | The handset mounted five logical volumes and metadata. [Keymaster and Gatekeeper abort](docs/TULIP_SECURITY.md). QEMU passed encrypted Unicode lookup, key eviction, restoration and read-only F2FS probes with a saved error flag. Userdata, cache and persist still need device evidence. |
+| Android storage and keys | partial | The handset mounted five logical volumes and metadata. [Keymaster and Gatekeeper abort](docs/TULIP_SECURITY.md). QEMU passed encrypted Unicode lookup, key eviction, restoration and read-only F2FS probes with a saved error flag. The [firmware diagnostic](handoff/tulip-7.3.8/b863606/README.md) checks five trusted app filenames. Userdata, cache and persist still need device evidence. |
 | Hardware entropy | blocked | The phone loaded both RNG drivers. The Qualcomm driver reported no TRNG support and Android's hardware read returned ENODEV. |
 | Display (Shenchao E7T) | partial | DSI bound and `msmdrmfb` registered; visible output is not confirmed. Patch 0009 enables the PM660L backlight driver's string detection after overvoltage faults, as in the [Tulip vendor PMIC configuration](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/xiaomi/longcheer/common/longcheer-pm660.dtsi). Fault recovery is not hardware-tested. |
 | Touchscreen | partial | NT36672A registered as input4 on the 5fc236c handset boot. Touch events remain unverified. [4.19 cross-check](docs/REFERENCE_4_19.md) |
@@ -13,7 +13,7 @@
 | Wi-Fi | untested | The guest registered cfg80211 without regulatory database errors. Tulip includes signed wireless-regdb 2026.09.03. WCN3990 conversion passed a 25-entry comparison. Board selection, MAC persistence and association need hardware evidence. [Firmware](docs/FIRMWARE.md) |
 | Bluetooth | untested | QEMU registered Bluetooth. Staging pairs WCN3990 patch and NVM by ROM version. A phone connection remains untested. |
 | Audio (speaker/headphones/mic) | untested | QEMU registered ALSA. Staging includes TAS2557 DSP firmware if available. No physical playback or recording test. |
-| Modem voice/SMS | untested | Host fixtures verified MSS selection, shared-memory ranges and RAM-only modem storage writes. QEMU exercised local QRTR transfers. Actual MSS startup, calls and SMS remain open. |
+| Modem voice/SMS | untested | Host fixtures verified MSS selection, shared-memory ranges and RAM-only modem storage writes. QEMU exercised bidirectional QRTR file transfers and a synthetic modem-storage QMI sector round trip. Actual MSS startup, calls and SMS remain open. |
 | Modem data (IPA) | untested | Patches 0013 and 0014 add IPA v2.6L and enable BAM. The Tulip vendor list includes IPA and RMNET. QMI registration and mobile data are unverified. [Driver provenance](docs/UPSTREAM_7.3.md) |
 | GPS | untested | |
 | Sensors | partial | [QEMU](handoff/tulip-7.3.8/be09c0d/qemu-results.txt) registered the sensor manager, five IIO drivers, registry and PD mapper. Staging handles the board registry. Physical discovery, Android sensor HAL integration and samples remain open. |
