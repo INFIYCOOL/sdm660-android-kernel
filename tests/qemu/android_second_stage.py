@@ -273,7 +273,8 @@ def main():
                 ("androidboot.boot_devices=", "androidboot.boot_part_uuid=", "androidboot.console="))]
             if "androidboot.hardware=tulip" not in android_args or any(a.startswith("androidboot.super_partition=") for a in android_args):
                 raise ValueError("Expected the Tulip product's physical ramdisk, not the emulator control")
-            vendor_checks += [("/etc/fstab.tulip",), ("/etc/init/init.tulip.rc",)]
+            vendor_checks += [("/etc/fstab.tulip",), ("/etc/init/hw/init.tulip.rc",),
+                              ("/etc/init/hw/init.tulip.usb.rc",)]
         else:
             boot_uuid, areas = sdk_layout(args.disk_img)
         print(f"Boot disk selected by PARTUUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)

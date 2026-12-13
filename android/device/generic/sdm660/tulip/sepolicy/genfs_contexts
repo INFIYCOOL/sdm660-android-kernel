@@ -2,3 +2,7 @@
 genfscon sysfs /devices/platform/85e00000.memory/rmtfs u:object_r:sysfs_rmtfs:s0
 genfscon sysfs /devices/platform/soc@0/15700000.remoteproc u:object_r:sysfs_remoteproc:s0
 genfscon sysfs /devices/platform/soc@0/5000000.gpu u:object_r:sysfs_gpu:s0
+# The F2FS checker queries the partition number. Limit its metadata access
+# to the two Tulip partition attributes reported by the handset.
+genfscon sysfs /devices/platform/soc@0/c0c4000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0p60/partition u:object_r:vendor_sysfs_tulip_partition:s0
+genfscon sysfs /devices/platform/soc@0/c0c4000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0p64/partition u:object_r:vendor_sysfs_tulip_partition:s0

@@ -208,8 +208,13 @@ def check_payload(prebuilts, panel, vendor, ramdisk):
 
     check_module_index(vendor_file, vendor_names, "/vendor", dependencies)
     check_module_index(boot_file, early_names, "", dependencies)
-    if ext4_text(vendor, "/etc/init/init.modules.rc") != (DEVICE / "init.modules.rc").read_bytes():
-        raise ValueError("Vendor init.modules.rc differs from the checked load command")
+    for dest, src in (
+        ("init.modules.rc", DEVICE / "init.modules.rc"),
+        ("hw/init.tulip.rc", DEVICE / "init.tulip.rc"),
+        ("hw/init.tulip.usb.rc", DEVICE.parent / "shared/init.sdm660.usb.rc"),
+    ):
+        if ext4_text(vendor, "/etc/init/" + dest) != src.read_bytes():
+            raise ValueError(f"Vendor {dest} differs from the checked file")
     remaining = set(vendor_names)
     with tarfile.open(archive) as modules:
         for member in modules:

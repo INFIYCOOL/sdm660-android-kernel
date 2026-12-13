@@ -1,0 +1,11 @@
+# Opt-in vendor product input for the observed Tulip layout. Requires the matching
+# retrofit LP metadata on system. Do not use for the read-only serial diagnostic.
+system /system ext4 ro,barrier=1 wait,logical,first_stage_mount
+system_ext /system_ext ext4 ro,barrier=1 wait,logical,first_stage_mount
+product /product ext4 ro,barrier=1 wait,logical,first_stage_mount
+vendor /vendor ext4 ro,barrier=1 wait,logical,first_stage_mount
+odm /odm ext4 ro,barrier=1 wait,logical,first_stage_mount
+/dev/block/by-name/logdump /metadata ext4 noatime,nosuid,nodev,discard wait,first_stage_mount
+/dev/block/by-name/cache /cache f2fs noatime,nosuid,nodev,discard,background_gc=off,inline_xattr,fsync_mode=nobarrier wait
+/dev/block/by-name/userdata /data f2fs noatime,nosuid,nodev,discard,background_gc=off,inline_xattr,fsync_mode=nobarrier latemount,wait,fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized,quota
+/devices/platform/soc@0/c084000.mmc/mmc_host/mmc* auto auto defaults voldmanaged=sdcard1:auto

@@ -18,7 +18,7 @@ class Option(c.Structure):
     _fields_ = [('type', c.c_int), ('value', c.c_char_p)]
 
 
-def lookup(lib, handle, dtb, expected):
+def lookup(lib, handle, dtb, expected, native):
     tree = DT['tree'](dtb.read_bytes())
     _, bus, node = tree['/aliases']['mmc0'].decode().rstrip('\0').split('/')
     name, address = node.split('@')
@@ -26,7 +26,7 @@ def lookup(lib, handle, dtb, expected):
     for part, label in expected.items():
         # The partition number is immaterial to by-name labeling. Use a
         # synthetic number where the handset log didn't establish a mapping.
-        number = {'userdata': 64, 'cache': 60, 'persist': 53}.get(part, 999)
+        number = {'userdata': 64, 'cache': 60, 'persist': 53, 'ssd': 5, 'logdump': 55}.get(part, 999)
         dev = f'mmcblk0p{number}'
         links = (c.c_char_p * 4)(f'{ctrl}/by-name/{part}'.encode(),
                                 f'/dev/block/by-name/{part}'.encode(),
@@ -37,7 +37,7 @@ def lookup(lib, handle, dtb, expected):
             raise ValueError(f'lookup failed for {part}')
         actual = context.value.decode()
         lib.freecon(context)
-        want = label if dtb == DT['vendor_path'] else GENERIC
+        want = label if dtb == native else GENERIC
         if actual != want:
             raise ValueError(f'{ctrl} {part} returned {actual}, expected {want}')
     print(f'PASS {ctrl} ({len(expected)} names)')
@@ -60,6 +60,21 @@ def check(policy):
             expected[part] = label
     if not {'userdata', 'cache', 'persist', 'ssd', 'logdump'} <= expected.keys():
         raise ValueError('required eMMC rules are missing')
+    check_paths(lines, expected, DT['vendor_path'])
+
+    # AOSP product uses the original DT, separately from the qcom diagnostic.
+    device = ROOT / 'android/device/generic/sdm660'
+    rules = [line for board in ('shared', 'tulip')
+             for line in (device / board / 'sepolicy/file_contexts').read_text().splitlines()
+             if line.startswith('/dev/block/platform/soc@0/')]
+    check_paths(rules, {
+        'userdata': 'u:object_r:userdata_block_device:s0',
+        'cache': 'u:object_r:cache_block_device:s0',
+        'logdump': 'u:object_r:metadata_block_device:s0',
+    }, DT['stock_path'])
+
+
+def check_paths(lines, expected, native):
     # Use an isolated file backend. This neither reads nor loads system policy.
     lib = c.CDLL('libselinux.so.1')
     lib.selabel_open.argtypes = [c.c_uint, c.POINTER(Option), c.c_uint]
@@ -77,7 +92,7 @@ def check(policy):
             raise ValueError('could not initialize libselinux file lookup')
         try:
             for dtb in (DT['stock_path'], DT['vendor_path']):
-                lookup(lib, handle, dtb, expected)
+                lookup(lib, handle, dtb, expected, native)
         finally:
             lib.selabel_close(handle)
 

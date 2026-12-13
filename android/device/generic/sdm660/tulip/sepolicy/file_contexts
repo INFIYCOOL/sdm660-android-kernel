@@ -1,0 +1,4 @@
+# The mainline product DTB names the host mmc. Android resolves these
+# platform symlinks while selecting the label for the partition node.
+/dev/block/platform/soc@0/c0c4000\.mmc/by-name/cache        u:object_r:cache_block_device:s0
+/dev/block/platform/soc@0/c0c4000\.mmc/by-name/logdump      u:object_r:metadata_block_device:s0
