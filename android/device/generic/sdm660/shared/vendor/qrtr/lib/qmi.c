@@ -284,12 +284,11 @@ static int qmi_encode_string_elem(struct qmi_elem_info *ei_array,
 	uint32_t string_len = 0;
 	uint32_t string_len_sz = 0;
 
-	string_len = strlen(buf_src);
+	string_len = strnlen(buf_src, temp_ei->elem_len);
 	string_len_sz = temp_ei->elem_len <= 256 ?
 			sizeof(uint8_t) : sizeof(uint16_t);
-	if (string_len > temp_ei->elem_len) {
-		LOGW("%s: String to be encoded is longer - %d > %d\n",
-		     __func__, string_len, temp_ei->elem_len);
+	if (string_len == temp_ei->elem_len) {
+		LOGW("%s: Unterminated QMI string\n", __func__);
 		return -EINVAL;
 	}
 
@@ -358,7 +357,9 @@ static int qmi_encode(struct qmi_elem_info *ei_array, void *out_buf,
 		buf_src = (char*)in_c_struct + temp_ei->offset;
 		tlv_type = temp_ei->tlv_type;
 
-		if (temp_ei->array_type == NO_ARRAY) {
+		/* Strings carry their length in the TLV or nested string prefix.
+		 * Only counted arrays depend on a preceding QMI_DATA_LEN field. */
+		if (temp_ei->array_type == NO_ARRAY || temp_ei->data_type == QMI_STRING) {
 			data_len_value = 1;
 		} else if (temp_ei->array_type == STATIC_ARRAY) {
 			data_len_value = temp_ei->elem_len;
@@ -577,9 +578,8 @@ static int qmi_decode_string_elem(struct qmi_elem_info *ei_array,
 		decoded_bytes += rc;
 	}
 
-	if (string_len > temp_ei->elem_len) {
-		LOGW("%s: String len %d > Max Len %d\n",
-		     __func__, string_len, temp_ei->elem_len);
+	if (string_len >= temp_ei->elem_len) {
+		LOGW("%s: No room for QMI string terminator\n", __func__);
 		return -EINVAL;
 	} else if (string_len > tlv_len) {
 		LOGW("%s: String len %d > Input Buffer Len %d\n",
