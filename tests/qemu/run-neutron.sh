@@ -28,7 +28,7 @@ printf 'Tulip test sector' > "$work/rd/partitions/modemst1"
 truncate -s 512 "$work/rd/partitions/modemst1"
 aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
     "${qrtr[@]}" -I"$vendor/rmtfs" "$vendor/rmtfs/qmi_rmtfs.c" \
-    tests/qemu/{init,verity-fec,neutron,fscrypt,qrtr-transfer}.c
+    tests/qemu/{init,verity-fec,neutron,fscrypt,qrtr-transfer,snapshot}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
 # The reference loader reads long names from the modem's read-only VFAT mount.
 # Populate the guest image with plain text markers only.
@@ -93,6 +93,7 @@ grep -F 'PASS: system DMA heap allocation, mapping and CPU synchronization' "$ou
 grep -F 'PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
+grep -F 'PASS: Tulip encrypted tombstone and ANR writes on RAM snapshot preserve read-only userdata' "$out/console.log"
 grep -F 'PASS: Tulip cache F2FS 0x0499 fscrypt remount' "$out/console.log"
 grep -F 'PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount' "$out/console.log"
 grep -F 'PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts' "$out/console.log"

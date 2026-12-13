@@ -46,6 +46,7 @@ bool test_fscrypt(const char *type);
 bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
 bool test_tulip_storage(bool userdata);
+bool test_crash_snapshot(void);
 bool test_tulip_probes(void);
 bool test_saved_flags(void);
 bool test_tulip_sensors(void);
@@ -409,6 +410,7 @@ int main(void)
 	check(test_fscrypt("ext4"), "fscrypt v2 emmc_optimized on ext4");
 	check(test_fscrypt("f2fs"), "fscrypt v2 emmc_optimized on f2fs");
 #ifdef TULIP_NEUTRON
+	check(test_crash_snapshot(), "Tulip encrypted tombstone and ANR writes on RAM snapshot preserve read-only userdata");
 	check(test_tulip_storage(false), "Tulip cache F2FS 0x0499 fscrypt remount");
 	check(test_tulip_storage(true), "Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount");
 	check(test_tulip_probes(), "Tulip read-only probes mount and release ext4 and both F2FS layouts");

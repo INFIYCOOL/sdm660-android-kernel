@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Tulip recovery's v2+emmc_optimized policy on throwaway QEMU disks. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fscrypt.h>
 #ifdef TULIP_NEUTRON
+#include <grp.h>
+#include <sys/wait.h>
 #include <linux/fs.h>
 #include <linux/loop.h>
 #include "../tulip-early-log/storage.h"
@@ -196,6 +199,77 @@ out:
 }
 
 #ifdef TULIP_NEUTRON
+/* Exercise the filesystem operations used by Android 16 tombstoned as
+ * AID_TOMBSTONED, group system. This guest does not run Android policy. */
+static bool crash_file(const char *path)
+{
+	char name[64], data[16];
+	const char marker[] = "Tulip fixture";
+	int dir = open(path, O_DIRECTORY | O_RDONLY);
+	if (dir < 0)
+		return false;
+	int fd = openat(dir, ".", O_WRONLY | O_APPEND | O_TMPFILE | O_CLOEXEC, 0660);
+	if (fd < 0 || write(fd, marker, sizeof(marker)) != sizeof(marker) || fsync(fd))
+		return false;
+	snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
+	if (linkat(AT_FDCWD, name, dir, "fixture", AT_SYMLINK_FOLLOW))
+		return false;
+	close(fd);
+	fd = openat(dir, "fixture", O_RDONLY | O_NOFOLLOW);
+	bool ok = fd >= 0 && read(fd, data, sizeof(data)) == sizeof(marker) &&
+		  !memcmp(data, marker, sizeof(marker));
+	if (fd >= 0)
+		close(fd);
+	close(dir);
+	return ok;
+}
+
+bool exercise_crash_storage(const char *disk)
+{
+	struct fscrypt_policy_v2 policy = {
+		.version = FSCRYPT_POLICY_V2,
+		.contents_encryption_mode = FSCRYPT_MODE_AES_256_XTS,
+		.filenames_encryption_mode = FSCRYPT_MODE_AES_256_CTS,
+		.flags = FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32 | FSCRYPT_POLICY_FLAGS_PAD_16,
+	};
+	const char *dirs[] = { "/tmp/anr", "/tmp/tombstones" };
+	bool ok = false;
+	int status;
+	if (mount(disk, "/tmp", "f2fs", MS_NODEV | MS_NOSUID | MS_NOATIME,
+		  "background_gc=off,inline_xattr,fsync_mode=nobarrier"))
+		return false;
+	int root = open("/tmp", O_RDONLY | O_DIRECTORY);
+	if (root < 0 || !add_test_key(root, &policy))
+		goto out;
+	for (unsigned int i = 0; i < 2; i++) {
+		if (mkdir(dirs[i], 0775))
+			goto out;
+		int dir = open(dirs[i], O_RDONLY | O_DIRECTORY);
+		if (dir < 0)
+			goto out;
+		bool ready = !ioctl(dir, FS_IOC_SET_ENCRYPTION_POLICY, &policy) &&
+			     !fchown(dir, 1000, 1000) && !fchmod(dir, 0775);
+		close(dir);
+		if (!ready)
+			goto out;
+	}
+	pid_t child = fork();
+	if (!child) {
+		if (setgroups(0, NULL) || setgid(1000) || setuid(1058) ||
+		    !crash_file(dirs[0]) || !crash_file(dirs[1])) {
+			perror("tombstoned filesystem operations");
+			_exit(1);
+		}
+		_exit(0);
+	}
+	ok = child > 0 && waitpid(child, &status, 0) == child &&
+	     WIFEXITED(status) && WEXITSTATUS(status) == 0;
+out:
+	if (root >= 0)
+		close(root);
+	return !umount("/tmp") && ok;
+}
+
 static bool loop_policy(const char *type, const char *path, unsigned features)
 {
 	/* Keep the same mount and encryption checks on kernels without virtio. */
