@@ -14,7 +14,7 @@ class Inventory(unittest.TestCase):
         (ROOT / 'out').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / 'out') as tmp:
             root = Path(tmp)
-            for directory in ('etc/init/hw', 'bin/hw', 'lib64'):
+            for directory in ('etc/init/hw', 'bin/hw', 'lib64/hw'):
                 (root / directory).mkdir(parents=True)
             (root / 'etc/init/hw/init.target.rc').write_text(
                 'service keymaster-3-0 /vendor/bin/hw/fixture --flag\n'
@@ -29,10 +29,24 @@ class Inventory(unittest.TestCase):
                            input=b'extern const char *node(void); const char *use(void){return node();}')
             report = inventory(root)
             self.assertEqual(report['missing_vendor_paths'], ['bin/qseecomd'])
+            self.assertEqual(report['missing_service_families'], ['gatekeeper'])
             self.assertEqual(len(report['services']), 2)
             info = report['files']['lib64/libfixture.so']
             self.assertEqual(info['device_strings'], ['/dev/qseecom'])
             self.assertEqual(info['bits'], 64)
+            impl = root / 'lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so'
+            subprocess.run([*compiler, '-o', impl], check=True, input=b'''
+                extern int ion_open(void);
+                extern int QSEECom_start_app(void);
+                const char *firmware = "keymaster64";
+                int init(void) {return ion_open() + QSEECom_start_app();}
+            ''')
+            (root / 'etc/init/other.rc').write_text('service gatekeeper-1-0 /vendor/bin/hw/fixture\n')
+            report = inventory(root)
+            self.assertEqual(report['missing_service_families'], [])
+            info = report['files'][str(impl.relative_to(root))]
+            self.assertEqual(info['interface_imports'], ['QSEECom_start_app', 'ion_open'])
+            self.assertEqual(info['firmware_strings'], ['keymaster64'])
             lib.unlink()
             lib.symlink_to('../../outside')
             with self.assertRaisesRegex(ValueError, 'outside vendor tree'):

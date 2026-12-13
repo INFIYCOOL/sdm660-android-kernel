@@ -54,14 +54,14 @@ copy_set() {
 }
 copy_set '' mba.mbn
 if [[ $dev == tulip ]]; then
-  for pattern in modem.mdt adsp.mdt venus.mdt cmnlib.mdt cmnlib64.mdt keymaster.mdt gatekeeper.mdt \
+  for pattern in modem.mdt adsp.mdt venus.mdt cmnlib.mdt cmnlib64.mdt keymaster.mdt keymaster64.mdt gatekeeper.mdt \
                  tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin sns.reg sns.reg-xiaomi,tulip \
                  'crbtfw*.tlv' 'crnv*.bin'; do
     stock_matches "$pattern"
   done > "$work/tulip-inputs"
   python3 -I -B "$(dirname "$0")/tulip-firmware-sets.py" "$work/tulip-inputs" "$out" "$work/missing"
   missing=$((missing + $(<"$work/missing")))
-  for name in keymaster.mdt gatekeeper.mdt cmnlib.mdt cmnlib64.mdt tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin; do
+  for name in keymaster.mdt keymaster64.mdt gatekeeper.mdt cmnlib.mdt cmnlib64.mdt tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin; do
     if [[ -f "$target/vendor-firmware/$name" && ! -f "$out/$name" ]]; then
       echo "Incomplete Tulip input would discard $name" >&2
       exit 1

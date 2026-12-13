@@ -127,7 +127,8 @@ def stage(paths, out):
     else:
         print('MISSING  WCN3990 Bluetooth firmware')
         missing += 1
-    for name in ('modem', 'adsp', 'venus', 'cmnlib', 'cmnlib64', 'keymaster', 'gatekeeper'):
+    apps = ('keymaster', 'keymaster64', 'gatekeeper')
+    for name in ('modem', 'adsp', 'venus', 'cmnlib', 'cmnlib64', *apps):
         secure = name not in ('modem', 'adsp', 'venus')
         header = sources.get(name + '.mdt')
         if not header:
@@ -138,7 +139,9 @@ def stage(paths, out):
         bits, files = segments(header, secure)
         if name in ('cmnlib', 'cmnlib64') and bits != (2 if name == 'cmnlib64' else 1):
             raise ValueError(f'{name}: unexpected library ELF class')
-        if name in ('keymaster', 'gatekeeper'):
+        if name in apps:
+            # The reference Keymaster loader knows both filenames. Determine
+            # library compatibility from the ELF class, not the filename.
             library = 'cmnlib64' if bits == 2 else 'cmnlib'
             if library + '.mdt' not in sources:
                 raise ValueError(f'{name}: missing matching {library}.mdt')
