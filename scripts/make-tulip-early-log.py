@@ -45,11 +45,17 @@ def retrofit_image(kernel_dir, sdk, dest):
         return base.read_bytes()
 
 
-def build(compiler, dest, qcom_vendor, original):
+def build(compiler, dest, qcom_vendor, original, refresh=False):
     cmdline, kernel, rd = payload(original)
-    cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
     sources = [repo / 'tests/tulip-early-log/init.c']
-    if qcom_vendor:
+    if refresh:
+        # Replace only the previous launcher. Never wrap it a second time.
+        if digest(original) != 'd18fb2f76e48896256eaf80dc39644148cecace4e996ca43e13cbd603db321bc':
+            raise ValueError('Expected the original 4b94c34 read-only casefold diagnostic')
+        sources.append('-DTULIP_QCOM')
+    else:
+        cmdline = cmdline.replace('console=tty0', 'console=ttyGS0 console=tty0', 1)
+    if qcom_vendor and not refresh:
         # Select the ramdisk fstab before switch_root and vendor's qcom files afterwards.
         cmdline = cmdline.replace('androidboot.hardware=tulip',
                                   'androidboot.hardware=qcom androidboot.fstab_suffix=tulip')
@@ -67,7 +73,8 @@ def build(compiler, dest, qcom_vendor, original):
         (work / 'base.cpio').write_bytes(gzip.decompress(rd))
         # Let libarchive copy special device nodes without extracting them on the PC.
         create = ['bsdtar', '--format=newc', '--uid', '0', '--gid', '0', '-cf']
-        subprocess.run([*create, 'android.cpio', '-s', ',^init$,init.aosp,', '@base.cpio'],
+        edit = ['--exclude=init'] if refresh else ['-s', ',^init$,init.aosp,']
+        subprocess.run([*create, 'android.cpio', *edit, '@base.cpio'],
                        cwd=work, check=True)
         subprocess.run([*create, 'log.cpio', '@android.cpio', 'init'], cwd=work, check=True)
         packed = gzip.compress((work / 'log.cpio').read_bytes(), mtime=0)
@@ -80,7 +87,8 @@ def build(compiler, dest, qcom_vendor, original):
             raise ValueError('Boot image payload mismatch')
 
         expected = [(b'init.aosp' if name == b'init' else name, mode, digest(content))
-                    for name, mode, content in boot['ramdisk_entries'](rd)]
+                    for name, mode, content in boot['ramdisk_entries'](rd)
+                    if not (refresh and name == b'init')]
         expected.append((b'init', launcher.stat().st_mode, digest(launcher.read_bytes())))
         contents = [(name, mode, digest(content))
                     for name, mode, content in boot['ramdisk_entries'](actual)]
@@ -99,6 +107,8 @@ if __name__ == '__main__':
     parser.add_argument('--cc', default='aarch64-linux-gnu-gcc')
     parser.add_argument('--kernel-dir', type=Path, help='Verified Neutron artifact directory')
     parser.add_argument('--sdk-ramdisk', type=Path, help='AOSP API 36 r02 ARM64 ramdisk')
+    parser.add_argument('--refresh-casefold', action='store_true',
+                        help='Replace only the launcher in the pinned 4b94c34 diagnostic')
     parser.add_argument('--qcom-vendor', action='store_true',
                         help='Use Qualcomm vendor init with read-only eMMC and the legacy SDHCI path')
     args = parser.parse_args()
@@ -108,7 +118,12 @@ if __name__ == '__main__':
         compiler = shutil.which(args.cc)
         if not compiler:
             raise ValueError('Missing ARM64 cross compiler')
-        original = retrofit_image(args.kernel_dir, args.sdk_ramdisk, args.image)
-        build(str(Path(compiler).absolute()), args.image, args.qcom_vendor, original)
+        if args.refresh_casefold:
+            if args.kernel_dir or args.qcom_vendor:
+                parser.error('--refresh-casefold uses a fixed kernel, ramdisk and Qualcomm vendor mode')
+            original = (source.parent.parent / '4b94c34/boot-tulip-qcom-casefold.img').read_bytes()
+        else:
+            original = retrofit_image(args.kernel_dir, args.sdk_ramdisk, args.image)
+        build(str(Path(compiler).absolute()), args.image, args.qcom_vendor, original, args.refresh_casefold)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

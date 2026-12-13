@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern int launcher(int argc, char **argv);
@@ -20,6 +21,22 @@ static const char *opened;
 
 #ifdef TULIP_QCOM
 static int protected_disk, reported, probes, cleanups, logged, saved;
+static int modem, firmware_log;
+int __wrap_openat(int dir, const char *path, int flags, ...) {
+    assert(modem && dir == 100 && !strcmp(path, "image"));
+    assert(flags == (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    return 100;
+}
+int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags) {
+    assert(modem && dir == 100 && flags == AT_SYMLINK_NOFOLLOW);
+    if (!strcmp(name, "keymaster64.mdt")) {
+        st->st_mode = S_IFREG;
+        st->st_size = 1;
+        return 0;
+    }
+    errno = ENOENT;
+    return -1;
+}
 int __wrap_access(const char *path, int flag) {
     assert(protected_disk && flag == F_OK);
     assert(!strcmp(path, "/dev/qseecom") || !strcmp(path, "/dev/ion") ||
@@ -30,7 +47,7 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
     assert(fd == 100 && request == BLKROGET && protected_disk);
     va_list ap;
     va_start(ap, request);
-    *va_arg(ap, int *) = mode != 15;
+    *va_arg(ap, int *) = mode != 15 && !(mode == 23 && !strcmp(opened, "/dev/mmcblk0p2"));
     va_end(ap);
     return 0;
 }
@@ -61,7 +78,8 @@ ssize_t __wrap_readlink(const char *path, char *buf, size_t size) {
 }
 int __wrap_pause(void) {
     assert((mode >= 4 && mode <= 14 && !reported) ||
-           (mode == 15 && !probes && reported) || (mode == 16 && probes == 1 && reported));
+           (mode == 15 && !probes && reported) || (mode == 16 && probes == 1 && reported) ||
+           (mode == 23 && !modem && firmware_log) || (mode == 24 && modem && firmware_log));
     longjmp(done, 2);
 }
 #endif
@@ -101,11 +119,15 @@ int __wrap_mount(const char *src, const char *target, const char *type, unsigned
 #ifdef TULIP_QCOM
     if (!strcmp(target, "/tulip-probe")) {
         assert(protected_disk && flags == (MS_RDONLY | MS_NOATIME | MS_NODEV | MS_NOSUID | MS_NOEXEC));
-        if (!strcmp(src, "/dev/mmcblk0p53"))
+        if (!strcmp(src, "/dev/mmcblk0p2")) {
+            assert(!strcmp(type, "vfat") && strstr(data, "uid=1000,gid=1000"));
+            modem++;
+        } else if (!strcmp(src, "/dev/mmcblk0p53"))
             assert(!strcmp(type, "ext4") && !strcmp(data, "noload"));
         else
             assert(!strcmp(type, "f2fs") && !strcmp(data, "norecovery"));
-        probes++;
+        if (!modem)
+            probes++;
         if (mode == 19) {
             errno = EINVAL;
             return -1;
@@ -122,7 +144,7 @@ int __wrap_umount2(const char *path, int flags) {
 #ifdef TULIP_QCOM
     if (!strcmp(path, "/tulip-probe")) {
         assert(flags == 0 && mounts > 0);
-        if (mode == 16) {
+        if (mode == 16 || (mode == 24 && modem)) {
             errno = EBUSY;
             return -1;
         }
@@ -143,6 +165,13 @@ ssize_t __wrap_write(int fd, const void *data, size_t size) {
     }
     if (strstr(data, "read-only probe="))
         logged++;
+    if (strstr(data, "firmware-v1")) {
+        firmware_log++;
+        if (mode == 21)
+            assert(strstr(data, "errno=0 keymaster=0 keymaster64=1 gatekeeper=0"));
+        if (mode == 22)
+            assert(strstr(data, "duplicate modem"));
+    }
     if (strstr(data, "saved_errors=1"))
         saved++;
     if (!strcmp(opened, "/sys/block/mmcblk0/force_ro")) {
@@ -176,6 +205,9 @@ ssize_t __wrap_read(int fd, void *buf, size_t size) {
         value = mode == 4 ? "SD\n" : "MMC\n";
     if (strstr(opened, "/uevent"))
         value = mode == 7 ? "PARTNAME=other\n" : "PARTNAME=system\n";
+    if ((mode >= 21 && strstr(opened, "mmcblk0p2/uevent")) ||
+        (mode == 22 && strstr(opened, "mmcblk0p3/uevent")))
+        value = "MAJOR=179\nPARTNAME=modem\n";
     if (strstr(opened, "mmcblk0p64/uevent"))
         value = mode == 10 ? "PARTNAME=other\n" : "PARTNAME=userdata\n";
     if (strstr(opened, "mmcblk0p60/uevent"))
@@ -206,7 +238,7 @@ int __wrap_execv(const char *path, char *const argv[]) {
 int main(int argc, char **args) {
     int cases = 4;
 #ifdef TULIP_QCOM
-    cases = 21;
+    cases = 25;
 #endif
     (void)argc;
     (void)args;
@@ -217,18 +249,20 @@ int main(int argc, char **args) {
 #ifdef TULIP_QCOM
         protected_disk = reported = 0;
         probes = cleanups = logged = saved = 0;
+        modem = firmware_log = 0;
 #endif
         switch (setjmp(done)) {
         case 0:
             launcher(2, argv);
             return 1;
         case 2:
-            assert(mode >= 4);
+            assert((mode >= 4 && mode <= 16) || mode == 23 || mode == 24);
             continue;
         }
 #ifdef TULIP_QCOM
         assert((mode < 4 || mode >= 17) && reported == 1 && protected_disk == 1);
         assert(logged == 3 && cleanups == 1);
+        assert(firmware_log == 1 && modem == (mode == 21));
         assert(probes == ((mode == 17 || mode == 18) ? 1 : mode == 20 ? 2 : 3));
         assert(saved == (mode == 18 ? 0 : mode == 20 ? 1 : 2));
 #endif
@@ -241,6 +275,7 @@ int main(int argc, char **args) {
 #ifdef TULIP_QCOM
     puts("PASS native controller, partition names, storage identity and read-only checks");
     puts("PASS read-only probes, short and inconsistent superblocks, mount and guard failures");
+    puts("PASS firmware metadata, duplicate labels, read-only and unmount guards");
 #endif
     return 0;
 }

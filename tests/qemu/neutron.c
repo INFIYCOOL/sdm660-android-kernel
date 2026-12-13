@@ -24,6 +24,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "../tulip-early-log/firmware.h"
 
 /* The in-kernel name service answers even without a physical modem. */
 bool test_tulip_qrtr(void)
@@ -85,7 +86,7 @@ bool test_firmware_mount(void)
 		goto out;
 	/* Exercise Linux ownership and filename handling. The guest has no Android policy. */
 	if (!mount("/dev/loop3", target, "vfat", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
-		   "shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337")) {
+		   TULIP_VFAT_OPTIONS)) {
 		int status;
 		pid_t child = fork();
 		if (!child)
@@ -95,6 +96,11 @@ bool test_firmware_mount(void)
 		if (umount(target))
 			ok = false;
 	}
+	struct tulip_firmware fw;
+	if (ok)
+		ok = !tulip_probe_firmware("/dev/loop3", target, &fw) &&
+		     fw.keymaster == 1 && fw.keymaster64 == 1 && fw.gatekeeper == 0 &&
+		     fw.cmnlib == 0 && fw.cmnlib64 == 0;
 	if (ioctl(loop, LOOP_CLR_FD, 0))
 		ok = false;
 out:

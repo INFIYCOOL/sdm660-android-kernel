@@ -66,6 +66,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio kmod zstd cryptsetup-bin device-tree-compiler qemu-system-arm e2fsprogs f2fs-tools dosfstools mtools
           bash tests/qemu/run-neutron.sh neutron out-neutron-test
+      - name: Test and package the read-only Tulip firmware diagnostic
+        if: inputs.neutron_run == '49075197195'
+        run: |
+          sudo apt-get install -y libarchive-tools qemu-user
+          bash tests/tulip-early-log/test.sh
+          CC=aarch64-linux-gnu-gcc RUNNER=qemu-aarch64 bash tests/tulip-early-log/test.sh
+          python3 -I -B scripts/make-tulip-early-log.py --refresh-casefold out-neutron-test/boot-tulip-qcom-firmware.img
+          (cd out-neutron-test && sha256sum boot-tulip-qcom-firmware.img > diagnostic.sha256)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,6 +82,8 @@ jobs:
             source-run.json
             out-neutron-test/console.log
             out-neutron-test/inputs.txt
+            out-neutron-test/boot-tulip-qcom-firmware.img
+            out-neutron-test/diagnostic.sha256
 
   qemu:
     if: inputs.neutron_run == ''

@@ -70,6 +70,41 @@ static void note(const char *msg)
 
 #ifdef TULIP_QCOM
 #include "storage.h"
+#include "firmware.h"
+
+static void inspect_firmware(const char *dir)
+{
+    char path[96], line[192];
+    int partition = 0;
+    /* Only inspect eMMC partition labels before Android builds by-name links. */
+    for (int p = 1; p <= 128; p++) {
+        snprintf(path, sizeof(path), "/sys/block/mmcblk0/mmcblk0p%d/uevent", p);
+        if (!contains(path, "\nPARTNAME=modem\n"))
+            continue;
+        if (partition) {
+            note("<4>tulip-initlog: firmware-v1 duplicate modem labels, skipped\n");
+            return;
+        }
+        partition = p;
+    }
+    if (!partition) {
+        note("<4>tulip-initlog: firmware-v1 modem label unavailable\n");
+        return;
+    }
+    struct tulip_firmware fw;
+    snprintf(path, sizeof(path), "/dev/mmcblk0p%d", partition);
+    int rc = tulip_probe_firmware(path, dir, &fw);
+    snprintf(line, sizeof(line),
+             "<5>tulip-initlog: firmware-v1 modem=p%d errno=%d keymaster=%d keymaster64=%d gatekeeper=%d cmnlib=%d cmnlib64=%d\n",
+             partition, rc < 0 ? -rc : rc, fw.keymaster, fw.keymaster64,
+             fw.gatekeeper, fw.cmnlib, fw.cmnlib64);
+    note(line);
+    if (rc < 0) {
+        note("<3>tulip-initlog: firmware guard failed, halted before Android init\n");
+        for (;;)
+            pause();
+    }
+}
 
 static void inspect_storage(void)
 {
@@ -111,6 +146,7 @@ static void inspect_storage(void)
                 pause();
         }
     }
+    inspect_firmware(dir);
     rmdir(dir);
 }
 
