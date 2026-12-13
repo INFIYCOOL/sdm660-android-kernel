@@ -18,6 +18,7 @@ mkdir -p "$ROOT/$OUT"
 cp "$ROOT/configs/sdm660_android_defconfig" "$KDIR/arch/arm64/configs/"
 cd "$KDIR"
 make sdm660_android_defconfig
+bash "$ROOT/scripts/check-tulip-storage.sh" .config
 # The point of this build: the compiler must really be clang.
 grep -q '^CONFIG_CC_IS_CLANG=y' .config || { echo "ERROR: .config says the compiler is not clang"; exit 1; }
 grep -E '^CONFIG_(CC_IS_CLANG|LD_IS_LLD|AS_IS_LLVM|LTO_NONE|SHADOW_CALL_STACK)=' .config | tee "$ROOT/$OUT/toolchain-config.txt"
