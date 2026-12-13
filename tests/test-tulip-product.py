@@ -3,6 +3,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import unittest
+import xml.etree.ElementTree as ET
 
 ANDROID = Path(__file__).resolve().parents[1] / 'android'
 DEVICE = Path('device/generic/sdm660/tulip')
@@ -15,6 +16,23 @@ all:
 
 
 class Product(unittest.TestCase):
+    def test_ir(self):
+        _, paths = self.config()
+        device = ANDROID / DEVICE
+        self.assertIn('vendor/etc/permissions/android.hardware.consumerir.xml', paths)
+        xml = ET.parse(device / 'ir/ir.tulip.xml')
+        self.assertEqual(xml.findtext('hal/name'), 'android.hardware.ir')
+        self.assertEqual(xml.findtext('hal/fqname'), 'IConsumerIr/default')
+        self.assertIn('android.hardware.ir.IConsumerIr/default',
+                      (device / 'ir/ir.tulip.rc').read_text())
+        self.assertIn('gpio-ir-tx', (device / 'modules.all').read_text().split())
+        self.assertRegex((device / 'ueventd.rc').read_text(), r'/dev/lirc0\s+0200 system system')
+        tree = runpy.run_path(str(ANDROID.parent / 'scripts/tulip-vendor-dtb.py'))['tree']
+        for panel in ('', '-shenchao'):
+            dt = tree((ANDROID.parent / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
+            self.assertEqual(dt['/irled']['compatible'], b'gpio-ir-tx\0')
+            self.assertEqual(dt['/irled'].get('status', b'okay\0'), b'okay\0')
+
     def test_device_permissions(self):
         src = '''LOCAL_PATH := device/generic/sdm660/shared
 include device/generic/sdm660/shared/device.mk

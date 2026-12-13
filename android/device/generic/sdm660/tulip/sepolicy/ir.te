@@ -1,0 +1,4 @@
+type vendor_tulip_ir_device, dev_type;
+allow hal_ir_default vendor_tulip_ir_device:chr_file { open write ioctl };
+# LIRC_GET_FEATURES and LIRC_SET_SEND_CARRIER
+allowxperm hal_ir_default vendor_tulip_ir_device:chr_file ioctl { 0x6900 0x6913 };

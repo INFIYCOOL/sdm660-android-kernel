@@ -17,6 +17,10 @@ PRODUCT_PACKAGES := audio.primary.tulip
 # Build generic lights HAL
 PRODUCT_PACKAGES += lights.tulip
 
+PRODUCT_PACKAGES += android.hardware.ir-service.tulip
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.consumerir.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.consumerir.xml
+
 # Android 16 toolbox installs /system/bin/modprobe for init.modules.rc.
 PRODUCT_PACKAGES += toolbox
 

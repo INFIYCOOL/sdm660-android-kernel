@@ -51,3 +51,8 @@ int main(int, char **argv) {
 EOF
 "$work/health" "$work"
 echo "PASS fuel gauge selection and missing or incorrect power supply"
+ir=android/device/generic/sdm660/tulip/ir
+"${CXX:-c++}" -std=c++17 "${flags[@]}" -I"$ir" tests/tulip-ir.cpp "$ir/transmitter.cpp" \
+    -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=write,--wrap=nanosleep -o "$work/ir"
+timeout 5 "$work/ir"
+echo "PASS IR carrier limits, LIRC timing, partial writes and device errors"
