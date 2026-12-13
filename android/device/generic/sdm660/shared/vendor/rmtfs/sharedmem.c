@@ -6,8 +6,6 @@
 #include <fcntl.h>
 #ifndef ANDROID
 #include <libudev.h>
-#else
-#include <sys/endian.h>
 #endif
 #include <stdbool.h>
 #include <stdio.h>
@@ -17,8 +15,6 @@
 #include <unistd.h>
 #include "rmtfs.h"
 
-static int rmtfs_mem_enumerate(struct rmtfs_mem *rmem);
-
 struct rmtfs_mem {
 	uint64_t address;
 	uint64_t size;
@@ -27,6 +23,8 @@ struct rmtfs_mem {
 };
 
 #ifndef ANDROID
+
+static int rmtfs_mem_enumerate(struct rmtfs_mem *rmem);
 
 static int parse_hex_sysattr(struct udev_device *dev, const char *name,
 			     uint64_t *value)
@@ -199,67 +197,61 @@ err_close_fd:
 
 #else
 
-#define PAGE_SIZE 4096
+/* The kernel exports phys_addr and size as newline-terminated %pa values. */
+static int read_region_attr(int client_id, const char *name, uint64_t *value)
+{
+	char path[96], buf[32], *end;
+	unsigned long long parsed;
+	ssize_t n;
+	int fd, error;
+
+	snprintf(path, sizeof(path), "/sys/class/rmtfs/qcom_rmtfs_mem%d/%s", client_id, name);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	do {
+		n = read(fd, buf, sizeof(buf));
+	} while (n < 0 && errno == EINTR);
+	error = errno;
+	close(fd);
+	if (n < 0)
+		return -error;
+	if (n < 2 || buf[n - 1] != '\n' || !strchr("0123456789abcdefABCDEF", buf[0]))
+		return -EINVAL;
+	buf[n - 1] = '\0';
+	errno = 0;
+	parsed = strtoull(buf, &end, 16);
+	if (errno || end != buf + n - 1)
+		return -EINVAL;
+	*value = parsed;
+	return 0;
+}
 
 static int rmtfs_mem_open_rfsa(struct rmtfs_mem *rmem, int client_id)
 {
-	int saved_errno;
-	int fd;
-	char path[PATH_MAX];
-	char val[PAGE_SIZE];
-	char *endptr;
-
-	errno = 0;
+	char path[48];
+	int ret;
 
 	snprintf(path, sizeof(path), "/dev/qcom_rmtfs_mem%d", client_id);
-	rmem->fd = open(path, O_RDWR);
+	rmem->fd = open(path, O_RDWR | O_CLOEXEC);
 	if (rmem->fd < 0) {
-		saved_errno = errno;
-		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
-		return -saved_errno;
+		ret = -errno;
+		fprintf(stderr, "failed to open %s: %s\n", path, strerror(-ret));
+		return ret;
 	}
 
-	snprintf(path, sizeof(path), "/sys/class/rmtfs/qcom_rmtfs_mem%d/phys_addr", client_id);
-	fd = open(path, O_RDONLY);
-	if (fd < 0) {
-		saved_errno = errno;
-		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
-		return -saved_errno;
+	ret = read_region_attr(client_id, "phys_addr", &rmem->address);
+	if (!ret)
+		ret = read_region_attr(client_id, "size", &rmem->size);
+	/* The QMI I/O vector carries a 32-bit physical address. */
+	if (!ret && (!rmem->size || rmem->address > UINT32_MAX ||
+		     rmem->size - 1 > UINT32_MAX - rmem->address))
+		ret = -ERANGE;
+	if (ret) {
+		fprintf(stderr, "invalid shared region for %s: %s\n", path, strerror(-ret));
+		close(rmem->fd);
 	}
-	read(fd, val, sizeof(val));
-	rmem->address = strtoull(val, &endptr, 16);
-	if ((rmem->address == ULLONG_MAX && errno == ERANGE) || endptr == val) {
-		saved_errno = errno;
-		goto err_close_fd;
-	}
-	close(fd);
-
-	snprintf(path, sizeof(path), "/sys/class/rmtfs/qcom_rmtfs_mem%d/size", client_id);
-	fd = open(path, O_RDONLY);
-	if (fd < 0) {
-		saved_errno = errno;
-		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
-		return -saved_errno;
-	}
-	read(fd, val, sizeof(val));
-	rmem->size = strtoull(val, &endptr, 16);
-	if ((rmem->size == ULLONG_MAX && errno == ERANGE) || endptr == val) {
-		saved_errno = errno;
-		goto err_close_fd;
-	}
-	close(fd);
-
-	return 0;
-
-err_close_fd:
-	close(fd);
-	return -saved_errno;
-}
-
-static int rmtfs_mem_open_uio(struct rmtfs_mem *rmem, int client_id)
-{
-	fprintf(stderr, "uio access is not supported on ANDROID yet\n");
-	return -EINVAL;
+	return ret;
 }
 
 #endif
@@ -267,9 +259,11 @@ static int rmtfs_mem_open_uio(struct rmtfs_mem *rmem, int client_id)
 struct rmtfs_mem *rmtfs_mem_open(void)
 {
 	struct rmtfs_mem *rmem;
-	void *base;
 	int ret;
+#ifndef ANDROID
+	void *base;
 	int fd;
+#endif
 
 	rmem = malloc(sizeof(*rmem));
 	if (!rmem)
@@ -278,6 +272,13 @@ struct rmtfs_mem *rmtfs_mem_open(void)
 	memset(rmem, 0, sizeof(*rmem));
 
 	ret = rmtfs_mem_open_rfsa(rmem, 1);
+#ifdef ANDROID
+	if (ret < 0) {
+		free(rmem);
+		return NULL;
+	}
+	return rmem;
+#else
 	if (ret < 0 && ret != -ENOENT) {
 		goto err;
 	} else if (ret < 0) {
@@ -316,6 +317,7 @@ err_close_fd:
 err:
 	free(rmem);
 	return NULL;
+#endif
 }
 
 int64_t rmtfs_mem_alloc(struct rmtfs_mem *rmem, size_t alloc_size)
@@ -332,38 +334,24 @@ int64_t rmtfs_mem_alloc(struct rmtfs_mem *rmem, size_t alloc_size)
 
 void rmtfs_mem_free(struct rmtfs_mem *rmem)
 {
+	(void)rmem;
 }
 
-static void *rmtfs_mem_ptr(struct rmtfs_mem *rmem, unsigned long phys_address, ssize_t len)
+static bool rmtfs_mem_contains(struct rmtfs_mem *rmem, unsigned long address, ssize_t len)
 {
-	uint64_t start;
-	uint64_t end;
-
-	if (len < 0)
-		return NULL;
-
-	start = phys_address;
-	end = start + len;
-
-	if (start < rmem->address || end > rmem->address + rmem->size)
-		return NULL;
-
-	return (char*)rmem->base + phys_address - rmem->address;
+	return len >= 0 && (uint64_t)len <= rmem->size && address >= rmem->address &&
+	       address - rmem->address <= rmem->size - len;
 }
 
 ssize_t rmtfs_mem_read(struct rmtfs_mem *rmem, unsigned long phys_address, void *buf, ssize_t len)
 {
 	off_t offset;
-	void *ptr;
-
+	if (!rmtfs_mem_contains(rmem, phys_address, len))
+		return -EINVAL;
+	offset = phys_address - rmem->address;
 	if (rmem->base) {
-		ptr = rmtfs_mem_ptr(rmem, phys_address, len);
-		if (!ptr)
-			return -EINVAL;
-
-		memcpy(buf, ptr, len);
+		memcpy(buf, (char *)rmem->base + offset, len);
 	} else {
-		offset = phys_address - rmem->address;
 		len = pread(rmem->fd, buf, len, offset);
 	}
 
@@ -373,16 +361,12 @@ ssize_t rmtfs_mem_read(struct rmtfs_mem *rmem, unsigned long phys_address, void 
 ssize_t rmtfs_mem_write(struct rmtfs_mem *rmem, unsigned long phys_address, const void *buf, ssize_t len)
 {
 	off_t offset;
-	void *ptr;
-
+	if (!rmtfs_mem_contains(rmem, phys_address, len))
+		return -EINVAL;
+	offset = phys_address - rmem->address;
 	if (rmem->base) {
-		ptr = rmtfs_mem_ptr(rmem, phys_address, len);
-		if (!ptr)
-			return -EINVAL;
-
-		memcpy(ptr, buf, len);
+		memcpy((char *)rmem->base + offset, buf, len);
 	} else {
-		offset = phys_address - rmem->address;
 		len = pwrite(rmem->fd, buf, len, offset);
 	}
 
@@ -399,6 +383,7 @@ void rmtfs_mem_close(struct rmtfs_mem *rmem)
 	free(rmem);
 }
 
+#ifndef ANDROID
 static int rmtfs_mem_enumerate(struct rmtfs_mem *rmem)
 {
 	union {
@@ -466,3 +451,4 @@ out:
 	close(basefd);
 	return ret;
 }
+#endif
