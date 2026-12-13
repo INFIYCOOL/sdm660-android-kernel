@@ -6,10 +6,24 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-inventory = runpy.run_path(str(ROOT / 'scripts/tulip-vendor-services.py'))['inventory']
+helpers = runpy.run_path(str(ROOT / 'scripts/tulip-vendor-services.py'))
+inventory = helpers['inventory']
 
 
 class Inventory(unittest.TestCase):
+    def test_tombstone_frames(self):
+        files = {'lib64/libQSEEComAPI.so': {'build_id': 'a1bc'}, 'bin/qseecomd': {'build_id': None}}
+        lines = ['#00 pc 0001 /vendor/lib64/libQSEEComAPI.so (func+4) (BuildId: A1BC)',
+                 'DEBUG: #01 pc dead /system/vendor/lib64/libQSEEComAPI.so (BuildId: a1bc)',
+                 '#02 pc 0000 /vendor/lib64/libQSEEComAPI.so (BuildId: 0000)',
+                 '#03 pc 0000 /vendor/bin/qseecomd (BuildId: 1234)',
+                 '#04 pc 0000 /vendor/lib/libQSEEComAPI.so (BuildId: a1bc)',
+                 'unrelated private message']
+        rows = helpers['compare_frames'](files, lines)
+        self.assertEqual([r['status'] for r in rows], ['match', 'mismatch', 'unknown'])
+        self.assertEqual(rows[0]['observed_build_id'], 'a1bc')
+        self.assertEqual(helpers['compare_frames'](files, lines[-2:]), [])
+
     def test_vendor_dependencies(self):
         (ROOT / 'out').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / 'out') as tmp:
@@ -22,7 +36,7 @@ class Inventory(unittest.TestCase):
                 'service vendor.qseecomd /system/vendor/bin/qseecomd\n')
             compiler = ['cc', '-shared', '-fPIC', '-nostdlib', '-x', 'c', '-']
             lib = root / 'lib64/libfixture.so'
-            subprocess.run([*compiler, '-o', lib], check=True,
+            subprocess.run([*compiler, '-Wl,--build-id=0x0102abcd', '-o', lib], check=True,
                            input=b'const char *node(void) {return "/dev/qseecom";}')
             subprocess.run([*compiler, '-o', root / 'bin/hw/fixture', '-L', root / 'lib64',
                             '-lfixture'], check=True,
@@ -34,6 +48,7 @@ class Inventory(unittest.TestCase):
             info = report['files']['lib64/libfixture.so']
             self.assertEqual(info['device_strings'], ['/dev/qseecom'])
             self.assertEqual(info['bits'], 64)
+            self.assertEqual(info['build_id'], '0102abcd')
             impl = root / 'lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so'
             subprocess.run([*compiler, '-o', impl], check=True, input=b'''
                 extern int ion_open(void);

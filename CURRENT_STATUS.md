@@ -2,7 +2,9 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
-[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/b863606/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [55 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49148155936). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/b863606/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [57 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49152377259). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+
+[Security and storage review](handoff/tulip-7.3.8/16ad5fe/README.md) covers the 32-bit and 64-bit Xiaomi QSEECom request tests and encrypted crash-file writes on a temporary F2FS snapshot. The request helpers run in tests only. Android still lacks the legacy device interface. This series adds no replacement handset image.
 
 [Tulip product changes and packaging](handoff/tulip-7.3.8/be09c0d/README.md) include the sensor registry, protection-domain mapper, modem storage and signed wireless database. QEMU loaded 17 early and 75 additional signed modules and verified multi-block QRTR transfers, a read-only modem storage round trip and Android system UID access to synthetic Keymaster files. A host test confirmed that interrupted uploads preserve the previous file. The phone diagnostic contains only the 17 early modules. The Android device files need a product build and hardware validation.
 

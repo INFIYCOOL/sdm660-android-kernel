@@ -8,6 +8,12 @@ The same capture reported `/dev/qseecom` absent before Android init. An earlier 
 
 Both Tulip DTBs describe `qcom,prng-ee`. The handset loaded rng-core, arm_smccc_trng and qcom-rng before `prng_seeder`. The [Qualcomm driver](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/char/hw_random/qcom-rng.c) reports `TRNG support not detected` for this compatible. The seeder's hardware read failed with `ENODEV` even though Linux had initialized its own CRNG. A verified hardware entropy source remains necessary.
 
+## Separate the first crash from crash collection
+
+Both initial SIGABRTs precede `post-fs-data` at 21.942 seconds. Init first tried to start `tombstoned` at 22.203 seconds. The daemon exited with status 1 after the read-only diagnostic prevented directory creation. Restoring crash storage could help capture **later retries**. It cannot explain the first aborts. Other storage dependencies remain possible. The capture sets `ro.debuggable=0` and parses the adbd init file without showing the daemon starting.
+
+The [QEMU snapshot test](../tests/qemu/snapshot.c) exercises the storage operations used by [Android 16 tombstoned](https://android.googlesource.com/platform/system/core/+/refs/heads/android16-release/debuggerd/tombstoned/tombstoned.cpp). It overlays synthetic read-only F2FS with a volatile device-mapper snapshot, tests encrypted ANR and tombstone writes as UID 1058, then destroys the mapping and compares every byte of the original. This covers filesystem operations under a test key. It does not run the Android daemon, reproduce SELinux policy or unlock user data. The phone diagnostic creates no snapshot.
+
 ## What the reference files establish
 
 The public [Bouquet device files](https://github.com/Bouquet-Dynamic-Development/android_vendor_xiaomi_bouquet/tree/ac2cae459bdceb7055ca6201676ec2f85a62347f/proprietary/vendor) define both early service names seen in the log. Their [common vendor files](https://github.com/Bouquet-Dynamic-Development/android_vendor_xiaomi_bouquet-common/tree/7d2a1763776ffa4d29dc3be04012c1455019a58e/proprietary/vendor) provide the loader. Static ELF inspection found the following dependencies.
@@ -26,6 +32,16 @@ For a second comparison, nine files from the [sundrams-playground reference](htt
 | `lib64/libkeymasterdeviceutils.so` | `2e4e0a7244bd76b35e6055506c5a32c6a4dbb47ec7c7743ac8971110cdb11a54` | `6b0a1020ee828cae9dd5ab035915758e34407fd7dbeea7571b67407bc4051fd2` |
 | `lib64/libQSEEComAPI.so` | `a0e92923f71b3420eca4bb19ec7eb4e7b42aad834d6b437b1572e636e971a986` | `1ee138316ba09b06b7fa7c0e2c3bef5ef0308491d7792446e37d70457805b41e` |
 
+## Legacy QSEECom compatibility work
+
+The [request helpers](../compat/tulip/qseecom-abi.h) are exercised in tests only. [The ABI test](../tests/tulip-qseecom-abi.c) checks ten ioctl encodings and selected field offsets against the [pinned Xiaomi 4.19 header](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/include/uapi/linux/qseecom.h). Run `bash tests/test-tulip-qseecom.sh --arm` with the two ARM cross compilers and qemu-user. The script verifies the header digest and accepts a local copy through `QSEECOM_UAPI`.
+
+* Translate 32-bit and 64-bit shared memory and listener registrations. Bound command offsets by the registered window and check the window against the supplied buffer size. The guest also checks a mapped system DMA heap allocation.
+* Keep the app name intact on query and load. Treat app ID as output. Enforce a bounded name and a combined image that includes its MDT. The [4.19 loader](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L2794-L2819) selects the common library by the trusted app's ELF class. A 64-bit client can request a 32-bit app.
+* Keep the legacy QSEOS API version `0x14` separate from the SCM feature value `0x1001000` seen on this handset. See [vendor initialization](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L9449-L9485).
+
+Next, verify the actual loader and allocator dependencies. Kernel work still includes DMA-BUF ownership, secure monitor transport, app lifetime and listener replies, modified file-descriptor commands, cancellation and cleanup. No device node or successful TEE reply is synthesized. The [optional QTI firmware layout](FIRMWARE.md) is for product builds lacking the handset's separate firmware mount.
+
 ## Compare an extracted vendor tree offline
 
 Use the exact installed build. From the port root, with Python 3.9+ and GNU readelf, point the tool at the directory containing `etc/init`, `bin`, `lib` and `lib64`.
@@ -34,6 +50,8 @@ Use the exact installed build. From the port root, with Python 3.9+ and GNU read
 mkdir -p out
 python3 -I -B scripts/tulip-vendor-services.py out/extracted/vendor > out/tulip-services.json
 ```
+
+For a saved text tombstone or crash log, add `--tombstone out/crash.txt` before the output redirection. This compares GNU build IDs for exact vendor paths, including the library directory. The JSON includes the matched paths, observed IDs and comparison status, leaving raw crash messages out. A conflicting ID or no matching ID gives a nonzero exit status. A matching frame identifies that binary only. It cannot establish why the process aborted.
 
 The tool reads metadata without executing the binaries. It prints partial JSON and returns nonzero for missing early service families or expected vendor paths. Init rules in other partitions, VNDK libraries, dynamically constructed paths and late loads may require manual checks. A match establishes file identity only. Look for the first matching Android crash log or tombstone to distinguish loader, service registration, allocator, trusted app and SELinux failures. The public sample lacks the platform-built HIDL interface libraries, so its inventory is partial.
 
