@@ -46,6 +46,7 @@ bool test_fscrypt(const char *type);
 bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
 bool test_tulip_storage(bool userdata);
+bool test_tulip_probes(void);
 bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
@@ -388,6 +389,7 @@ int main(void)
 #ifdef TULIP_NEUTRON
 	check(test_tulip_storage(false), "Tulip cache F2FS 0x0499 fscrypt remount");
 	check(test_tulip_storage(true), "Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount");
+	check(test_tulip_probes(), "Tulip read-only probes mount and release ext4 and both F2FS layouts");
 #endif
 #endif
 	test_binder();

@@ -2,6 +2,9 @@
 /* Link-time doubles, never access USB, mount filesystems or exec a real init. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <errno.h>
+#include <linux/fs.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -16,10 +19,37 @@ static int identified, configured;
 static const char *opened;
 
 #ifdef TULIP_QCOM
-static int protected_disk, reported;
+static int protected_disk, reported, probes, cleanups, logged, saved;
 int __wrap_access(const char *path, int flag) {
-    assert(!strcmp(path, "/dev/qseecom") && flag == F_OK);
+    assert(protected_disk && flag == F_OK);
+    assert(!strcmp(path, "/dev/qseecom") || !strcmp(path, "/dev/ion") ||
+           !strcmp(path, "/dev/dma_heap/system") || !strcmp(path, "/dev/tee0"));
     return -1;
+}
+int __wrap_ioctl(int fd, unsigned long request, ...) {
+    assert(fd == 100 && request == BLKROGET && protected_disk);
+    va_list ap;
+    va_start(ap, request);
+    *va_arg(ap, int *) = mode != 15;
+    va_end(ap);
+    return 0;
+}
+ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t offset) {
+    assert(protected_disk && fd == 100 && n == 3072 && (offset == 1024 || offset == 5120));
+    assert(strstr(opened, "p64") || strstr(opened, "p60"));
+    unsigned char *p = memset(buf, 0, n);
+    memcpy(p, "\x10\x20\xf5\xf2", 4);
+    p[2180] = 0x99;
+    p[2181] = strstr(opened, "p64") ? 0x14 : 0x04;
+    p[2794] = 4;
+    if (mode == 17 && offset == 5120)
+        p[2180] ^= 1;
+    return mode == 18 ? 0 : (ssize_t)n;
+}
+int __wrap_rmdir(const char *dir) {
+    assert(!strcmp(dir, "/tulip-probe"));
+    cleanups++;
+    return 0;
 }
 ssize_t __wrap_readlink(const char *path, char *buf, size_t size) {
     assert(!strcmp(path, "/sys/block/mmcblk0"));
@@ -30,7 +60,8 @@ ssize_t __wrap_readlink(const char *path, char *buf, size_t size) {
     return mode == 9 ? -1 : (ssize_t)strlen(target);
 }
 int __wrap_pause(void) {
-    assert(mode >= 4 && !reported);
+    assert((mode >= 4 && mode <= 14 && !reported) ||
+           (mode == 15 && !probes && reported) || (mode == 16 && probes == 1 && reported));
     longjmp(done, 2);
 }
 #endif
@@ -38,6 +69,10 @@ int __wrap_pause(void) {
 pid_t __wrap_getpid(void) { return 1; }
 int __wrap_open(const char *path, int flags, ...) {
     (void)flags;
+#ifdef TULIP_QCOM
+    if (!strncmp(path, "/dev/mmcblk", 11))
+        assert(protected_disk && flags == (O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+#endif
     opened = path;
     return 100;
 }
@@ -48,6 +83,12 @@ int __wrap_rename(const char *from, const char *to) {
     return 0;
 }
 int __wrap_mkdir(const char *dir, mode_t flags) {
+#ifdef TULIP_QCOM
+    if (!strcmp(dir, "/tulip-probe")) {
+        assert(protected_disk && flags == 0700);
+        return 0;
+    }
+#endif
     assert(!strncmp(dir, "/mnt/usb_gadget/", 16) && flags == 0755);
     return 0;
 }
@@ -57,6 +98,20 @@ int __wrap_symlink(const char *from, const char *to) {
 }
 int __wrap_mount(const char *src, const char *target, const char *type, unsigned long flags, const void *data) {
     (void)src; (void)target; (void)flags; (void)data;
+#ifdef TULIP_QCOM
+    if (!strcmp(target, "/tulip-probe")) {
+        assert(protected_disk && flags == (MS_RDONLY | MS_NOATIME | MS_NODEV | MS_NOSUID | MS_NOEXEC));
+        if (!strcmp(src, "/dev/mmcblk0p53"))
+            assert(!strcmp(type, "ext4") && !strcmp(data, "noload"));
+        else
+            assert(!strcmp(type, "f2fs") && !strcmp(data, "norecovery"));
+        probes++;
+        if (mode == 19) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+#endif
     if (mode == 2 && !strcmp(type, "configfs"))
         return -1;
     mounts++;
@@ -64,6 +119,17 @@ int __wrap_mount(const char *src, const char *target, const char *type, unsigned
 }
 int __wrap_umount2(const char *path, int flags) {
     (void)path;
+#ifdef TULIP_QCOM
+    if (!strcmp(path, "/tulip-probe")) {
+        assert(flags == 0 && mounts > 0);
+        if (mode == 16) {
+            errno = EBUSY;
+            return -1;
+        }
+        mounts--;
+        return 0;
+    }
+#endif
     assert(flags == MNT_DETACH && mounts > 0);
     mounts--;
     return 0;
@@ -75,6 +141,10 @@ ssize_t __wrap_write(int fd, const void *data, size_t size) {
         assert(protected_disk);
         reported++;
     }
+    if (strstr(data, "read-only probe="))
+        logged++;
+    if (strstr(data, "saved_errors=1"))
+        saved++;
     if (!strcmp(opened, "/sys/block/mmcblk0/force_ro")) {
         assert(size == 1 && !memcmp(data, "1", size));
         if (mode == 5)
@@ -108,6 +178,10 @@ ssize_t __wrap_read(int fd, void *buf, size_t size) {
         value = mode == 7 ? "PARTNAME=other\n" : "PARTNAME=system\n";
     if (strstr(opened, "mmcblk0p64/uevent"))
         value = mode == 10 ? "PARTNAME=other\n" : "PARTNAME=userdata\n";
+    if (strstr(opened, "mmcblk0p60/uevent"))
+        value = mode == 20 ? "PARTNAME=other\n" : "PARTNAME=cache\n";
+    if (strstr(opened, "mmcblk0p53/uevent"))
+        value = "PARTNAME=persist\n";
     if (strstr(opened, "mmcblk0p5/uevent"))
         value = "MAJOR=179\nPARTNAME=fixture\nPARTUUID=not-for-log\n";
     if (strstr(opened, "/ro")) {
@@ -132,7 +206,7 @@ int __wrap_execv(const char *path, char *const argv[]) {
 int main(int argc, char **args) {
     int cases = 4;
 #ifdef TULIP_QCOM
-    cases = 15;
+    cases = 21;
 #endif
     (void)argc;
     (void)args;
@@ -142,6 +216,7 @@ int main(int argc, char **args) {
         identified = configured = 0;
 #ifdef TULIP_QCOM
         protected_disk = reported = 0;
+        probes = cleanups = logged = saved = 0;
 #endif
         switch (setjmp(done)) {
         case 0:
@@ -152,16 +227,20 @@ int main(int argc, char **args) {
             continue;
         }
 #ifdef TULIP_QCOM
-        assert(mode < 4 && reported == 1 && protected_disk == 1);
+        assert((mode < 4 || mode >= 17) && reported == 1 && protected_disk == 1);
+        assert(logged == 3 && cleanups == 1);
+        assert(probes == ((mode == 17 || mode == 18) ? 1 : mode == 20 ? 2 : 3));
+        assert(saved == (mode == 18 ? 0 : mode == 20 ? 1 : 2));
 #endif
         assert(waits <= 300);
-        assert(identified == 1 && configured == (mode == 0));
-        assert(ready == ((mode == 0 || mode == 3) ? 8 : 0));
+        assert(identified == 1 && configured == (mode == 0 || mode >= 17));
+        assert(ready == ((mode == 0 || mode == 3 || mode >= 17) ? 8 : 0));
         assert(attempts == (mode == 1 ? 100 : mode == 2 ? 0 : 3));
     }
     puts("PASS Android handoff after delayed UDC, absent UDC, configfs failure and no host");
 #ifdef TULIP_QCOM
     puts("PASS native controller, partition names, storage identity and read-only checks");
+    puts("PASS read-only probes, short and inconsistent superblocks, mount and guard failures");
 #endif
     return 0;
 }

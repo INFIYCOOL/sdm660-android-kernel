@@ -69,6 +69,51 @@ static void note(const char *msg)
 }
 
 #ifdef TULIP_QCOM
+#include "storage.h"
+
+static void inspect_storage(void)
+{
+    static const struct {
+        const char *path, *uevent, *label, *name;
+        unsigned features;
+    } disks[] = {
+        { "/dev/mmcblk0p64", "/sys/block/mmcblk0/mmcblk0p64/uevent",
+          "PARTNAME=userdata\n", "userdata", 0x1499 },
+        { "/dev/mmcblk0p60", "/sys/block/mmcblk0/mmcblk0p60/uevent",
+          "PARTNAME=cache\n", "cache", 0x0499 },
+        { "/dev/mmcblk0p53", "/sys/block/mmcblk0/mmcblk0p53/uevent",
+          "PARTNAME=persist\n", "persist", 0 },
+    };
+    const char *dir = "/tulip-probe";
+    char line[192];
+    if (mkdir(dir, 0700)) {
+        note("<4>tulip-initlog: storage probes unavailable\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(disks) / sizeof(disks[0]); ++i) {
+        struct tulip_probe r = {0};
+        int error = ENODEV;
+        if (contains(disks[i].uevent, disks[i].label))
+            error = tulip_probe_ro(disks[i].path, dir, disks[i].features, &r);
+        if (disks[i].features) {
+            snprintf(line, sizeof(line),
+                     "<5>tulip-initlog: %s F2FS features=0x%04x copies_equal=%d saved_errors=%d\n",
+                     disks[i].name, r.features, r.matching, r.errors);
+            note(line);
+        }
+        snprintf(line, sizeof(line), "<5>tulip-initlog: %s read-only probe=%s errno=%d\n",
+                 disks[i].name, !r.attempted ? "skipped" : error ? "failed" : "mounted",
+                 error < 0 ? -error : error);
+        note(line);
+        if (error < 0) {
+            note("<3>tulip-initlog: storage probe guard failed, halted before Android init\n");
+            for (;;)
+                pause();
+        }
+    }
+    rmdir(dir);
+}
+
 /* Verify the actual kernel path that ueventd uses for block label lookup.
  * A /dev symlink can satisfy init.target.rc but cannot supply those labels. */
 static int vendor_controller(void)
@@ -132,8 +177,15 @@ static void protect_storage(void)
     }
     note("<5>tulip-initlog: eMMC read-only verified, selecting Qualcomm vendor init\n");
     report_partition();
+    inspect_storage();
     if (access("/dev/qseecom", F_OK))
         note("<4>tulip-initlog: /dev/qseecom absent before Android init\n");
+    char line[160];
+    snprintf(line, sizeof(line),
+             "<5>tulip-initlog: pre-init devices qseecom=%d ion=%d dma_heap_system=%d tee0=%d\n",
+             !access("/dev/qseecom", F_OK), !access("/dev/ion", F_OK),
+             !access("/dev/dma_heap/system", F_OK), !access("/dev/tee0", F_OK));
+    note(line);
 }
 
 #endif

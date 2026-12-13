@@ -56,6 +56,7 @@ grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"
 grep -F 'PASS: Tulip cache F2FS 0x0499 fscrypt remount' "$out/console.log"
 grep -F 'PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount' "$out/console.log"
+grep -F 'PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
 grep -F 'reboot: Power down' "$out/console.log"
 if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:' "$out/console.log"; then

@@ -6,6 +6,7 @@
 #ifdef TULIP_NEUTRON
 #include <linux/fs.h>
 #include <linux/loop.h>
+#include "../tulip-early-log/storage.h"
 #endif
 #include <stdbool.h>
 #include <stdio.h>
@@ -192,6 +193,36 @@ bool test_tulip_storage(bool userdata)
 {
 	return loop_policy("f2fs", userdata ? "/userdata.img" : "/cache.img",
 			   userdata ? 0x1499 : 0x0499);
+}
+
+bool test_tulip_probes(void)
+{
+	const char *images[] = { "/ext4.img", "/cache.img", "/userdata.img" };
+	const unsigned features[] = { 0, 0x0499, 0x1499 };
+
+	for (unsigned i = 0; i < 3; ++i) {
+		struct tulip_probe report;
+		int image = open(images[i], O_RDONLY);
+		int loop = open("/dev/loop2", O_RDONLY);
+		bool ok = false;
+
+		if (image >= 0 && loop >= 0 && !ioctl(loop, LOOP_SET_FD, image)) {
+			int rc = tulip_probe_ro("/dev/loop2", "/tmp", features[i], &report);
+			ok = !rc && report.attempted && !report.errors;
+			if (!ok)
+				fprintf(stderr, "read-only %s probe rc=%d features=%#x matched=%d errors=%d\n",
+					images[i], rc, report.features, report.matching, report.errors);
+			if (ioctl(loop, LOOP_CLR_FD, 0))
+				ok = false;
+		}
+		if (loop >= 0)
+			close(loop);
+		if (image >= 0)
+			close(image);
+		if (!ok)
+			return false;
+	}
+	return true;
 }
 #endif
 

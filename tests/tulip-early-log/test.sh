@@ -13,5 +13,5 @@ done
 "${CC:-cc}" "${flags[@]}" -static -DTULIP_TEST init.c mock.c "${wrap[@]}" -o "$work/mock"
 "${RUNNER:-env}" "$work/mock"
 "${CC:-cc}" "${flags[@]}" -static -DTULIP_TEST -DTULIP_QCOM init.c mock.c \
-    "${wrap[@]}" -Wl,--wrap=access,--wrap=readlink,--wrap=pause -o "$work/mock-qcom"
+    "${wrap[@]}" -Wl,--wrap=access,--wrap=readlink,--wrap=pause,--wrap=ioctl,--wrap=pread,--wrap=rmdir -o "$work/mock-qcom"
 "${RUNNER:-env}" "$work/mock-qcom"
