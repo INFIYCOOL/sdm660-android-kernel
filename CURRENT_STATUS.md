@@ -2,7 +2,9 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. Both compilers built the phone kernel. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
-[Latest Shenchao test images](handoff/tulip-7.3.8/bf04c97/README.md) · [Neutron build after patch 0015](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/48977410907). The Neutron workflow passed at `bf04c97`, with no Clang warnings recorded. Both images passed offline verification. The full GCC phone build below predates patch 0015. Targeted GCC and sparse checks include it.
+[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/5fc236c/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49014051430) · [37 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49068219925). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+
+Patch 0016 exposes Android USB gadget state. The kernel also supports the legacy memory controller, BFQ, I/O priority, synthetic events and F2FS compression. The full GCC phone build below predates patch 0015. [Targeted GCC and sparse checks](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49013720157) cover patch 0016. The older [bf04c97 images](handoff/tulip-7.3.8/bf04c97/README.md) remain available for comparison.
 
 ## Handset update
 
