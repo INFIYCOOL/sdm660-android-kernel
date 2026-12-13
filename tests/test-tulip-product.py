@@ -1,5 +1,6 @@
 """Exercise the Tulip make inputs independently of an AOSP checkout."""
 from pathlib import Path
+import hashlib
 import runpy
 import subprocess
 import unittest
@@ -16,6 +17,15 @@ all:
 
 
 class Product(unittest.TestCase):
+    def test_signed_regulatory_database(self):
+        _, paths = self.config()
+        for name, digest in (
+            ('firmware/regulatory.db', '7e236caecd939c8ec98be4870bf30422f28ffef2565a38aaaa2d9ddabd0c2641'),
+            ('firmware/regulatory.db.p7s', '50332f0db09b8bcc719235ec4985c27377f2cc2f42abb7b5dcf951866c5a888a'),
+            ('etc/wireless-regdb/LICENSE', '3f654fee84d5b2edaf6c2be8262217bf2833f6e9738e9eb77ea19746b80164ea'),
+        ):
+            self.assertEqual(hashlib.sha256(paths['vendor/' + name].read_bytes()).hexdigest(), digest)
+
     def test_runtime_drivers(self):
         d = ANDROID / DEVICE
         extras = (d / 'modules.extra').read_text().split()

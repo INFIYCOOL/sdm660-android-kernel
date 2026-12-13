@@ -24,5 +24,11 @@ PRODUCT_COPY_FILES += \
 # Android 16 toolbox installs /system/bin/modprobe for init.modules.rc.
 PRODUCT_PACKAGES += toolbox
 
+# cfg80211 validates this database against the kernel's regulatory keys.
+PRODUCT_COPY_FILES += \
+    device/generic/sdm660/tulip/wireless-regdb/regulatory.db:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db \
+    device/generic/sdm660/tulip/wireless-regdb/regulatory.db.p7s:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db.p7s \
+    device/generic/sdm660/tulip/wireless-regdb/LICENSE:$(TARGET_COPY_OUT_VENDOR)/etc/wireless-regdb/LICENSE
+
 # Firmware staged from YOUR stock images by scripts/stage-firmware.sh (not redistributed)
 $(call inherit-product-if-exists, device/generic/sdm660/tulip/firmware/device.mk)

@@ -9,6 +9,8 @@ sha256sum "$artifact"/{Image.gz,modules.tar,sdm660_android_defconfig.built} > "$
 work=$(mktemp -d "$out/guest.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/rd"
+mkdir -p "$work/rd/lib/firmware"
+cp android/device/generic/sdm660/tulip/wireless-regdb/{regulatory.db,regulatory.db.p7s,LICENSE} "$work/rd/lib/firmware/"
 python3 -I -B scripts/stage-tulip-early-modules.py --qemu-vendor "$artifact" "$work/rd"
 count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
 vendor_count=$(wc -l < "$work"/rd/lib/modules/*/modules.vendor)
@@ -25,9 +27,10 @@ bash tests/qemu/make-tulip-f2fs.sh "$work/rd"
 gzip -dc "$artifact/Image.gz" > "$work/Image"
 sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
 
-# Leave space for the uncompressed vendor modules and two loop devices.
+# The tmpfs root is capped at half of RAM. Leave space for all four
+# filesystem images, uncompressed drivers and the verity fixture.
 # QEMU virt RAM starts at 0x40000000. Reserve 1 MiB, 32 MiB below the end.
-ram_mb=1280
+ram_mb=2048
 offset_mb=$((ram_mb - 32))
 ramoops=$(printf '%x' "$((0x40000000 + offset_mb * 1024 * 1024))")
 dtb="$work/virt.dtb"
@@ -63,6 +66,6 @@ grep -F 'PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount' "$
 grep -F 'PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts' "$out/console.log"
 grep -F 'ANDROID-FEATURES: OK (0 failures)' "$out/console.log"
 grep -F 'reboot: Power down' "$out/console.log"
-if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:' "$out/console.log"; then
+if grep -E 'BUG:|WARNING:|Oops|Kernel panic|module verification failed|Unknown symbol|FAIL:|rootfs image is not initramfs|Initramfs unpacking failed|/initrd.image: incomplete write|failed to load regulatory\.db|regulatory\.db is malformed' "$out/console.log"; then
     exit 1
 fi

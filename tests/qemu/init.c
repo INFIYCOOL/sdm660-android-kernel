@@ -367,6 +367,12 @@ int main(void)
 
 	printf("ANDROID-FEATURES: start\n");
 #ifdef TULIP_NEUTRON
+	check(access("/initrd.image", F_OK) == -1 && errno == ENOENT &&
+	      !stat("/userdata.img", &st) && st.st_size == 96 * 1024 * 1024 &&
+	      !stat("/cache.img", &st) && st.st_size == 96 * 1024 * 1024 &&
+	      !stat("/ext4.img", &st) && st.st_size == 128 * 1024 * 1024 &&
+	      !stat("/f2fs.img", &st) && st.st_size == 128 * 1024 * 1024,
+	      "initramfs extracted all four full-size storage fixtures");
 	check(test_modules("early", "modules.load"), "Tulip early modules inserted in Android order");
 	check(test_modules("vendor", "modules.vendor"), "remaining Tulip modules inserted after early drivers");
 	check(!access("/sys/class/ieee80211", F_OK), "Wi-Fi cfg80211 class registered");
