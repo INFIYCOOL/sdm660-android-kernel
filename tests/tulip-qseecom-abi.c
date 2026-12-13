@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include "qseecom.h"
 #include "../compat/tulip/qseecom-abi.h"
 
@@ -22,6 +23,10 @@ SAME(ABI(TULIP_QSEE_MEM), QSEECOM_IOCTL_SET_MEM_PARAM_REQ);
 SAME(TULIP_QSEE_VERSION, QSEECOM_IOCTL_GET_QSEOS_VERSION_REQ);
 SAME(TULIP_QSEE_LOAD, QSEECOM_IOCTL_LOAD_APP_REQ);
 SAME(TULIP_QSEE_QUERY, QSEECOM_IOCTL_APP_LOADED_QUERY_REQ);
+SAME(TULIP_QSEE_UNREGISTER, QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ);
+SAME(TULIP_QSEE_RECEIVE, QSEECOM_IOCTL_RECEIVE_REQ);
+SAME(TULIP_QSEE_RESPOND, QSEECOM_IOCTL_SEND_RESP_REQ);
+SAME(TULIP_QSEE_UNLOAD, QSEECOM_IOCTL_UNLOAD_APP_REQ);
 FIELD(ABI(tulip_qsee_listener), base, qseecom_register_listener_req, virt_sb_base);
 FIELD(ABI(tulip_qsee_listener), length, qseecom_register_listener_req, sb_size);
 FIELD(ABI(tulip_qsee_mem), base, qseecom_set_sb_mem_param_req, virt_sb_base);
@@ -33,6 +38,39 @@ FIELD(tulip_qsee_load, elf_class, qseecom_load_img_req, app_arch);
 FIELD(tulip_qsee_load, id, qseecom_load_img_req, app_id);
 FIELD(tulip_qsee_query, elf_class, qseecom_qseos_app_load_query, app_arch);
 
+static void test_apps(void)
+{
+	struct tulip_qsee_app out;
+	struct tulip_qsee_query query = { .name = "keymaster", .id = 42, .elf_class = 99 };
+	struct tulip_qsee_load load = {
+		.name = "keymaster64", .fd = 0, .id = 99,
+		.mdt_len = 256, .image_len = 4096, .elf_class = 2,
+	};
+	assert(!tulip_qsee_app_request(&out, TULIP_QSEE_QUERY, NULL, &query, 0));
+	assert(!strcmp(out.name, "keymaster") && !out.elf_class && out.fd == -1);
+	memset(query.name, 'a', sizeof(query.name));
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_QUERY, NULL, &query, 0) == -EINVAL);
+	query.name[63] = 0;
+	assert(!tulip_qsee_app_request(&out, TULIP_QSEE_QUERY, NULL, &query, 0));
+	query.name[0] = 0;
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_QUERY, NULL, &query, 0) == -EINVAL);
+	assert(!tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096));
+	assert(!strcmp(out.name, "keymaster64") && out.elf_class == 2 && out.fd == 0);
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4095) == -EINVAL);
+	load.mdt_len = 4097;
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 8192) == -EINVAL);
+	load.mdt_len = 256;
+	load.elf_class = 0;
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096) == -EINVAL);
+	assert(out.elf_class == 2 && out.mdt_len == 256 && out.image_len == 4096);
+	load.elf_class = 1;
+	assert(!tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096));
+	assert(out.elf_class == 1);
+	load.fd = -1;
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096) == -EINVAL);
+	assert(tulip_qsee_app_request(&out, TULIP_QSEE_UNLOAD, &load, NULL, 4096) == -ENOTTY);
+}
+
 int main(void)
 {
 	struct tulip_qsee_window w = {0};
@@ -41,6 +79,7 @@ int main(void)
 	uintptr_t base = UINTPTR_MAX - 8192;
 	struct ABI(tulip_qsee_mem) mem = { .fd = 3, .base = base, .length = 4096 };
 
+	test_apps();
 	in.ABI(mem) = mem;
 	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4095) == -EINVAL);
 	assert(!tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4096));

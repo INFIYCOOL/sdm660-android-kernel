@@ -67,13 +67,60 @@ struct tulip_qsee_query {
 #define TULIP_QSEE_RW(n, type) _IOWR(TULIP_QSEE_MAGIC, n, type)
 #define TULIP_QSEE_LISTENER32 TULIP_QSEE_RW(1, struct tulip_qsee_listener32)
 #define TULIP_QSEE_LISTENER64 TULIP_QSEE_RW(1, struct tulip_qsee_listener64)
+#define TULIP_QSEE_UNREGISTER _IO(TULIP_QSEE_MAGIC, 2)
 #define TULIP_QSEE_CMD32 TULIP_QSEE_RW(3, struct tulip_qsee_cmd32)
 #define TULIP_QSEE_CMD64 TULIP_QSEE_RW(3, struct tulip_qsee_cmd64)
+#define TULIP_QSEE_RECEIVE _IO(TULIP_QSEE_MAGIC, 5)
+#define TULIP_QSEE_RESPOND _IO(TULIP_QSEE_MAGIC, 6)
 #define TULIP_QSEE_LOAD TULIP_QSEE_RW(7, struct tulip_qsee_load)
 #define TULIP_QSEE_MEM32 TULIP_QSEE_RW(8, struct tulip_qsee_mem32)
 #define TULIP_QSEE_MEM64 TULIP_QSEE_RW(8, struct tulip_qsee_mem64)
+#define TULIP_QSEE_UNLOAD _IO(TULIP_QSEE_MAGIC, 9)
 #define TULIP_QSEE_VERSION TULIP_QSEE_RW(10, __u32)
 #define TULIP_QSEE_QUERY TULIP_QSEE_RW(15, struct tulip_qsee_query)
+
+/* Keep lookup names distinct. Never use these bytes as a filesystem path.
+ * Only copy the defined input fields, ignoring caller-supplied output IDs. */
+struct tulip_qsee_app {
+	char name[64];
+	__s32 fd;
+	__u32 mdt_len, image_len, elf_class;
+};
+
+static inline int tulip_qsee_app_request(struct tulip_qsee_app *out, unsigned int cmd,
+		const struct tulip_qsee_load *load, const struct tulip_qsee_query *query,
+		__u64 pinned_size)
+{
+	struct tulip_qsee_app app = { .fd = -1 };
+	const char *name;
+	unsigned int i;
+
+	if (cmd == TULIP_QSEE_QUERY) {
+		if (!query)
+			return -EINVAL;
+		name = query->name;
+	} else if (cmd == TULIP_QSEE_LOAD) {
+		/* The combined image already includes the MDT. The trusted
+		 * app's ELF class is independent of the calling process. */
+		if (!load || load->fd < 0 || !load->mdt_len ||
+		    load->mdt_len > load->image_len || load->image_len > pinned_size ||
+		    (load->elf_class != 1 && load->elf_class != 2))
+			return -EINVAL;
+		name = load->name;
+		app.fd = load->fd;
+		app.mdt_len = load->mdt_len;
+		app.image_len = load->image_len;
+		app.elf_class = load->elf_class;
+	} else {
+		return -ENOTTY;
+	}
+	for (i = 0; i < sizeof(app.name) && name[i]; i++)
+		app.name[i] = name[i];
+	if (!i || i == sizeof(app.name))
+		return -EINVAL;
+	*out = app;
+	return 0;
+}
 
 struct tulip_qsee_window {
 	__u64 base;
