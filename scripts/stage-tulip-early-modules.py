@@ -5,6 +5,7 @@ import hashlib
 import lzma
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import subprocess
 import tarfile
 
@@ -26,8 +27,28 @@ def verify_artifact(artifact, extra=()):
                 raise ValueError(f"{name} does not match kernel artifact SHA256SUMS")
 
 
-def stage(artifact, ramdisk):
+def vendor_order(archive):
+    # On the phone Android modprobe resolves dependencies. The isolated
+    # QEMU guest calls finit_module directly and needs their exact order.
+    deps = {}
+    checker = runpy.run_path(str(Path(__file__).with_name("check-tulip-modules.py")))
+    checker["check"](archive, DEVICE, dependency_map=deps)
+    remaining = [d for d in (DEVICE / "modules.all").read_text().split() if d not in DRIVERS]
+    loaded = set(DRIVERS)
+    order = []
+    while remaining:
+        ready = [d for d in remaining if deps[d] <= loaded]
+        if not ready:
+            raise ValueError(f"unresolved vendor modules: {remaining}")
+        order.extend(ready)
+        loaded.update(ready)
+        remaining = [d for d in remaining if d not in loaded]
+    return order
+
+
+def stage(artifact, ramdisk, *, qemu_vendor=False):
     verify_artifact(artifact)
+    later = vendor_order(artifact / "modules.tar") if qemu_vendor else []
     with tarfile.open(artifact / "modules.tar") as archive:
         indexes = [m for m in archive if m.isfile() and
                    re.fullmatch(r"(?:.*/)?lib/modules/[^/]+/modules\.dep", m.name)]
@@ -43,7 +64,7 @@ def stage(artifact, ramdisk):
             path, needed = line.split(":", 1)
             deps[path] = needed.split()
         sources = []
-        for driver in DRIVERS:
+        for driver in DRIVERS + later:
             matches = [p for p in deps if re.fullmatch(
                 re.escape(driver) + r"\.ko(?:\.(?:zst|xz|gz))?", PurePosixPath(p).name)]
             if len(matches) != 1:
@@ -87,18 +108,22 @@ def stage(artifact, ramdisk):
     # Android libmodprobe reads depmod's text indexes, with paths relative to this directory.
     subprocess.run(["depmod", "-b", ramdisk, release], check=True)
     (output / "modules.load").write_text("".join(f"{driver}.ko\n" for driver in DRIVERS))
+    if qemu_vendor:
+        (output / "modules.vendor").write_text("".join(f"{driver}.ko\n" for driver in later))
     # Keep the small text and binary lookup indexes for Android and host inspection.
     for name in ("modules.builtin", "modules.builtin.modinfo", "modules.order"):
         (output / name).unlink()
-    print(f"{release}: staged {len(selected)} early modules for Tulip")
+    print(f"{release}: staged {len(selected)} Tulip modules ({len(later)} extra for QEMU)")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifact", type=Path)
     parser.add_argument("ramdisk", type=Path)
+    parser.add_argument("--qemu-vendor", action="store_true",
+                        help="include post-fs modules in a separate list for a disposable guest")
     args = parser.parse_args()
     try:
-        stage(args.artifact, args.ramdisk)
+        stage(args.artifact, args.ramdisk, qemu_vendor=args.qemu_vendor)
     except (OSError, ValueError, IndexError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Tulip early modules: {error}\n")

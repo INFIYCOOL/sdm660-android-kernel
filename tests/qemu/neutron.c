@@ -12,7 +12,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-bool test_early_modules(void)
+bool test_modules(const char *stage, const char *path)
 {
 	struct utsname uts;
 	char name[128];
@@ -20,7 +20,7 @@ bool test_early_modules(void)
 
 	if (uname(&uts) || chdir("/lib/modules") || chdir(uts.release))
 		return false;
-	FILE *list = fopen("modules.load", "r");
+	FILE *list = fopen(path, "r");
 	if (!list)
 		return false;
 	while (fgets(name, sizeof(name), list)) {
@@ -37,7 +37,7 @@ bool test_early_modules(void)
 	}
 	bool complete = feof(list) && !ferror(list);
 	fclose(list);
-	printf("Inserted %d early modules on %s\n", count, uts.release);
+	printf("Inserted %d %s modules on %s\n", count, stage, uts.release);
 	return !chdir("/") && complete && count > 0;
 }
 

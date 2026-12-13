@@ -9,8 +9,10 @@ sha256sum "$artifact"/{Image.gz,modules.tar,sdm660_android_defconfig.built} > "$
 work=$(mktemp -d "$out/guest.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/rd"
-python3 -I -B scripts/stage-tulip-early-modules.py "$artifact" "$work/rd"
+python3 -I -B scripts/stage-tulip-early-modules.py --qemu-vendor "$artifact" "$work/rd"
 count=$(wc -l < "$work"/rd/lib/modules/*/modules.load)
+vendor_count=$(wc -l < "$work"/rd/lib/modules/*/modules.vendor)
+test "$((count + vendor_count))" -eq "$(wc -w < android/device/generic/sdm660/tulip/modules.all)"
 aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_NEUTRON -DTULIP_TEST_FSCRYPT -o "$work/rd/init" \
     tests/qemu/{init,verity-fec,neutron,fscrypt}.c
 bash tests/qemu/make-verity-fixture.sh "$work/rd/verity.img"
@@ -22,27 +24,32 @@ mkfs.f2fs -f -O encrypt,extra_attr,inode_checksum,compression "$work/rd/f2fs.img
 gzip -dc "$artifact/Image.gz" > "$work/Image"
 sha256sum "$work/Image" "$work/rd.gz" >> "$out/inputs.txt"
 
+# Leave space for the uncompressed vendor modules and two loop devices.
 # QEMU virt RAM starts at 0x40000000. Reserve 1 MiB, 32 MiB below the end.
+ram_mb=1280
+offset_mb=$((ram_mb - 32))
+ramoops=$(printf '%x' "$((0x40000000 + offset_mb * 1024 * 1024))")
 dtb="$work/virt.dtb"
-board=(qemu-system-aarch64 -cpu max -smp 2 -m 768M -nographic -no-reboot)
+board=(qemu-system-aarch64 -cpu max -smp 2 -m "${ram_mb}M" -nographic -no-reboot)
 "${board[@]}" -machine "virt,dumpdtb=$dtb"
 python3 -I -B tests/test-tulip-vendor-dtb.py --guest "$dtb"
-node=/reserved-memory/ramoops@6e000000
+node=/reserved-memory/ramoops@$ramoops
 fdtput -p -t x "$dtb" /reserved-memory '#address-cells' 2
 fdtput -t x "$dtb" /reserved-memory '#size-cells' 2
 fdtput "$dtb" /reserved-memory ranges
 fdtput -p -t s "$dtb" "$node" compatible ramoops
-fdtput -t x "$dtb" "$node" reg 0 6e000000 0 100000
+fdtput -t x "$dtb" "$node" reg 0 "$ramoops" 0 100000
 fdtput -t x "$dtb" "$node" console-size 80000
 fdtput -t x "$dtb" "$node" record-size 20000
 rc=0
-timeout 180 "${board[@]}" -object "memory-backend-file,id=ram,size=768M,mem-path=$work/ram,share=on" \
+timeout 240 "${board[@]}" -object "memory-backend-file,id=ram,size=${ram_mb}M,mem-path=$work/ram,share=on" \
     -machine virt,memory-backend=ram -dtb "$dtb" -kernel "$work/Image" -initrd "$work/rd.gz" \
     -append 'panic=-1 loglevel=7 printk.devkmsg=on' || rc=$?
-dd if="$work/ram" bs=1M skip=736 count=1 status=none | strings -a > "$out/console.log"
+dd if="$work/ram" bs=1M skip="$offset_mb" count=1 status=none | strings -a > "$out/console.log"
 tail -45 "$out/console.log"
 test "$rc" -eq 0
 grep -F "Inserted $count early modules on " "$out/console.log"
+grep -F "Inserted $vendor_count vendor modules on " "$out/console.log"
 grep -F 'PASS: Tulip platform path matches Qualcomm vendor' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on ext4' "$out/console.log"
 grep -F 'PASS: fscrypt v2 emmc_optimized on f2fs' "$out/console.log"

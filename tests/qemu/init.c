@@ -45,7 +45,7 @@ bool test_fscrypt(const char *type);
 
 bool test_verity_fec(void);
 #ifdef TULIP_NEUTRON
-bool test_early_modules(void);
+bool test_modules(const char *stage, const char *path);
 bool test_usb_class(void);
 bool test_io_controller(void);
 bool test_synthetic_events(void);
@@ -362,7 +362,12 @@ int main(void)
 
 	printf("ANDROID-FEATURES: start\n");
 #ifdef TULIP_NEUTRON
-	check(test_early_modules(), "Tulip early modules inserted in Android order");
+	check(test_modules("early", "modules.load"), "Tulip early modules inserted in Android order");
+	check(test_modules("vendor", "modules.vendor"), "remaining Tulip modules inserted after early drivers");
+	check(!access("/sys/class/ieee80211", F_OK), "Wi-Fi cfg80211 class registered");
+	check(!access("/sys/class/bluetooth", F_OK), "Bluetooth class registered");
+	check(!access("/sys/class/sound", F_OK), "ALSA sound class registered");
+	check(!access("/sys/class/video4linux", F_OK), "V4L2 video class registered");
 	check(!access("/sys/devices/platform/soc/c0c4000.sdhci/subsystem", F_OK) &&
 	      !access("/sys/bus/platform/devices/c0c4000.sdhci/of_node", F_OK),
 	      "Tulip platform path matches Qualcomm vendor");
