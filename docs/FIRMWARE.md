@@ -1,8 +1,6 @@
 # Firmware the mainline kernel asks for (tulip / whyred)
 
-Only firmware is reused from the stock vendor side. Names below are taken from the mainline device trees and driver source
-in qcom-sdm660-7.2.y; "stock location" is where such files are typically found on Xiaomi SDM660 images and must be checked on
-your own images. Android can add `/vendor/firmware/` via `firmware_class.path`; the standalone serial diagnostic has no vendor mount and uses `/lib/firmware/` in its ramdisk.
+The table lists typical locations in Xiaomi SDM660 images. Check your dump against the current device trees and driver sources. The Android product adds `/vendor/firmware/` via `firmware_class.path`. The standalone serial diagnostic uses `/lib/firmware/` in its ramdisk.
 
 | Consumer | File requested | Where the name comes from | Typical stock location | Notes |
 |---|---|---|---|---|
@@ -13,7 +11,8 @@ your own images. Android can add `/vendor/firmware/` via `firmware_class.path`; 
 | Venus video | `qcom/venus-4.4/venus.mdt` (+ `.bNN`) | `&venus firmware-name` | vendor/firmware/venus.* | verified in dts |
 | Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | The SNOC driver requests board data and a firmware descriptor. The WLAN DSP loading path still needs hardware verification. |
 | Bluetooth (WCN3990) | `qca/crbtfw<rom>.tlv`, `qca/crnv<rom>.bin` | name pattern in `btqca.c` for WCN399x | bt_firmware / vendor/firmware | `<rom>` = chip ROM version, known only at runtime |
-| rmtfs (modem storage) | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P` in init.vendor.rc; file_contexts | eMMC partitions, not files | back up with scripts/00-backup-partitions.sh first |
+| Tulip sensor registry | `qcom/sensors/sns.reg-xiaomi,tulip` | `qcom_sns_reg` | board-specific registry or `sns.reg` in the dump | Prefer the board-specific file. Keep device-specific calibration private. |
+| Tulip modem storage | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P -r -s` in `init.tulip.rc` | eMMC partitions | The service opens backing files read-only and keeps modifications in RAM. |
 
 ## Tulip firmware checks
 
@@ -21,9 +20,16 @@ The Linux 7.3.8 staging script reads the ELF program headers for the modem, ADSP
 
 * Bluetooth requires a WCN3990 patch and NVM with the same two ROM digits. Only matched pairs are staged. The actual ROM version still needs a handset probe.
 * The TAS2557 speaker amplifier requests `tas2557_uCDSP.bin` or `tas2557_pg1p0_uCDSP.bin` depending on chip revision. Staging checks the minimum header length and magic. The amplifier driver must validate the rest.
-* When present, Keymaster and Gatekeeper need their numbered segments and a matching 32-bit or 64-bit common library. These files alone cannot provide the vendor QSEECom driver or unlock encrypted data.
+* The sensor registry must extend beyond offset `0x611c` for the last SMGR group. This size check cannot validate the calibration or board identity.
+* Staging preserves `keymaster.mdt`, `keymaster64.mdt` and `gatekeeper.mdt` independently when supplied. Each needs its numbered segments and a matching `cmnlib` or `cmnlib64` based on ELF class. Both public [Keymaster references](TULIP_SECURITY.md) contain `/vendor/firmware_mnt/image`. The staging directory under `/vendor/firmware` serves the kernel. The vendor loader's search path and QSEECom interface require separate integration.
 
 Use a single stock dump. Invalid sets stop publication. Missing optional apps or amplifier revisions cannot silently replace a previously staged copy. The offline tests use synthetic files. They establish file layout only. Signature verification and device operation remain untested. No stock dump is included in the diagnostic.
+
+## Tulip wireless regulatory database
+
+The product copies `regulatory.db` and `regulatory.db.p7s` from `android/device/generic/sdm660/tulip/wireless-regdb/` to `/vendor/firmware/` and the license to `/vendor/etc/wireless-regdb/`. QEMU uses the same pair under `/lib/firmware/`. The built kernel requires a signed database and includes regulatory keys. `tests/test-tulip-product.py` checks all three deployed digests.
+
+The [upstream archive](https://www.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz) matched [kernel.org's checksum list](https://mirrors.edge.kernel.org/pub/software/network/wireless-regdb/sha256sums.asc) at SHA-256 `b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d`. Both binaries are byte-for-byte upstream copies. The license omits the final blank line. The guest rejects missing or malformed regulatory data. Hardware association still needs WCN3990 board data and a physical radio.
 
 ## Tulip Wi-Fi board data
 

@@ -2,9 +2,9 @@
 
 Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
-[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [47 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49097787175). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
+[Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [52 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49124942344). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
 
-[Tulip product changes and packaging](handoff/tulip-7.3.8/d7f934e/README.md) cover the sensor manager, lights, battery status, Wi-Fi MAC handling and infrared. QEMU loaded the 17 early modules and the other 73 vendor modules. The separate phone diagnostic retains only the 17 early modules. The Android device files need a product build and hardware validation.
+[Tulip product changes and packaging](handoff/tulip-7.3.8/be09c0d/README.md) include the sensor registry, protection-domain mapper, modem storage and signed wireless database. QEMU loaded 17 early and 75 additional signed modules and completed a local multi-block QRTR transfer using the product daemon source. The phone diagnostic contains only the 17 early modules. The Android device files need a product build and hardware validation.
 
 [Patch 0017](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49073349907) selects the ERM motor on both Tulip panels. [Stock firmware staging](docs/FIRMWARE.md) now checks DSP and trusted app segments, TAS2557 headers and Bluetooth ROM pairs.
 
@@ -14,7 +14,7 @@ Patch 0016 exposes Android USB gadget state. The kernel also supports the legacy
 
 The last handset capture lasted 234 seconds. The [28632a1 image](handoff/tulip-7.3.8/28632a1/README.md) verified the native SDHCI path. Android mounted the five logical volumes and metadata. The previous generic block denials and repeated qseecomd exits disappeared. The vendor listener wait finished in 79 ms. Keymaster and Gatekeeper then aborted 43 times each. Android waited at `vdc keymaster earlyBootEnded`. No Zygote launch was recorded.
 
-Userdata reported F2FS 0x1499 with casefold and cache reported 0x0499. The earlier kernel lacked Unicode support. The new kernel enables it and passes both synthetic filesystem tests. The saved invalid block address flags, real encrypted data access, hardware RNG and security service failures remain open. The [latest diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) has no handset result yet.
+Userdata reported F2FS 0x1499 with casefold and cache reported 0x0499. The earlier kernel lacked Unicode support. The new kernel passed encrypted remounts, key removal and restoration on both guest layouts. A saved `invalid_blkaddr` bit alone allowed read-only mounts of otherwise valid fixtures. Actual block health, encrypted data access, hardware RNG and [security service failures](docs/TULIP_SECURITY.md) remain open. The [latest diagnostic](handoff/tulip-7.3.8/4b94c34/README.md) has no handset result yet.
 
 ### Earlier captures
 
