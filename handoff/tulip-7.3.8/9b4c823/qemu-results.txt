@@ -1,0 +1,49 @@
+Selected guest output from https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49071636946
+
+17c7d42390b9c7a0e2a2983bc5a87a4ea4738193b124f61eee50ee3916433473  Image.gz
+a2384527dafe33764dc87c2dcf4280766a7f80258d89a6d2969259669cbd2ba7  modules.tar
+a52e8ed17f7eb1f14903b9939056bd34b441912270bb88c3a9e02f0253d25c25  sdm660_android_defconfig.built
+
+[   11.110396] ANDROID-FEATURES: start
+[   11.420565] Inserted 17 early modules on 7.3.8-sdm660+
+[   11.421359] PASS: Tulip early modules inserted in Android order
+[   11.427548] PASS: Tulip platform path matches Qualcomm vendor
+[   11.456339] PASS: Android USB class supports two gadgets, removal and ID reuse
+[   11.491751] PASS: Android legacy blkio accepts BFQ and I/O priority writes
+[   11.492847] PASS: Android can open /proc/bootconfig
+[   11.500710] PASS: tracefs creates and removes a synthetic event
+[   11.501808] PASS: /proc/uid_io/stats exists
+[   11.502408] PASS: /proc/uid_cputime/show_uid_stat exists
+[   11.504553] PASS: /proc/uid_procstat/set exists
+[   11.506847] PASS: /proc/net/xt_quota exists (xt_quota2 initialised)
+[   11.874835] PASS: dm-verity FEC recovers a damaged AVB-style data block
+[   11.963484] fscrypt: AES-256-XTS using blk-crypto-fallback
+[   12.089929] PASS: fscrypt v2 emmc_optimized on ext4
+[   12.493264] PASS: fscrypt v2 emmc_optimized on f2fs
+[   12.497610] PASS: binderfs control device opens
+[   12.500347] PASS: binder negotiates ABI and accepts a context manager
+[   12.501166] PASS: hwbinder negotiates ABI and accepts a context manager
+[   12.501891] PASS: vndbinder negotiates ABI and accepts a context manager
+[   12.511432] PASS: /proc/pressure/cpu
+[   12.512444] PASS: /proc/pressure/io
+[   12.513231] PASS: /proc/pressure/memory
+[   12.528893] PASS: Android legacy cpuset controller exposes CPU and memory masks
+[   12.543794] PASS: Android legacy memory controller exposes child usage and limits
+[   12.549560] PASS: Android userspace can negotiate the user-mode-only userfaultfd API
+[   12.551754] PASS: memfd_create
+[   12.552604] PASS: memfd ftruncate
+[   12.553186] PASS: memfd write
+[   12.553965] PASS: memfd seals incl. F_SEAL_FUTURE_WRITE
+[   12.554436] PASS: memfd read back
+[   12.561574] PASS: uid_io/stats has a line for uid 0
+[   12.562353] PASS: create /tmp/fsync-test
+[   12.564474] PASS: completed 20 writes and fsyncs
+[   12.573515] PASS: fsync counter rose by at least 20 (patch 0003)
+[   12.612373] PASS: started all UID stress workers
+[   37.633691] PASS: UID stress worker completed its operations
+[   37.634623] PASS: UID stress worker completed its operations
+[   37.635312] PASS: UID stress worker completed its operations
+[   37.635672] PASS: UID stress worker completed its operations
+[   37.637966] PASS: UID stress worker completed its operations
+[   37.638378] ANDROID-FEATURES: OK (0 failures)
+[   37.650498] reboot: Power down

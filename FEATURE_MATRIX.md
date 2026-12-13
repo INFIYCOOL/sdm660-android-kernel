@@ -1,8 +1,8 @@
 # Feature matrix (tulip) - status: works / partial / broken / missing / untested
 | Feature | Mainline status | Notes |
 |---|---|---|
-| Boot + USB gadget | partial | Two Tulip serial logs on 7.3.8 reached Android second-stage init. Patch 0016 adds the Android USB state class and notifications. Physical cable events, ADB and framework startup remain unverified on this build. |
-| Android storage and keys | partial | All five logical volumes mounted on hardware. Keymaster 3.0 and android.security.maintenance were unavailable. The diagnostic keeps eMMC read-only. Encrypted userdata unlock remains unverified. |
+| Boot + USB gadget | partial | The 5fc236c handset capture shows the Android USB state as CONFIGURED, a working serial stream and second-stage init. Android ADB and framework startup remain unverified. |
+| Android storage and keys | partial | Five logical volumes and metadata mounted on hardware. The 9b4c823 candidate addresses generic partition labels. QSEECom, Keymaster and encrypted userdata unlock remain open. The diagnostic keeps eMMC read-only. |
 | Display (Shenchao E7T) | partial | DSI bound and `msmdrmfb` registered; visible output is not confirmed. Patch 0009 enables the PM660L backlight driver's string detection after overvoltage faults, as in the [Tulip vendor PMIC configuration](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/xiaomi/longcheer/common/longcheer-pm660.dtsi). Fault recovery is not hardware-tested. |
 | Touchscreen | untested | Novatek early module and dependencies are packaged. The mainline client address matches the vendor firmware-report address. Handset input events are unverified. [4.19 cross-check](docs/REFERENCE_4_19.md) |
 | Buttons (power/vol) | untested | |
