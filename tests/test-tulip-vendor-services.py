@@ -1,0 +1,43 @@
+"""Exercise dependency discovery using synthetic ELF files and Android init rules."""
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+inventory = runpy.run_path(str(ROOT / 'scripts/tulip-vendor-services.py'))['inventory']
+
+
+class Inventory(unittest.TestCase):
+    def test_vendor_dependencies(self):
+        (ROOT / 'out').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / 'out') as tmp:
+            root = Path(tmp)
+            for directory in ('etc/init/hw', 'bin/hw', 'lib64'):
+                (root / directory).mkdir(parents=True)
+            (root / 'etc/init/hw/init.target.rc').write_text(
+                'service keymaster-3-0 /vendor/bin/hw/fixture --flag\n'
+                'service unrelated /vendor/bin/other\n'
+                'service vendor.qseecomd /system/vendor/bin/qseecomd\n')
+            compiler = ['cc', '-shared', '-fPIC', '-nostdlib', '-x', 'c', '-']
+            lib = root / 'lib64/libfixture.so'
+            subprocess.run([*compiler, '-o', lib], check=True,
+                           input=b'const char *node(void) {return "/dev/qseecom";}')
+            subprocess.run([*compiler, '-o', root / 'bin/hw/fixture', '-L', root / 'lib64',
+                            '-lfixture'], check=True,
+                           input=b'extern const char *node(void); const char *use(void){return node();}')
+            report = inventory(root)
+            self.assertEqual(report['missing_vendor_paths'], ['bin/qseecomd'])
+            self.assertEqual(len(report['services']), 2)
+            info = report['files']['lib64/libfixture.so']
+            self.assertEqual(info['device_strings'], ['/dev/qseecom'])
+            self.assertEqual(info['bits'], 64)
+            lib.unlink()
+            lib.symlink_to('../../outside')
+            with self.assertRaisesRegex(ValueError, 'outside vendor tree'):
+                inventory(root)
+
+
+if __name__ == '__main__':
+    unittest.main()
