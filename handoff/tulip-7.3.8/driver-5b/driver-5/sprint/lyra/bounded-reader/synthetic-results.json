@@ -1,0 +1,28 @@
+{
+  "complete": {
+    "stop": "both_aborts",
+    "incomplete": false,
+    "truncated": false,
+    "keymaster": {
+      "status": "valid_first_evidence",
+      "category": "qsee_open"
+    },
+    "gatekeeper": {
+      "status": "valid_first_evidence",
+      "category": "allocator"
+    }
+  },
+  "truncated": {
+    "stop": "partial_eof",
+    "incomplete": true,
+    "truncated": true,
+    "keymaster": {
+      "status": "valid_first_evidence",
+      "category": "qsee_open"
+    },
+    "gatekeeper": {
+      "status": "missing_abort",
+      "category": "unknown"
+    }
+  }
+}

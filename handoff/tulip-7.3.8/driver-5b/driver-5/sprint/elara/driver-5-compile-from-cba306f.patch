@@ -1,0 +1,87 @@
+diff --git a/.github/workflows/check-tulip-qseecom.yml b/.github/workflows/check-tulip-qseecom.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/check-tulip-qseecom.yml
+@@ -0,0 +1,82 @@
++name: Check Tulip QSEECom objects
++
++on:
++  workflow_dispatch:
++    inputs:
++      neutron_tag:
++        description: "Neutron release tag to pin (empty = latest)"
++        required: false
++        type: string
++        default: ""
++
++permissions:
++  contents: read
++
++jobs:
++  compile:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++
++      - name: Require driver-5 and a fresh Clang tree
++        run: |
++          set -euo pipefail
++          test -s patches/0018-misc-tulip-qseecom.patch
++          test -s compat/tulip/tulip-qseecom.c
++          mkdir linux-clang
++
++      - name: Install build dependencies
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y build-essential flex bison bc libssl-dev libelf-dev \
++            device-tree-compiler zstd kmod cpio libarchive-tools curl xz-utils git python3
++
++      - name: Prepare pinned source and verify staged driver
++        run: |
++          set -euo pipefail
++          bash scripts/prepare-kernel.sh linux-clang
++          for file in tulip-qseecom.c qseecom-{abi,buffer,modfd}.h; do
++            cmp "compat/tulip/$file" "linux-clang/drivers/misc/$file"
++          done
++          grep -Fx '#ifdef CONFIG_TULIP_QSEECOM' linux-clang/drivers/firmware/qcom/qcom_scm.c
++
++      - name: Check ordinary defconfig and compile gated objects with Neutron
++        env:
++          NEUTRON_TAG: ${{ inputs.neutron_tag }}
++        run: |
++          set -euo pipefail
++          export NEUTRON_DIR="$RUNNER_TEMP/neutron-clang"
++          bash scripts/setup-neutron-clang.sh linux-clang
++          export PATH="$NEUTRON_DIR/bin:$PATH" ARCH=arm64 LLVM=1
++          cp configs/sdm660_android_defconfig linux-clang/arch/arm64/configs/
++          cd linux-clang
++
++          check_config() {
++            bash ../scripts/check-tulip-storage.sh .config
++            for option in CC_IS_CLANG SECURITY_SELINUX DM_CRYPT QCOM_SCM QCOM_QSEECOM COMPAT; do
++              grep -Fx "CONFIG_$option=y" .config
++            done
++            local state
++            state=$(grep -E '^(# )?CONFIG_TULIP_QSEECOM( |=)' .config)
++            echo "$state"
++            test "$state" = "$1"
++          }
++
++          make sdm660_android_defconfig
++          check_config '# CONFIG_TULIP_QSEECOM is not set'
++          scripts/config --file .config -e TULIP_QSEECOM
++          make olddefconfig
++          check_config 'CONFIG_TULIP_QSEECOM=y'
++
++          objects=(drivers/firmware/qcom/qcom_scm.o drivers/misc/tulip-qseecom.o)
++          for obj in "${objects[@]}"; do
++            test ! -e "$obj" || { echo "Unexpected existing $obj" >&2; exit 1; }
++          done
++          make -j"$(nproc)" "${objects[@]}"
++          for obj in "${objects[@]}"; do
++            test -s "$obj" || { echo "Missing or empty $obj" >&2; exit 1; }
++          done
++          sha256sum "${objects[@]}"

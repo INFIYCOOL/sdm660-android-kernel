@@ -1,0 +1,192 @@
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2356,6 +2356,117 @@ static void qcom_scm_qseecom_free(void *data)
+ 	platform_device_put(qseecom_dev);
+ }
+
++#ifdef CONFIG_TULIP_QSEECOM
++/* A suspended transaction may still own its buffer. Keep at most one
++ * allocation pinned and prevent further Tulip sends until a reset.
++ */
++static void *tulip_pending;
++
++static int tulip_km_version(u32 app_id, const void *request, size_t size, void *reply)
++{
++	/* Both observed ARM64 KeymasterUtils constructors use these exact
++	 * records, including the last zero word in the SET request.
++	 */
++	static const __le32 get[] = { cpu_to_le32(0x200) };
++	static const __le32 set[] = {
++		cpu_to_le32(0x207), cpu_to_le32(4), cpu_to_le32(5),
++		cpu_to_le32(4), cpu_to_le32(5), 0,
++	};
++	const size_t len = TULIP_KM_WINDOW;
++	const __le32 *record;
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc feature = {
++		.owner = QSEECOM_TZ_OWNER_SIP,
++		.svc = QSEECOM_TZ_SVC_INFO,
++		.cmd = QSEECOM_TZ_CMD_INFO_VERSION,
++		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
++		.args = { 15 }, /* Xiaomi whitelist feature */
++	};
++	struct qcom_scm_desc send = {
++		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
++		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
++		.cmd = QSEECOM_TZ_CMD_APP_SEND,
++		.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL, QCOM_SCM_RW,
++					 QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
++	};
++	phys_addr_t pa;
++	u8 *buf;
++	int ret;
++
++	if (!app_id || !request || !reply)
++		return -EINVAL;
++	if (size == sizeof(get))
++		record = get;
++	else if (size == sizeof(set))
++		record = set;
++	else
++		return -EOPNOTSUPP;
++	if (memcmp(request, record, size))
++		return -EOPNOTSUPP;
++	mutex_lock(&qcom_scm_qseecom_call_lock);
++	if (tulip_pending) {
++		ret = -ESHUTDOWN;
++		goto out;
++	}
++	/* Only an explicit zero permits the legacy five-argument form. */
++	ret = __qcom_scm_qseecom_call(&feature, &res);
++	if (ret)
++		goto out;
++	if (res.result) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
++	buf = qcom_tzmem_alloc(__scm->mempool, len, GFP_KERNEL);
++	if (!buf) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	pa = qcom_tzmem_to_phys(buf);
++	/* Resident TA class is unknown. Respect Xiaomi's stricter 32-bit end. */
++	if (!pa || pa > U32_MAX - len) {
++		ret = -EOVERFLOW;
++		goto free;
++	}
++	memcpy(buf, record, size);
++	/* Never give userspace a zero status from an unwritten reply. */
++	memset(buf + size, 0xff, len - size);
++	send.args[0] = app_id;
++	send.args[1] = pa;
++	send.args[2] = size;
++	send.args[3] = pa + size;
++	send.args[4] = len - size;
++	dma_wmb();
++	ret = __qcom_scm_qseecom_call(&send, &res);
++	dma_rmb();
++	if (ret)
++		goto free;
++	if (res.result == QSEECOM_RESULT_FAILURE) {
++		ret = -EIO;
++		goto free;
++	}
++	if (res.result != QSEECOM_RESULT_SUCCESS) {
++		tulip_pending = buf;
++		ret = -EPROTO;
++		goto out;
++	}
++	if (!memchr_inv(buf + size, 0xff, len - size)) {
++		ret = -EPROTO;
++		goto free;
++	}
++	memcpy(reply, buf + size, len - size);
++free:
++	memzero_explicit(buf, len);
++	qcom_tzmem_free(buf);
++out:
++	mutex_unlock(&qcom_scm_qseecom_call_lock);
++	return ret > 0 ? -EIO : ret;
++}
++
++static const struct qcom_scm_tulip_ops tulip_ops = {
++	.version = tulip_km_version,
++};
++#endif
++
+ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
+ {
+ 	struct platform_device *qseecom_dev;
+@@ -2379,6 +2490,26 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
+
+ 	dev_info(scm->dev, "qseecom: found qseecom with version 0x%x\n", version);
+
++#ifdef CONFIG_TULIP_QSEECOM
++	/* Separate from the generic app bus and its machine allowlist. */
++	if (version == 0x1001000 &&
++	    of_machine_is_compatible("xiaomi,tulip") &&
++	    of_machine_is_compatible("qcom,sdm636") &&
++	    __get_convention() == SMC_CONVENTION_ARM_64) {
++		struct platform_device *legacy;
++
++		legacy = platform_device_register_data(scm->dev, "tulip-qseecom",
++						       PLATFORM_DEVID_NONE, &tulip_ops,
++						       sizeof(tulip_ops));
++		if (IS_ERR(legacy))
++			ret = PTR_ERR(legacy);
++		else
++			ret = devm_add_action_or_reset(scm->dev, qcom_scm_qseecom_free, legacy);
++		if (ret)
++			dev_err(scm->dev, "Tulip QSEECom registration failed: %d\n", ret);
++	}
++#endif
++
+ 	if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
+ 		dev_info(scm->dev, "qseecom: untested machine, skipping\n");
+ 		return 0;
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -595,4 +595,14 @@ config UID_SYS_STATS
+ 	  /proc/uid_procstat/set interface. Used by Android's storaged and
+ 	  battery statistics. Ported from the Android common kernel.
+
++config TULIP_QSEECOM
++	bool "Xiaomi Tulip legacy Android QSEECom interface (experimental)"
++	depends on ARM64 && ARCH_QCOM && OF && QCOM_SCM=y && QCOM_QSEECOM
++	depends on DMA_SHARED_BUFFER && SECURITY_SELINUX
++	default n
++	help
++	  Enable the restricted Android QSEECom ABI on a matching Tulip
++	  board and firmware only. Requires the matching vendor device
++	  permissions and policy. Incomplete, leave disabled by default.
++
+ endmenu
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -72,3 +72,4 @@ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
+ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
++obj-$(CONFIG_TULIP_QSEECOM)	+= tulip-qseecom.o
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -169,6 +169,14 @@ int qcom_scm_shm_bridge_delete(u64 handle);
+
+ #ifdef CONFIG_QCOM_QSEECOM
+
++#ifdef CONFIG_TULIP_QSEECOM
++/* Private platform data for the built-in Tulip child. */
++#define TULIP_KM_WINDOW 0xa000U
++struct qcom_scm_tulip_ops {
++	int (*version)(u32 app_id, const void *request, size_t size, void *reply);
++};
++#endif
++
+ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
+ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size);

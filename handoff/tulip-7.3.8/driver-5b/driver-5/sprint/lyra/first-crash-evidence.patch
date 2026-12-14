@@ -1,0 +1,197 @@
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+index 12859b0..229c601 100644
+--- a/scripts/tulip-first-failure.py
++++ b/scripts/tulip-first-failure.py
+@@ -5,6 +5,7 @@ Mixed timestamp formats, decreasing monotonic time and explicit reboot boundarie
+ invalidate both results.
+ Only PID 1 init records delimit service lifetimes. Missing boundaries or
+ conflicting categories can leave a result unknown. Evidence is not a diagnosis.
++Use --evidence to include the status of each HAL's first observed abort.
+ """
+ 
+ import json
+@@ -47,8 +48,27 @@ def category_for(service, tag, message):
+             return category
+ 
+ 
+-def classify(lines):
++def finding(status, category='unknown'):
++    return {'status': status, 'category': category}
++
++
++def conflicting_stream():
++    return {name: finding('conflicting_evidence') for name in SERVICES.values()}
++
++
++def first_abort(owner, service, hits):
++    if owner is None and not hits:
++        return finding('missing_pid1_start')
++    if owner != service or 'unknown' in hits or len(hits) > 1:
++        return finding('conflicting_evidence')
++    if not hits:
++        return finding('missing_matching_error')
++    return finding('valid_first_evidence', next(iter(hits)))
++
++
++def check_evidence(lines):
+     active, result = {}, {}
++    started = set()
+     seen_first_stage = seen_init_activity = False
+     monotonic = previous = None
+     evidence = {service: set() for service in SERVICES}
+@@ -60,25 +80,25 @@ def classify(lines):
+         if monotonic is None:
+             monotonic = stamp is not None
+         if monotonic != (stamp is not None):
+-            return dict.fromkeys(SERVICES.values(), 'unknown')
++            return conflicting_stream()
+         if stamp is not None:
+             seconds, fraction = stamp.split('.')
+             current = (int(seconds), fraction.ljust(9, '0'))
+             if previous is not None and current < previous:
+-                return dict.fromkeys(SERVICES.values(), 'unknown')
++                return conflicting_stream()
+             previous = current
+         if pid == '1' and tag == 'init':
+             if re.match(r'InitFatalReboot\b', message):
+-                return dict.fromkeys(SERVICES.values(), 'unknown')
++                return conflicting_stream()
+             if message == 'init first stage started!':
+                 if seen_first_stage or seen_init_activity:
+-                    return dict.fromkeys(SERVICES.values(), 'unknown')
++                    return conflicting_stream()
+                 seen_first_stage = True
+                 continue
+             if message == 'init second stage started!':
+                 # A new boot can reuse both a service name and its former PID.
+                 if seen_init_activity:
+-                    return dict.fromkeys(SERVICES.values(), 'unknown')
++                    return conflicting_stream()
+                 seen_init_activity = True
+                 continue
+             event = 'init: ' + message
+@@ -92,8 +112,10 @@ def classify(lines):
+             if owner in SERVICES and owner != service:
+                 evidence[owner].add('unknown')
+             if start:
+-                if service in SERVICES and (child == '1' or owner or service in active.values()):
+-                    evidence[service].add('unknown')
++                if service in SERVICES:
++                    started.add(service)
++                    if child == '1' or owner or service in active.values():
++                        evidence[service].add('unknown')
+                 active[child] = service
+                 continue
+             active.pop(child, None)
+@@ -103,8 +125,7 @@ def classify(lines):
+             if service in active.values():
+                 hits.add('unknown')
+             if end[3] in boot['ABORT_SIGNALS']:
+-                unique = owner == service and len(hits) == 1
+-                result[service] = next(iter(hits)) if unique else 'unknown'
++                result[service] = first_abort(owner, service, hits)
+             if service not in active.values():
+                 hits.clear()
+             continue
+@@ -113,8 +134,22 @@ def classify(lines):
+             category = category_for(service, tag, message)
+             if category:
+                 evidence[service].add(category)
+-    return {name: result.get(service, 'unknown') for service, name in SERVICES.items()}
++    for service in SERVICES:
++        if service not in result:
++            hits = evidence[service]
++            if 'unknown' in hits or len(hits) > 1:
++                result[service] = finding('conflicting_evidence')
++            else:
++                result[service] = finding('missing_abort' if service in started else 'missing_pid1_start')
++    return {name: result[service] for service, name in SERVICES.items()}
++
++
++def classify(lines):
++    return {name: row['category'] for name, row in check_evidence(lines).items()}
+ 
+ 
+ if __name__ == '__main__':
+-    print(json.dumps(classify(line.decode('utf-8', 'replace') for line in sys.stdin.buffer)))
++    if sys.argv[1:] not in ([], ['--evidence']):
++        sys.exit('Usage: tulip-first-failure.py [--evidence]')
++    report = check_evidence if sys.argv[1:] else classify
++    print(json.dumps(report(line.decode('utf-8', 'replace') for line in sys.stdin.buffer)))
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index 6b34baf..1f8c058 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -9,7 +9,9 @@ import unittest
+ 
+ 
+ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tulip-first-failure.py'
+-classify = runpy.run_path(str(SCRIPT))['classify']
++parser = runpy.run_path(str(SCRIPT))
++classify = parser['classify']
++check_evidence = parser['check_evidence']
+ KM, GK = 'keymaster-3-0', 'gatekeeper-1-0'
+ UNKNOWN = {'keymaster': 'unknown', 'gatekeeper': 'unknown'}
+ 
+@@ -32,6 +34,61 @@ APP = record(70, 'QSEEComAPI', 'QSEECom_start_app failed: -1')
+ LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixture.so" not found'
+ 
+ 
++class EvidenceStatus(unittest.TestCase):
++    def test_five_statuses_for_each_hal(self):
++        for service, name in ((KM, 'keymaster'), (GK, 'gatekeeper')):
++            begin, abort = start(service), end(service, reason='received SIGABRT')
++            other_pid = record(701, 'QSEEComAPI', 'QSEECom_start_app failed')
++            fake = record(2, 'init', f"started service '{service}' has pid 70")
++            for status, events in (
++                    ('missing_pid1_start', []),
++                    ('missing_pid1_start', [fake, OPEN, abort]),
++                    ('missing_abort', [begin]),
++                    ('missing_abort', [begin, OPEN, end(service, reason='exited with status 6')]),
++                    ('missing_matching_error', [begin, other_pid, abort]),
++                    ('missing_matching_error', [OPEN, begin, abort, APP]),
++                    ('conflicting_evidence', [begin, OPEN, APP, abort]),
++                    ('conflicting_evidence', [begin, OPEN, end(service, 71)]),
++                    ('valid_first_evidence', [begin, OPEN, OPEN, abort])):
++                with self.subTest(service=service, status=status):
++                    row = check_evidence(iter([ENTRY, *events]))[name]
++                    expected = 'qsee_open' if status == 'valid_first_evidence' else 'unknown'
++                    self.assertEqual(row, {'status': status, 'category': expected})
++
++    def test_incomplete_first_abort_is_final_but_other_hal_is_independent(self):
++        for first, status in (([end()], 'missing_pid1_start'),
++                              ([start(), end()], 'missing_matching_error'),
++                              ([start(), APP, OPEN, end()], 'conflicting_evidence')):
++            lines = [ENTRY, start(GK, 81), *first, start(), OPEN, end(),
++                     record(81, 'ion', 'ion_alloc failed'), end(GK, 81)]
++            self.assertEqual(check_evidence(lines), {
++                'keymaster': {'status': status, 'category': 'unknown'},
++                'gatekeeper': {'status': 'valid_first_evidence', 'category': 'allocator'}})
++
++    def test_pid_reuse_requires_a_fresh_start(self):
++        closed = [start(), APP, end(reason='received SIGTERM')]
++        self.assertEqual(check_evidence([*closed, OPEN, end()])['keymaster']['status'], 'missing_pid1_start')
++        self.assertEqual(check_evidence([*closed, start(), end()])['keymaster']['status'], 'missing_matching_error')
++
++    def test_ambiguous_identity_and_cross_boot_stream(self):
++        for events in ([start(), start(GK), OPEN, end(), end(GK)],
++                       [start(), OPEN, end(), ENTRY],
++                       [start(), OPEN.replace('01-01 00:00:01.123', '21.123'), end()]):
++            for row in check_evidence(events).values():
++                self.assertEqual(row, {'status': 'conflicting_evidence', 'category': 'unknown'})
++        peer = record(70, 'GatekeeperHalDevice', 'TA version mismatch')
++        self.assertEqual(check_evidence([start(), peer, end()])['keymaster']['status'], 'conflicting_evidence')
++
++    def test_cli_reports_only_fixed_fields(self):
++        data = ''.join([ENTRY, start(), record(70, 'linker', LOADER, 'F'), end(), start(GK, 71)]).encode()
++        run = subprocess.run([sys.executable, '-I', '-B', SCRIPT, '--evidence'],
++                             input=data + b'\xffsynthetic-noise\n', capture_output=True, check=True)
++        self.assertEqual(run.stderr, b'')
++        self.assertEqual(json.loads(run.stdout), {
++            'keymaster': {'status': 'valid_first_evidence', 'category': 'loader'},
++            'gatekeeper': {'status': 'missing_abort', 'category': 'unknown'}})
++
++
+ class FirstFailure(unittest.TestCase):
+     def test_monotonic_clock_and_boot_reset(self):
+         def timed(line, stamp):

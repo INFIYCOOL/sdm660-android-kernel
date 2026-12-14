@@ -1,0 +1,93 @@
+diff --git a/scripts/tulip-boot-progress.py b/scripts/tulip-boot-progress.py
+index 6480eab..0494b2f 100644
+--- a/scripts/tulip-boot-progress.py
++++ b/scripts/tulip-boot-progress.py
+@@ -33,9 +33,9 @@ def progress(lines):
+         if line.startswith(('Kernel panic', 'reboot: Restarting system', 'init: InitFatalReboot')):
+             fatal = True
+             break
++        if entered and line in ('init: init first stage started!', 'init: init second stage started!'):
++            raise ValueError('Multiple init stages after entry. Supply one boot per report.')
+         if line == 'init: init second stage started!':
+-            if entered:
+-                raise ValueError('Multiple second stages. Supply one boot per report.')
+             entered = True
+         if not entered or not line.startswith('init: '):
+             continue
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+index f87f0b7..da49667 100644
+--- a/scripts/tulip-first-failure.py
++++ b/scripts/tulip-first-failure.py
+@@ -1,7 +1,7 @@
+ """Classify evidence preceding the first init-reported SIGABRT per Tulip HAL.
+ 
+-Read one chronological logcat -v threadtime stream on stdin. A second-stage
+-marker after service activity or a previous marker invalidates both results.
++Read one chronological logcat -v threadtime stream on stdin. Fatal reboots,
++repeated stages and stages following service activity invalidate both results.
+ Only PID 1 init records delimit service lifetimes. Missing boundaries or
+ conflicting categories can leave a result unknown. Evidence is not a diagnosis.
+ """
+@@ -44,7 +44,7 @@ def category_for(service, tag, message):
+ 
+ def classify(lines):
+     active, result = {}, {}
+-    seen_init_activity = False
++    seen_first_stage = seen_init_activity = False
+     evidence = {service: set() for service in SERVICES}
+     for line in lines:
+         record = RECORD.fullmatch(line.strip())
+@@ -52,6 +52,13 @@ def classify(lines):
+             continue
+         pid, priority, tag, message = record.groups()
+         if pid == '1' and tag == 'init':
++            if re.match(r'InitFatalReboot\b', message):
++                return dict.fromkeys(SERVICES.values(), 'unknown')
++            if message == 'init first stage started!':
++                if seen_first_stage or seen_init_activity:
++                    return dict.fromkeys(SERVICES.values(), 'unknown')
++                seen_first_stage = True
++                continue
+             if message == 'init second stage started!':
+                 # A new boot can reuse both a service name and its former PID.
+                 if seen_init_activity:
+diff --git a/tests/test-tulip-boot-progress.py b/tests/test-tulip-boot-progress.py
+index f01eb44..20f4093 100644
+--- a/tests/test-tulip-boot-progress.py
++++ b/tests/test-tulip-boot-progress.py
+@@ -70,8 +70,11 @@ class BootProgress(unittest.TestCase):
+         self.assertTrue(progress([ENTRY, ZYGOTE, DONE, 'reboot: Restarting system'])['fatal_or_reboot'])
+ 
+     def test_one_boot_per_report(self):
+-        with self.assertRaises(ValueError):
+-            progress([ENTRY, ZYGOTE, ENTRY, DONE])
++        first = 'init: init first stage started!'
++        self.assertTrue(progress([first, ENTRY, ZYGOTE, DONE])['boot_completed_after_zygote'])
++        for boundary in (first, ENTRY):
++            with self.assertRaises(ValueError):
++                progress([ENTRY, ZYGOTE, boundary, DONE])
+ 
+     def test_cli_never_echoes_input(self):
+         data = ENTRY.encode() + b'\xfffixture-only\ninit: starting service \'zygote\'...\n'
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index 2bdeecf..b13bfca 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -33,6 +33,17 @@ LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixtur
+ 
+ 
+ class FirstFailure(unittest.TestCase):
++    def test_first_stage_and_fatal_reboot(self):
++        first = record(1, 'init', 'init first stage started!', 'I')
++        life = [start(GK, 81), record(81, 'ion', 'ion_alloc failed'), end(GK, 81, 'received SIGABRT')]
++        self.assertEqual(classify([first, ENTRY, *life]), dict(UNKNOWN, gatekeeper='allocator'))
++        self.assertEqual(classify([first, first, *life]), UNKNOWN)
++        self.assertEqual(classify([ENTRY, first, *life]), UNKNOWN)
++        for boundary in (first, record(1, 'init', 'InitFatalReboot'),
++                         record(1, 'init', 'InitFatalReboot: rebooting into bootloader')):
++            for pos in (1, 2, 3):
++                self.assertEqual(classify(life[:pos] + [boundary] + life[pos:]), UNKNOWN)
++
+     def test_no_pid_correlation_across_second_stage(self):
+         for lines in ([start(), ENTRY, OPEN, end()], [start(), OPEN, ENTRY, end()],
+                       [ENTRY, ENTRY, start(), OPEN, end()],

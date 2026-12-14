@@ -1,0 +1,185 @@
+diff --git a/tests/test-tulip-qseecom.sh b/tests/test-tulip-qseecom.sh
+index c95b19d..8499ead 100644
+--- a/tests/test-tulip-qseecom.sh
++++ b/tests/test-tulip-qseecom.sh
+@@ -14,12 +14,28 @@ else
+         -o "$work/qseecom.h"
+ fi
+ echo "203c76d43129154049e207bd5a81d0871460a7b67ec1e64a3b31fc44ffc27f91  $work/qseecom.h" | sha256sum -c -
+-flags=(-Wall -Wextra -Werror -O2 -I"$work" tests/tulip-qseecom-abi.c)
++# Compile the driver's actual local release path against userspace stand-ins.
++# Missing or renamed definitions must fail compilation, never skip the test.
++sed -n '
++    /^struct tulip_qsee_file {$/,/^};$/p
++    /^static void tulip_drop_client(/,/^}$/p
++    /^static bool tulip_keymaster(/,/^}$/p
++    /^static int tulip_dispatch(/,/^}$/p
++    /^static long tulip_ioctl(/,/^}$/p
++' compat/tulip/tulip-qseecom.c > "$work/tulip-dispatch.h"
++flags=(-Wall -Wextra -Werror -O2 -DTULIP_TEST_DISPATCH -I"$work" tests/tulip-qseecom-abi.c)
+ "${CC:-cc}" "${flags[@]}" -o "$work/host"
+ "$work/host"
++run_arm() {
++    local bits=$1 emulator=$2 binary=$3
++    test -s "$binary"
++    "$emulator" "$binary" | tee "$binary.log"
++    grep -Fxq "PASS Xiaomi 4.19 $bits-bit UNLOAD_APP local client release" "$binary.log"
++    grep -Fxq "PASS Xiaomi 4.19 QSEECom $bits-bit layout and bounded shared buffers" "$binary.log"
++}
+ if [[ ${1:-} == --arm ]]; then
+     arm-linux-gnueabihf-gcc -static "${flags[@]}" -o "$work/arm"
+     aarch64-linux-gnu-gcc -static "${flags[@]}" -o "$work/arm64"
+-    qemu-arm "$work/arm"
+-    qemu-aarch64 "$work/arm64"
++    run_arm 32 qemu-arm "$work/arm"
++    run_arm 64 qemu-aarch64 "$work/arm64"
+ fi
+diff --git a/tests/tulip-qseecom-abi.c b/tests/tulip-qseecom-abi.c
+index 1e007ca..b52bc18 100644
+--- a/tests/tulip-qseecom-abi.c
++++ b/tests/tulip-qseecom-abi.c
+@@ -28,6 +28,12 @@ SAME(TULIP_QSEE_UNREGISTER, QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ);
+ SAME(TULIP_QSEE_RECEIVE, QSEECOM_IOCTL_RECEIVE_REQ);
+ SAME(TULIP_QSEE_RESPOND, QSEECOM_IOCTL_SEND_RESP_REQ);
+ SAME(TULIP_QSEE_UNLOAD, QSEECOM_IOCTL_UNLOAD_APP_REQ);
++_Static_assert(_IOC_TYPE(TULIP_QSEE_UNLOAD) == QSEECOM_IOC_MAGIC &&
++	       _IOC_NR(TULIP_QSEE_UNLOAD) == 9, "wrong UNLOAD_APP command");
++_Static_assert(_IOC_DIR(TULIP_QSEE_UNLOAD) == _IOC_NONE &&
++	       _IOC_SIZE(TULIP_QSEE_UNLOAD) == 0, "UNLOAD_APP takes no payload");
++_Static_assert(TULIP_QSEE_UNLOAD != QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ,
++	       "UNLOAD_APP must be distinct from UNLOAD_EXTERNAL_ELF");
+ FIELD(ABI(tulip_qsee_listener), base, qseecom_register_listener_req, virt_sb_base);
+ FIELD(ABI(tulip_qsee_listener), length, qseecom_register_listener_req, sb_size);
+ FIELD(ABI(tulip_qsee_mem), base, qseecom_set_sb_mem_param_req, virt_sb_base);
+@@ -151,9 +157,17 @@ static void test_apps(void)
+ 	assert(out.elf_class == 1);
+ 	load.fd = -1;
+ 	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096) == -EINVAL);
++	/* UNLOAD belongs to dispatch, never to the load/query decoder. */
++	struct tulip_qsee_app saved = out;
+ 	assert(tulip_qsee_app_request(&out, TULIP_QSEE_UNLOAD, &load, NULL, 4096) == -ENOTTY);
++	assert(tulip_qsee_app_request(&out, QSEECOM_IOCTL_UNLOAD_APP_REQ, NULL, NULL, 0) == -ENOTTY);
++	assert(!memcmp(&out, &saved, sizeof(out)));
+ }
+ 
++#ifdef TULIP_TEST_DISPATCH
++#include "tulip-qseecom-unload.h"
++#endif
++
+ int main(void)
+ {
+ 	struct tulip_qsee_window w = {0};
+@@ -166,6 +180,9 @@ int main(void)
+ 	test_dma_span();
+ 	test_query_result();
+ 	test_apps();
++#ifdef TULIP_TEST_DISPATCH
++	test_unload();
++#endif
+ 	in.ABI(mem) = mem;
+ 	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4095) == -EINVAL);
+ 	assert(!tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4096));
+diff --git a/tests/tulip-qseecom-unload.h b/tests/tulip-qseecom-unload.h
+new file mode 100644
+index 0000000..87507b6
+--- /dev/null
++++ b/tests/tulip-qseecom-unload.h
+@@ -0,0 +1,98 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Userspace model for driver-5b. Only the file state and the four functions
++ * in tulip-dispatch.h come from the driver. No kernel or firmware entry.
++ */
++#include <stdlib.h>
++
++struct mutex { bool held; };
++struct tulip_qsee_device { bool offline; };
++struct tulip_buffer { unsigned int puts; };
++struct file { void *private_data; bool allowed; };
++
++static bool mutex_trylock(struct mutex *lock)
++{
++	if (lock->held)
++		return false;
++	lock->held = true;
++	return true;
++}
++
++static void mutex_unlock(struct mutex *lock)
++{
++	assert(lock->held);
++	lock->held = false;
++}
++
++static struct tulip_qsee_query *expected_free;
++
++static void kfree(void *record)
++{
++	assert(record && record == expected_free);
++	expected_free = NULL;
++}
++
++static void tulip_buffer_put(struct tulip_buffer *shared)
++{
++	if (shared)
++		shared->puts++;
++}
++
++/* A no-argument release must never copy, look up, bind or send anything. */
++#define __user
++#define READ_ONCE(x) (x)
++#define tulip_authorized(file) ((file)->allowed)
++#define in_compat_syscall() (sizeof(void *) == 4)
++#define put_user(value, arg) ((void)(arg), abort(), 0)
++#define copy_from_user(dst, src, size) ((void)(dst), (void)(src), abort(), 0)
++#define tulip_lookup(ctx, cmd, arg) ((void)(arg), abort(), 0)
++#define tulip_set_mem(ctx, cmd, in) (abort(), 0)
++#define tulip_send(ctx, cmd, in) (abort(), 0)
++typedef uint32_t u32;
++#include "tulip-dispatch.h"
++
++static void test_unload(void)
++{
++	const unsigned int unload = QSEECOM_IOCTL_UNLOAD_APP_REQ;
++	struct tulip_qsee_device dev = {};
++	struct tulip_qsee_query app = { .name = "keymaster" };
++	struct tulip_qsee_query other = { .name = "keymaster64", .id = 7 };
++	struct tulip_buffer buffer = {}, second = {};
++	struct tulip_qsee_file ctx = { .dev = &dev };
++	struct tulip_qsee_file peer = {
++		.dev = &dev, .resident = &other, .shared = &second, .version_read = true,
++	};
++	struct file file = { &ctx, true }, another = { &peer, true };
++
++	assert(tulip_ioctl(&file, unload, 0) == -EINVAL);
++	ctx.resident = &app;
++	ctx.shared = &buffer;
++	ctx.version_read = true;
++	assert(tulip_ioctl(&file, unload, 0) == -EINVAL);
++	app.id = 7;
++	strcpy(app.name, "other");
++	assert(tulip_ioctl(&file, unload, 0) == -EOPNOTSUPP);
++	strcpy(app.name, "keymaster");
++	assert(tulip_ioctl(&file, QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ, 0) == -ENOTTY);
++	assert(tulip_ioctl(&file, _IOW(QSEECOM_IOC_MAGIC, 9, u32), 0) == -ENOTTY);
++	file.allowed = false;
++	assert(tulip_ioctl(&file, unload, 0) == -EACCES);
++	file.allowed = true;
++	dev.offline = true;
++	assert(tulip_ioctl(&file, unload, 0) == -ENODEV);
++	dev.offline = false;
++	ctx.lock.held = true;
++	assert(tulip_ioctl(&file, unload, 0) == -EBUSY && ctx.lock.held);
++	ctx.lock.held = false;
++	assert(ctx.resident == &app && ctx.shared == &buffer && ctx.version_read && !buffer.puts);
++
++	expected_free = &app;
++	assert(!tulip_ioctl(&file, unload, 0));
++	assert(!ctx.resident && !ctx.shared && !ctx.version_read && !ctx.lock.held);
++	assert(!expected_free && buffer.puts == 1);
++	assert(tulip_ioctl(&file, unload, 0) == -EINVAL && buffer.puts == 1);
++	assert(peer.resident == &other && peer.shared == &second && peer.version_read && !second.puts);
++	expected_free = &other;
++	assert(!tulip_ioctl(&another, unload, 0));
++	assert(!expected_free && second.puts == 1 && !peer.resident && !peer.shared && !peer.version_read);
++	printf("PASS Xiaomi 4.19 %zu-bit UNLOAD_APP local client release\n", sizeof(void *) * 8);
++}

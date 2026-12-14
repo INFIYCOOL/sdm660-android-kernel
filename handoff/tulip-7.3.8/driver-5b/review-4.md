@@ -1,0 +1,11 @@
+# Assignment 4 — Tulip listener and buffer review
+
+Static review of the working tree. No tests run.
+
+1. **P0 for transport integration.** `compat/tulip/qseecom-listener.h` lines 121–124 and 134–146 return the listener to `IDLE` when the caller consumes a reply. A second post can then reuse the window before the transport has finished reading the first reply. The saved `out/tulip-lead/qseecom.c` lines 2590–2599 keep the listener busy through cache cleanup and the secure call. Add a `RESUMING` state and release it only on transport completion. Test cancellation during that interval and ensure completion cannot revive `STOPPED`.
+2. **P1 for concurrent receivers.** `qseecom-listener.h` lines 101–110 and 142–146 separate the wait condition from the state transition. Two receivers can observe `READY` before either claims it. The loser returns `-EBUSY` from the compare-and-exchange. The reference receive loop at `qseecom.c` lines 4469–4504 has no such return. Retry a lost claim or enforce one receiver per listener. The guest uses one receiver per ID.
+3. **Guest failure cleanup.** `tests/qemu/qsee-kernel.c` lines 57–60 and 146–167 return immediately if the second worker fails to start or a readiness check fails. A started worker can stay blocked until power-off and an unstarted worker's acquired reference remains held. Track successful starts, cancel and join started workers, and drop unused references on failure.
+
+**Descriptor reuse.** No defect found in `qseecom-buffer.h` lines 51–58 and 70–127. Import clears the stored fd, acquire pins the buffer and snapshots its window under the same mutex, and replacement drops the old reference after unlocking. The guest checks reuse and retained ownership at lines 229–252 and 272–278.
+
+**Next prerequisite.** Implement a transport-owned mapping for the pinned DMA-BUF. Validate a device-visible span covering the logical window, address width and secure sharing before activation. Retain the mapping through reply completion and busy deregistration retries. See `qseecom.c` lines 1338–1396, 1451–1517 and 1723–1738. The current guest exporter rejects mapping at `qsee-kernel.c` lines 12–15. Add a synthetic mapping fixture with failure and delayed-completion checks.

@@ -1,0 +1,49 @@
+diff --git a/scripts/tulip-boot-progress.py b/scripts/tulip-boot-progress.py
+index 0494b2f..34ed8a0 100644
+--- a/scripts/tulip-boot-progress.py
++++ b/scripts/tulip-boot-progress.py
+@@ -13,7 +13,9 @@ PREFIX = re.compile(r'^(?:<\d+>)?(?:\s*\[[^]]+\])*\s*')
+ REQUEST = re.compile(r"init: starting service '([^']+)'")
+ START = re.compile(r"init: (?:\.\.\. )?started service '([^']+)' has pid ([1-9]\d*)\b")
+ EXIT = re.compile(r"init: Service '([^']+)' \(pid ([1-9]\d*)\) "
+-                  r"(?:(?:received|killed by) (signal \d+|SIGABRT)|exited with status (\d+))\b")
++                  r"(?:(?:received|killed by) (signal \d+|SIG[A-Z][A-Z0-9]*(?:[+-]\d+)?)"
++                  r"|exited with status (\d+))\b")
++# Every init-reported signal ends PID ownership. Only these two count as aborts.
+ ABORT_SIGNALS = ('signal 6', 'SIGABRT')
+ VDC = r"exec \d+ \((?:/system/bin/)?vdc keymaster earlyBootEnded\)"
+ WAIT = re.compile(rf"init: SVC_EXEC service '({VDC})' pid ([1-9]\d*) (?:\([^)]*\) )?started; waiting\b")
+diff --git a/tests/test-tulip-boot-progress.py b/tests/test-tulip-boot-progress.py
+index 20f4093..b85de41 100644
+--- a/tests/test-tulip-boot-progress.py
++++ b/tests/test-tulip-boot-progress.py
+@@ -49,7 +49,8 @@ class BootProgress(unittest.TestCase):
+         for event in (EXIT.replace('60', '61'), EXIT.replace('exec 8', 'exec 9'), ZYGOTE):
+             self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'wait_without_exit')
+         for event in (EXIT.replace('status 0', 'status 1'), f'init: Service {EXEC} (pid 60) received signal 9',
+-                      f'init: Service {EXEC} (pid 60) received SIGABRT'):
++                      f'init: Service {EXEC} (pid 60) received SIGABRT',
++                      f'init: Service {EXEC} (pid 60) killed by SIGTERM'):
+             self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'failed')
+         report = progress([ENTRY, WAIT, EXIT])
+         self.assertEqual(report['earlyBootEnded'], 'exit_zero')
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index b13bfca..0552518 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -91,6 +91,15 @@ class FirstFailure(unittest.TestCase):
+         lines = [start(), OPEN, end(reason='exited with status 6'), start(GK), APP, end(GK)]
+         self.assertEqual(classify(lines), dict(UNKNOWN, gatekeeper='app_load'))
+ 
++    def test_non_abort_signal_ends_pid_ownership(self):
++        for signal in ('SIGKILL', 'signal 9', 'SIGTERM', 'signal 15', 'SIGSEGV', 'SIGUSR1'):
++            for action in ('received', 'killed by'):
++                with self.subTest(signal=signal, action=action):
++                    prefix = [start(), OPEN, end(reason=f'{action} {signal}')]
++                    abort = end(reason='received SIGABRT')
++                    self.assertEqual(classify([*prefix, abort]), UNKNOWN)
++                    self.assertEqual(classify([*prefix, start(), APP, abort]), dict(UNKNOWN, keymaster='app_load'))
++
+     def test_unmatched_or_ambiguous_windows(self):
+         for lines in ([], [start(), OPEN], [OPEN, start(), end()], [start(), end(), OPEN],
+                       [start(), OPEN, end(GK)], [start(), OPEN, end(pid=71)],

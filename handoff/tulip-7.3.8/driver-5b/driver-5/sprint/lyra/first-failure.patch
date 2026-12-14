@@ -1,0 +1,182 @@
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+new file mode 100644
+index 0000000..56f62c9
+--- /dev/null
++++ b/scripts/tulip-first-failure.py
+@@ -0,0 +1,88 @@
++"""Classify evidence preceding the first init-reported SIGABRT per Tulip HAL.
++
++Read one chronological logcat -v threadtime stream on stdin. Only PID 1 init
++records delimit service lifetimes. Missing boundaries, unfamiliar messages or
++conflicting categories can leave a result unknown. Evidence is not a diagnosis.
++"""
++
++import json
++from pathlib import Path
++import re
++import runpy
++import sys
++
++
++boot = runpy.run_path(str(Path(__file__).with_name('tulip-boot-progress.py')))
++SERVICES = {'keymaster-3-0': 'keymaster', 'gatekeeper-1-0': 'gatekeeper'}
++RECORD = re.compile(r'\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+([1-9]\d*)\s+[1-9]\d*\s+'
++                    r'([VDIWEF])\s+([^:\s]+)\s*:\s*(.+)', re.ASCII)
++ERRORS = {
++    'loader': (('linker', 'linker64'), r'CANNOT LINK EXECUTABLE "([^"]+)": '
++               r'(?:library "[^"]+" not found|cannot locate symbol "[^"]+")'),
++    'qsee_open': (('qseecomapi',), r'(?:failed to open /dev/qseecom|open\(/dev/qseecom\) failed)'),
++    'allocator': (('qseecomapi', 'ion', 'dmabufheap'), r'(?:ion_alloc|DMA_HEAP_IOCTL_ALLOC|dma_buf_heap_alloc) failed'),
++    'app_load': (('qseecomapi',), r'(?:QSEECom_start_app|QSEECOM_IOCTL_LOAD_APP_REQ) failed'),
++    'ta_version': (('qseecomapi',), r'(?:TA version mismatch|(?:get TA version|TA version query) failed)'),
++}
++DETAIL = r'(?:: (?:Permission denied|No such file or directory|-?\d+))?'
++
++
++def category_for(service, tag, message):
++    name = SERVICES[service]
++    for category, (tags, pattern) in ERRORS.items():
++        found = re.fullmatch(pattern + DETAIL, message, re.I)
++        if found:
++            if tag.lower() not in (*tags, service, name):
++                return 'unknown'
++            if category == 'loader':
++                tokens = re.split('[^a-z0-9]+', Path(found[1]).name.lower())
++                if set(tokens).intersection(SERVICES.values()) != {name}:
++                    return 'unknown'
++            return category
++
++
++def classify(lines):
++    active, result = {}, {}
++    evidence = {service: set() for service in SERVICES}
++    for line in lines:
++        record = RECORD.fullmatch(line.strip())
++        if not record:
++            continue
++        pid, priority, tag, message = record.groups()
++        if pid == '1' and tag == 'init':
++            event = 'init: ' + message
++            start, end = boot['START'].match(event), boot['EXIT'].match(event)
++            if not (start or end):
++                continue
++            service, child = (start or end).groups()[:2]
++            # Overlapping owners or an inconsistent exit invalidate the window.
++            owner = active.get(child)
++            if owner in SERVICES and owner != service:
++                evidence[owner].add('unknown')
++            if start:
++                if service in SERVICES and (child == '1' or owner or service in active.values()):
++                    evidence[service].add('unknown')
++                active[child] = service
++                continue
++            active.pop(child, None)
++            if service not in SERVICES or service in result:
++                continue
++            hits = evidence[service]
++            if service in active.values():
++                hits.add('unknown')
++            if end[3] == '6':
++                unique = owner == service and len(hits) == 1
++                result[service] = next(iter(hits)) if unique else 'unknown'
++            if service not in active.values():
++                hits.clear()
++            continue
++        service = active.get(pid)
++        if service in SERVICES and service not in result and priority in ('E', 'F'):
++            category = category_for(service, tag, message)
++            if category:
++                evidence[service].add(category)
++    return {name: result.get(service, 'unknown') for service, name in SERVICES.items()}
++
++
++if __name__ == '__main__':
++    print(json.dumps(classify(line.decode('utf-8', 'replace') for line in sys.stdin.buffer)))
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+new file mode 100644
+index 0000000..d27940a
+--- /dev/null
++++ b/tests/test-tulip-first-failure.py
+@@ -0,0 +1,82 @@
++"""Synthetic threadtime records for the first-abort classifier."""
++
++import json
++from pathlib import Path
++import runpy
++import subprocess
++import sys
++import unittest
++
++
++SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tulip-first-failure.py'
++classify = runpy.run_path(str(SCRIPT))['classify']
++KM, GK = 'keymaster-3-0', 'gatekeeper-1-0'
++UNKNOWN = {'keymaster': 'unknown', 'gatekeeper': 'unknown'}
++
++
++def record(pid, tag, text, level='E'):
++    return f'01-01 00:00:01.123 {pid:5d}   701 {level} {tag:8s}: {text}\n'
++
++
++def start(service=KM, pid=70):
++    return record(1, 'init', f"... started service '{service}' has pid {pid}", 'I')
++
++
++def end(service=KM, pid=70, reason='received signal 6'):
++    return record(1, 'init', f"Service '{service}' (pid {pid}) {reason}", 'I')
++
++
++OPEN = record(70, 'QSEEComAPI', 'Failed to open /dev/qseecom: Permission denied')
++APP = record(70, 'QSEEComAPI', 'QSEECom_start_app failed: -1')
++LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixture.so" not found'
++
++
++class FirstFailure(unittest.TestCase):
++    def test_categories_and_repeated_same_evidence(self):
++        for category, error in [('loader', record(70, 'linker64', LOADER, 'F')),
++                                ('qsee_open', OPEN), ('app_load', APP),
++                                ('allocator', record(70, 'ion', 'ion_alloc failed')),
++                                ('ta_version', record(70, 'Keymaster', 'TA version mismatch'))]:
++            with self.subTest(category=category):
++                self.assertEqual(classify([start(), error, error, end()]), dict(UNKNOWN, keymaster=category))
++
++    def test_interleaved_services_and_first_abort_only(self):
++        lines = [start(), start(GK, 71), OPEN, record(71, 'Gatekeeper', 'get TA version failed'),
++                 end(GK, 71), end(), start(), APP, end()]
++        self.assertEqual(classify(lines), {'keymaster': 'qsee_open', 'gatekeeper': 'ta_version'})
++        self.assertEqual(classify([end(), start(), APP, end()]), UNKNOWN)
++        self.assertEqual(classify([start(), end(), start(), APP, end()]), UNKNOWN)
++
++    def test_pid_reuse_after_non_abort(self):
++        lines = [start(), OPEN, end(reason='exited with status 6'), start(GK), APP, end(GK)]
++        self.assertEqual(classify(lines), dict(UNKNOWN, gatekeeper='app_load'))
++
++    def test_unmatched_or_ambiguous_windows(self):
++        for lines in ([], [start(), OPEN], [OPEN, start(), end()], [start(), end(), OPEN],
++                      [start(), OPEN, end(GK)], [start(), OPEN, end(pid=71)],
++                      [start(), OPEN, end(reason='received signal 60')],
++                      [start(), start(GK), OPEN, end(GK), end()], [start(), OPEN, start(pid=72), end()],
++                      [start(), OPEN, APP, end()], [start(), OPEN, APP, end(), start(), APP, end()],
++                      [record(2, 'init', "started service 'keymaster-3-0' has pid 70"), OPEN, end()]):
++            self.assertEqual(classify(lines), UNKNOWN)
++
++    def test_reject_wrong_pid_tag_executable_and_lookalikes(self):
++        for error in (record(701, 'Keymaster', 'TA version mismatch'),
++                      record(70, 'Gatekeeper', 'TA version mismatch'),
++                      record(70, 'linker', LOADER.replace(KM, GK)),
++                      record(70, 'linker', LOADER.replace(KM, KM + '-' + GK)),
++                      record(70, 'ion', 'ion_alloc failed', 'I'),
++                      record(70, 'QSEEComAPI', 'Failed to open /dev/qseecom2'),
++                      record(70, 'Keymaster', 'TA version mismatch resolved'),
++                      record(70, 'Keymaster', 'QSEECom_start_app failed, ion_alloc failed')):
++            self.assertEqual(classify([start(), error, end()]), UNKNOWN)
++
++    def test_cli_emits_only_fixed_values(self):
++        data = ''.join([start(), record(70, 'linker', LOADER), end()]).encode() + b'\xff\n'
++        run = subprocess.run([sys.executable, '-I', '-B', SCRIPT], input=data, capture_output=True, check=True)
++        self.assertEqual(run.stderr, b'')
++        self.assertEqual(json.loads(run.stdout), dict(UNKNOWN, keymaster='loader'))
++
++
++if __name__ == '__main__':
++    unittest.main()

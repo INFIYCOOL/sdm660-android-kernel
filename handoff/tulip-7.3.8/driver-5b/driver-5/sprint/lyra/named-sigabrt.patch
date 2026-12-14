@@ -1,0 +1,89 @@
+diff --git a/scripts/tulip-boot-progress.py b/scripts/tulip-boot-progress.py
+index cdf0e2c..6480eab 100644
+--- a/scripts/tulip-boot-progress.py
++++ b/scripts/tulip-boot-progress.py
+@@ -13,7 +13,8 @@ PREFIX = re.compile(r'^(?:<\d+>)?(?:\s*\[[^]]+\])*\s*')
+ REQUEST = re.compile(r"init: starting service '([^']+)'")
+ START = re.compile(r"init: (?:\.\.\. )?started service '([^']+)' has pid ([1-9]\d*)\b")
+ EXIT = re.compile(r"init: Service '([^']+)' \(pid ([1-9]\d*)\) "
+-                  r"(?:(?:received|killed by) signal (\d+)|exited with status (\d+))\b")
++                  r"(?:(?:received|killed by) (signal \d+|SIGABRT)|exited with status (\d+))\b")
++ABORT_SIGNALS = ('signal 6', 'SIGABRT')
+ VDC = r"exec \d+ \((?:/system/bin/)?vdc keymaster earlyBootEnded\)"
+ WAIT = re.compile(rf"init: SVC_EXEC service '({VDC})' pid ([1-9]\d*) (?:\([^)]*\) )?started; waiting\b")
+ 
+@@ -54,7 +55,7 @@ def progress(lines):
+         exit_event = EXIT.match(line)
+         if exit_event:
+             service, pid, signal, status = exit_event.groups()
+-            if service in services and signal == '6':
++            if service in services and signal in ABORT_SIGNALS:
+                 aborts[services[service]].add(pid)
+             if pending == (service, pid):
+                 vdc = 'exit_zero' if status == '0' else 'failed'
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+index 56f62c9..a763f94 100644
+--- a/scripts/tulip-first-failure.py
++++ b/scripts/tulip-first-failure.py
+@@ -70,7 +70,7 @@ def classify(lines):
+             hits = evidence[service]
+             if service in active.values():
+                 hits.add('unknown')
+-            if end[3] == '6':
++            if end[3] in boot['ABORT_SIGNALS']:
+                 unique = owner == service and len(hits) == 1
+                 result[service] = next(iter(hits)) if unique else 'unknown'
+             if service not in active.values():
+diff --git a/tests/test-tulip-boot-progress.py b/tests/test-tulip-boot-progress.py
+index 2216c61..f01eb44 100644
+--- a/tests/test-tulip-boot-progress.py
++++ b/tests/test-tulip-boot-progress.py
+@@ -25,7 +25,7 @@ class BootProgress(unittest.TestCase):
+             for service, n in [('keymaster-3-0', pid), ('gatekeeper-1-0', pid + 1)]:
+                 lines += [f"init: starting service '{service}'...",
+                           f"init: ... started service '{service}' has pid {n}",
+-                          f"init: Service '{service}' (pid {n}) received signal 6"]
++                          f"init: Service '{service}' (pid {n}) received SIGABRT"]
+         report = progress(lines)
+         for name in ('keymaster', 'gatekeeper'):
+             self.assertEqual(report[name], dict(requested=True, started=43, sigabrt=43, repeated_aborts=True))
+@@ -35,7 +35,9 @@ class BootProgress(unittest.TestCase):
+ 
+     def test_duplicate_abort_and_other_exits(self):
+         abort = "init: Service 'keymaster-3-0' (pid 8) received signal 6"
+-        report = progress([ENTRY, abort, abort, abort.replace('8)', '9)').replace('6', '60'),
++        report = progress([ENTRY, abort, abort.replace('signal 6', 'SIGABRT'),
++                           abort.replace('8)', '9)').replace('6', '60'),
++                           "init: Service 'gatekeeper-1-0' (pid 12) received SIGABRT_EXTRA",
+                            "init: Service 'gatekeeper-1-0' (pid 10) exited with status 6",
+                            "init: starting service 'gatekeeper-1-0'..."])
+         self.assertEqual(report['keymaster']['sigabrt'], 1)
+@@ -46,7 +48,8 @@ class BootProgress(unittest.TestCase):
+         self.assertEqual(progress([ENTRY, EXIT])['earlyBootEnded'], 'unobserved')
+         for event in (EXIT.replace('60', '61'), EXIT.replace('exec 8', 'exec 9'), ZYGOTE):
+             self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'wait_without_exit')
+-        for event in (EXIT.replace('status 0', 'status 1'), f'init: Service {EXEC} (pid 60) received signal 9'):
++        for event in (EXIT.replace('status 0', 'status 1'), f'init: Service {EXEC} (pid 60) received signal 9',
++                      f'init: Service {EXEC} (pid 60) received SIGABRT'):
+             self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'failed')
+         report = progress([ENTRY, WAIT, EXIT])
+         self.assertEqual(report['earlyBootEnded'], 'exit_zero')
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index d27940a..ab250ab 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -47,6 +47,14 @@ class FirstFailure(unittest.TestCase):
+         self.assertEqual(classify([end(), start(), APP, end()]), UNKNOWN)
+         self.assertEqual(classify([start(), end(), start(), APP, end()]), UNKNOWN)
+ 
++    def test_named_abort_locks_first_result(self):
++        for service, name in ((KM, 'keymaster'), (GK, 'gatekeeper')):
++            retry = [start(service, 72), record(72, 'ion', 'ion_alloc failed'), end(service, 72)]
++            first = [start(service), OPEN, end(service, reason='received SIGABRT')]
++            self.assertEqual(classify(first + retry), {**UNKNOWN, name: 'qsee_open'})
++            self.assertEqual(classify([first[0], first[2], *retry]), UNKNOWN)
++            self.assertEqual(classify([start(service), OPEN, end(service, reason='received SIGABRT2')]), UNKNOWN)
++
+     def test_pid_reuse_after_non_abort(self):
+         lines = [start(), OPEN, end(reason='exited with status 6'), start(GK), APP, end(GK)]
+         self.assertEqual(classify(lines), dict(UNKNOWN, gatekeeper='app_load'))

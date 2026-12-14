@@ -1,0 +1,79 @@
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+index 56f62c9..3e0fcd6 100644
+--- a/scripts/tulip-first-failure.py
++++ b/scripts/tulip-first-failure.py
+@@ -1,7 +1,8 @@
+ """Classify evidence preceding the first init-reported SIGABRT per Tulip HAL.
+ 
+-Read one chronological logcat -v threadtime stream on stdin. Only PID 1 init
+-records delimit service lifetimes. Missing boundaries, unfamiliar messages or
++Read one chronological logcat -v threadtime stream on stdin. A second-stage
++marker after service activity or a previous marker invalidates both results.
++Only PID 1 init records delimit service lifetimes. Missing boundaries or
+ conflicting categories can leave a result unknown. Evidence is not a diagnosis.
+ """
+ 
+@@ -43,6 +44,7 @@ def category_for(service, tag, message):
+ 
+ def classify(lines):
+     active, result = {}, {}
++    seen_init_activity = False
+     evidence = {service: set() for service in SERVICES}
+     for line in lines:
+         record = RECORD.fullmatch(line.strip())
+@@ -50,10 +52,17 @@ def classify(lines):
+             continue
+         pid, priority, tag, message = record.groups()
+         if pid == '1' and tag == 'init':
++            if message == 'init second stage started!':
++                # A new boot can reuse both a service name and its former PID.
++                if seen_init_activity:
++                    return dict.fromkeys(SERVICES.values(), 'unknown')
++                seen_init_activity = True
++                continue
+             event = 'init: ' + message
+             start, end = boot['START'].match(event), boot['EXIT'].match(event)
+             if not (start or end):
+                 continue
++            seen_init_activity = True
+             service, child = (start or end).groups()[:2]
+             # Overlapping owners or an inconsistent exit invalidate the window.
+             owner = active.get(child)
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index d27940a..b59c7cb 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -26,12 +26,33 @@ def end(service=KM, pid=70, reason='received signal 6'):
+     return record(1, 'init', f"Service '{service}' (pid {pid}) {reason}", 'I')
+ 
+ 
++ENTRY = record(1, 'init', 'init second stage started!', 'I')
+ OPEN = record(70, 'QSEEComAPI', 'Failed to open /dev/qseecom: Permission denied')
+ APP = record(70, 'QSEEComAPI', 'QSEECom_start_app failed: -1')
+ LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixture.so" not found'
+ 
+ 
+ class FirstFailure(unittest.TestCase):
++    def test_no_pid_correlation_across_second_stage(self):
++        for lines in ([start(), ENTRY, OPEN, end()], [start(), OPEN, ENTRY, end()],
++                      [ENTRY, ENTRY, start(), OPEN, end()],
++                      [start(), end(reason='exited with status 0'), ENTRY, start(), APP, end()]):
++            self.assertEqual(classify(lines), UNKNOWN)
++
++    def test_separate_boot_results_cannot_be_combined(self):
++        first = [ENTRY, start(), OPEN, end()]
++        second = [ENTRY, start(GK), APP, end(GK)]
++        self.assertEqual(classify(first), dict(UNKNOWN, keymaster='qsee_open'))
++        self.assertEqual(classify(second), dict(UNKNOWN, gatekeeper='app_load'))
++        self.assertEqual(classify(first + second), UNKNOWN)
++        self.assertEqual(classify(first + second[1:] + [ENTRY]), UNKNOWN)
++
++    def test_buffer_switches_and_unrelated_tags_preserve_one_boot(self):
++        lines = ['--------- beginning of system', ENTRY, start(), '--------- beginning of main',
++                 OPEN, '--------- beginning of crash', record(55, 'init', 'init second stage started!'),
++                 record(1, 'other', 'init second stage started!'), '--------- switch to system', end()]
++        self.assertEqual(classify(lines), dict(UNKNOWN, keymaster='qsee_open'))
++
+     def test_categories_and_repeated_same_evidence(self):
+         for category, error in [('loader', record(70, 'linker64', LOADER, 'F')),
+                                 ('qsee_open', OPEN), ('app_load', APP),

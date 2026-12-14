@@ -1,0 +1,25 @@
+{
+  "drift_ppm": 50,
+  "kernel": {
+    "boot": "boot-A", "session": "run-A", "verified": true,
+    "continuous": true, "before_early_hal": true, "truncated": false,
+    "records": [
+      {"boot":"boot-A", "session":"run-A", "seq":0, "us":1000000, "error_us":10, "kind":"begin", "marker":"left"},
+      {"boot":"boot-A", "session":"run-A", "seq":1, "us":1100000, "error_us":5, "kind":"start", "origin_verified":true, "sender_pid":1, "sender_tag":"init", "service":"keymaster-3-0", "pid":70},
+      {"boot":"boot-A", "session":"run-A", "seq":2, "us":1110000, "error_us":5, "kind":"start", "origin_verified":true, "sender_pid":1, "sender_tag":"init", "service":"gatekeeper-1-0", "pid":81},
+      {"boot":"boot-A", "session":"run-A", "seq":3, "us":1250000, "error_us":5, "kind":"abort", "origin_verified":true, "sender_pid":1, "sender_tag":"init", "service":"gatekeeper-1-0", "pid":81},
+      {"boot":"boot-A", "session":"run-A", "seq":4, "us":1300000, "error_us":5, "kind":"abort", "origin_verified":true, "sender_pid":1, "sender_tag":"init", "service":"keymaster-3-0", "pid":70},
+      {"boot":"boot-A", "session":"run-A", "seq":5, "us":2000000, "error_us":10, "kind":"end", "marker":"right"}
+    ]
+  },
+  "android": {
+    "boot": "boot-A", "session": "run-A", "verified": true,
+    "continuous": true, "before_early_hal": true, "truncated": false,
+    "records": [
+      {"boot":"boot-A", "session":"run-A", "seq":0, "us":500000, "error_us":10, "kind":"begin", "marker":"left"},
+      {"boot":"boot-A", "session":"run-A", "seq":1, "us":650000, "error_us":5, "kind":"log", "pid":70, "level":"E", "tag":"QSEEComAPI", "message":"Failed to open /dev/qseecom: Permission denied"},
+      {"boot":"boot-A", "session":"run-A", "seq":2, "us":700000, "error_us":5, "kind":"log", "pid":81, "level":"F", "tag":"ion", "message":"ion_alloc failed"},
+      {"boot":"boot-A", "session":"run-A", "seq":3, "us":1500000, "error_us":10, "kind":"end", "marker":"right"}
+    ]
+  }
+}

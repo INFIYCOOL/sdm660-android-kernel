@@ -1,0 +1,113 @@
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+index da49667..12859b0 100644
+--- a/scripts/tulip-first-failure.py
++++ b/scripts/tulip-first-failure.py
+@@ -1,7 +1,8 @@
+ """Classify evidence preceding the first init-reported SIGABRT per Tulip HAL.
+ 
+-Read one chronological logcat -v threadtime stream on stdin. Fatal reboots,
+-repeated stages and stages following service activity invalidate both results.
++Read one chronological logcat -v threadtime stream, optionally with -v monotonic.
++Mixed timestamp formats, decreasing monotonic time and explicit reboot boundaries
++invalidate both results.
+ Only PID 1 init records delimit service lifetimes. Missing boundaries or
+ conflicting categories can leave a result unknown. Evidence is not a diagnosis.
+ """
+@@ -15,15 +16,19 @@ import sys
+ 
+ boot = runpy.run_path(str(Path(__file__).with_name('tulip-boot-progress.py')))
+ SERVICES = {'keymaster-3-0': 'keymaster', 'gatekeeper-1-0': 'gatekeeper'}
+-RECORD = re.compile(r'\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+([1-9]\d*)\s+[1-9]\d*\s+'
++RECORD = re.compile(r'(?:\d\d-\d\d \d\d:\d\d:\d\d\.\d+|(\d{1,12}\.\d{3}(?:\d{3}){0,2}))\s+'
++                    r'([1-9]\d*)\s+[1-9]\d*\s+'
+                     r'([VDIWEF])\s+([^:\s]+)\s*:\s*(.+)', re.ASCII)
+ ERRORS = {
+     'loader': (('linker', 'linker64'), r'CANNOT LINK EXECUTABLE "([^"]+)": '
+                r'(?:library "[^"]+" not found|cannot locate symbol "[^"]+")'),
+-    'qsee_open': (('qseecomapi',), r'(?:failed to open /dev/qseecom|open\(/dev/qseecom\) failed)'),
+-    'allocator': (('qseecomapi', 'ion', 'dmabufheap'), r'(?:ion_alloc|DMA_HEAP_IOCTL_ALLOC|dma_buf_heap_alloc) failed'),
+-    'app_load': (('qseecomapi',), r'(?:QSEECom_start_app|QSEECOM_IOCTL_LOAD_APP_REQ) failed'),
+-    'ta_version': (('qseecomapi',), r'(?:TA version mismatch|(?:get TA version|TA version query) failed)'),
++    'qsee_open': (('qseecomapi',), r'(?:failed to open /dev/qseecom(?: device)?|open\(/dev/qseecom\) failed)'),
++    'allocator': (('qseecomapi', 'ion', 'dmabufheap'),
++                  r'(?:Cannot open ION device|(?:ion_alloc|DMA_HEAP_IOCTL_ALLOC|dma_buf_heap_alloc) failed)'),
++    'app_load': (('qseecomapi', 'keymasterutils'),
++                 r'(?:Loading keymaster app|QSEECom_start_app|QSEECOM_IOCTL_LOAD_APP_REQ) failed'),
++    'ta_version': (('qseecomapi', 'keymasterutils'),
++                   r'(?:TA version mismatch|(?:get TA version|TA version query|(?:get|set)_version status) failed)'),
+ }
+ DETAIL = r'(?:: (?:Permission denied|No such file or directory|-?\d+))?'
+ 
+@@ -33,7 +38,7 @@ def category_for(service, tag, message):
+     for category, (tags, pattern) in ERRORS.items():
+         found = re.fullmatch(pattern + DETAIL, message, re.I)
+         if found:
+-            if tag.lower() not in (*tags, service, name):
++            if tag.lower() not in (*tags, service, name, name + 'haldevice'):
+                 return 'unknown'
+             if category == 'loader':
+                 tokens = re.split('[^a-z0-9]+', Path(found[1]).name.lower())
+@@ -45,12 +50,23 @@ def category_for(service, tag, message):
+ def classify(lines):
+     active, result = {}, {}
+     seen_first_stage = seen_init_activity = False
++    monotonic = previous = None
+     evidence = {service: set() for service in SERVICES}
+     for line in lines:
+         record = RECORD.fullmatch(line.strip())
+         if not record:
+             continue
+-        pid, priority, tag, message = record.groups()
++        stamp, pid, priority, tag, message = record.groups()
++        if monotonic is None:
++            monotonic = stamp is not None
++        if monotonic != (stamp is not None):
++            return dict.fromkeys(SERVICES.values(), 'unknown')
++        if stamp is not None:
++            seconds, fraction = stamp.split('.')
++            current = (int(seconds), fraction.ljust(9, '0'))
++            if previous is not None and current < previous:
++                return dict.fromkeys(SERVICES.values(), 'unknown')
++            previous = current
+         if pid == '1' and tag == 'init':
+             if re.match(r'InitFatalReboot\b', message):
+                 return dict.fromkeys(SERVICES.values(), 'unknown')
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+index b13bfca..717db92 100644
+--- a/tests/test-tulip-first-failure.py
++++ b/tests/test-tulip-first-failure.py
+@@ -33,6 +33,34 @@ LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixtur
+ 
+ 
+ class FirstFailure(unittest.TestCase):
++    def test_monotonic_clock_and_boot_reset(self):
++        def timed(line, stamp):
++            return line.replace('01-01 00:00:01.123', '   ' + stamp)
++
++        first = timed(start(), '9.999')
++        error = timed(OPEN, '10.000001')
++        last = timed(end(reason='received SIGABRT'), '10.000001000')
++        self.assertEqual(classify([first, error, last]), dict(UNKNOWN, keymaster='qsee_open'))
++        for stream in ([first, error, timed(end(), '1.001')], [first, OPEN, last],
++                       [start(), error, end()], [first, error, last, timed(ENTRY, '0.001')],
++                       [first, error, timed(end(), '10.000000999')]):
++            self.assertEqual(classify(stream), UNKNOWN)
++
++    def test_documented_error_phrases(self):
++        for tag, message, category in (
++                ('QSEECOMAPI', 'Failed to open /dev/qseecom device', 'qsee_open'),
++                ('QSEECOMAPI', 'Cannot open ION device', 'allocator'),
++                ('KeymasterUtils', 'Loading keymaster app failed', 'app_load'),
++                ('KeymasterUtils', 'get_version status failed', 'ta_version'),
++                ('KeyMasterHalDevice', 'set_version status failed: -1', 'ta_version')):
++            error = record(70, tag, message)
++            self.assertEqual(classify([start(), error, end()]), dict(UNKNOWN, keymaster=category))
++            self.assertEqual(classify([start(), record(71, tag, message), end()]), UNKNOWN)
++            self.assertEqual(classify([start(), record(70, tag, message + ' resolved'), end()]), UNKNOWN)
++        self.assertEqual(classify([start(GK), record(70, 'KeyMasterHalDevice', 'get_version status failed'),
++                                   end(GK)]), UNKNOWN)
++        self.assertEqual(classify([start(), record(70, 'KeymasterUtils', 'QSEECom_send_cmd failed'), end()]), UNKNOWN)
++
+     def test_first_stage_and_fatal_reboot(self):
+         first = record(1, 'init', 'init first stage started!', 'I')
+         life = [start(GK, 81), record(81, 'ion', 'ion_alloc failed'), end(GK, 81, 'received SIGABRT')]

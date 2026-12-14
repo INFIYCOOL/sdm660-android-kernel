@@ -1,0 +1,198 @@
+diff --git a/android/device/generic/sdm660/tulip/ueventd.rc b/android/device/generic/sdm660/tulip/ueventd.rc
+index 15daa2c16c5dfca5a056ac6db4ddabdb77d2494c..0ca11446cd00542650d82ea23ab0515e566ab5cb 100644
+--- a/android/device/generic/sdm660/tulip/ueventd.rc
++++ b/android/device/generic/sdm660/tulip/ueventd.rc
+@@ -5,6 +5,7 @@ modalias_handling enabled
+ /dev/dri/renderD128             0666 system graphics
+ /dev/input/*                    0660 system input
+ /dev/lirc0                      0200 system system
++/dev/qseecom                    0660 system drmrpc
+ 
+ # Android's light service writes only brightness. It does not need
+ # permission to select triggers or modify power supply settings.
+diff --git a/scripts/check-tulip-qseecom.py b/scripts/check-tulip-qseecom.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..df3c1452a6bcf902275ac8c648152d4c7623b732
+--- /dev/null
++++ b/scripts/check-tulip-qseecom.py
+@@ -0,0 +1,84 @@
++"""Check Tulip target-files text and the matching Android platform AID header offline."""
++import argparse
++from fnmatch import fnmatchcase
++from pathlib import Path
++import re
++from zipfile import BadZipFile, ZipFile
++
++NODE = '/dev/qseecom'
++VENDOR_RC = 'VENDOR/etc/ueventd.rc'
++LABEL = 'u:object_r:tee_device:s0'
++
++
++def rows(text):
++    for line in text.splitlines():
++        fields = line.partition('#')[0].split()
++        if fields:
++            yield fields
++
++
++def check(package, header):
++    names = set(package.namelist())
++    if len(names) != len(package.infolist()):
++        raise ValueError('Duplicate target-files member')
++
++    def read(name):
++        if name not in names or package.getinfo(name).file_size > 4 * 1024 * 1024:
++            raise ValueError(f'Missing or oversized {name}')
++        return package.read(name).decode()
++
++    devices = {line.strip() for path in ('VENDOR/build.prop', 'VENDOR/etc/build.prop')
++               if path in names for line in read(path).splitlines()
++               if line.strip().startswith('ro.product.vendor.device=')}
++    if devices != {'ro.product.vendor.device=tulip'}:
++        raise ValueError('Expected Tulip vendor build.prop')
++
++    # Limit this check to direct, canonical imports. Refuse ambiguous overrides
++    # instead of guessing precedence, including legacy paths on pre-T launches.
++    system = list(rows(read('SYSTEM/etc/ueventd.rc')))
++    imports = [row[1:] for row in system if row[0] == 'import']
++    if imports.count(['/vendor/etc/ueventd.rc']) != 1:
++        raise ValueError('Expected one direct /vendor/etc/ueventd.rc import')
++    files = {VENDOR_RC, 'VENDOR/ueventd.rc', 'ODM/ueventd.rc', 'ROOT/ueventd.tulip.rc'}
++    for entry in imports:
++        if len(entry) != 1 or not re.fullmatch(r'/(vendor|odm|system_ext|product)/etc/ueventd\.rc', entry[0]):
++            raise ValueError(f'Unsupported ueventd import {entry}')
++        files.add(entry[0].split('/')[1].upper() + '/etc/ueventd.rc')
++    rules = [('SYSTEM/etc/ueventd.rc', row) for row in system if fnmatchcase(NODE, row[0])]
++    for path in sorted(files & names):
++        for row in rows(read(path)):
++            if row[0] == 'import':
++                raise ValueError(f'Unsupported nested import in {path}')
++            if fnmatchcase(NODE, row[0]):
++                rules.append((path, row))
++    if rules != [(VENDOR_RC, [NODE, '0660', 'system', 'drmrpc'])]:
++        raise ValueError(f'Expected only {VENDOR_RC} {NODE} 0660 system drmrpc, found {rules}')
++
++    contexts = ('SYSTEM/etc/selinux/plat_file_contexts', 'VENDOR/etc/selinux/vendor_file_contexts',
++                'ODM/etc/selinux/odm_file_contexts', 'PRODUCT/etc/selinux/product_file_contexts',
++                'SYSTEM_EXT/etc/selinux/system_ext_file_contexts')
++    labels = [row[1:] for path in contexts if path in names
++              for row in rows(read(path)) if row[0] == NODE]
++    if labels not in ([[LABEL]], [['-c', LABEL]]):
++        raise ValueError(f'Expected one exact {NODE} mapping to {LABEL}, found {labels}')
++
++    # Android generates the lowercase platform names from these definitions.
++    header = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', header, flags=re.S)
++    for aid, number in (('AID_SYSTEM', '1000'), ('AID_DRMRPC', '1026')):
++        values = [line.split()[2:] for line in header.splitlines()
++                  if line.split()[:2] == ['#define', aid]]
++        if values != [[number]]:
++            raise ValueError(f'Expected Android {aid} {number}, found {values}')
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('target_files', type=Path)
++    parser.add_argument('android_filesystem_config', type=Path)
++    args = parser.parse_args()
++    try:
++        with ZipFile(args.target_files) as package:
++            check(package, args.android_filesystem_config.read_text())
++    except (BadZipFile, OSError, ValueError) as exc:
++        parser.exit(1, f'QSEECom check failed: {exc}\n')
++    print('Tulip target-files rule, exact label entry and Android AID definitions verified.')
+diff --git a/tests/test-tulip-product.py b/tests/test-tulip-product.py
+index bf2f471e5fc0c395f829ef7b0a76d0bd11728856..6f94630644f0c4cf3dfbfaec2decdbb3fc3a8183 100644
+--- a/tests/test-tulip-product.py
++++ b/tests/test-tulip-product.py
+@@ -1,10 +1,13 @@
+ """Exercise the Tulip make inputs independently of an AOSP checkout."""
+ from pathlib import Path
++from fnmatch import fnmatchcase
+ import hashlib
++import io
+ import runpy
+ import subprocess
+ import unittest
+ import xml.etree.ElementTree as ET
++from zipfile import ZipFile
+ 
+ ANDROID = Path(__file__).resolve().parents[1] / 'android'
+ DEVICE = Path('device/generic/sdm660/tulip')
+@@ -58,31 +61,72 @@ class Product(unittest.TestCase):
+             self.assertEqual(dt['/irled'].get('status', b'okay\0'), b'okay\0')
+ 
+     def test_device_permissions(self):
+-        src = '''LOCAL_PATH := device/generic/sdm660/shared
++        src = '''ifneq ($(TARGET_PRODUCT),control)
++LOCAL_PATH := device/generic/sdm660/$(if $(filter whyred,$(TARGET_PRODUCT)),whyred,tulip)
++include $(LOCAL_PATH)/device.mk
++endif
++LOCAL_PATH := device/generic/sdm660/shared
+ include device/generic/sdm660/shared/device.mk
+ all:
+ \t@echo '$(PRODUCT_COPY_FILES)'
+ '''
+-        for product in ('tulip', 'tulip_demo', 'control'):
++        for product in ('tulip', 'tulip_demo', 'whyred', 'control'):
+             output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
+                                      'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
+                                     text=True, capture_output=True, check=True).stdout.split()
+-            rules = [pair for pair in output if pair.endswith('/ueventd.rc')]
++            rules = [pair for pair in output if pair.split(':')[1].endswith('/ueventd.rc')]
+             self.assertEqual(len(rules), 1)
++            data = (ANDROID / rules[0].split(':')[0]).read_text()
++            entries = [line.partition('#')[0].split() for line in data.splitlines()]
++            matches = [row for row in entries if row and fnmatchcase('/dev/qseecom', row[0])]
+             override = any('set_wlan_mac' in entry for entry in output)
+-            if product == 'control':
++            if product in ('whyred', 'control'):
++                self.assertEqual(matches, [])
+                 self.assertTrue(override)
+                 self.assertTrue(rules[0].endswith(':vendor/ueventd.rc'))
+                 continue
+             self.assertFalse(override)
+             self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
+-            data = (ANDROID / DEVICE / 'ueventd.rc').read_text()
++            self.assertEqual(matches, [['/dev/qseecom', '0660', 'system', 'drmrpc']])
+             sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
+             self.assertEqual({s[0] for s in sysfs}, {
+                 '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
+             for fields in sysfs:
+                 self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
+ 
++    def test_qseecom_target_files(self):
++        check = runpy.run_path(str(ANDROID.parent / 'scripts/check-tulip-qseecom.py'))['check']
++        vendor = 'VENDOR/etc/ueventd.rc'
++        contexts = 'VENDOR/etc/selinux/vendor_file_contexts'
++        files = {'VENDOR/build.prop': 'ro.product.vendor.device=tulip\n',
++                 'SYSTEM/etc/ueventd.rc': 'import /vendor/etc/ueventd.rc\nimport /odm/etc/ueventd.rc\n',
++                 vendor: (ANDROID / DEVICE / 'ueventd.rc').read_text(),
++                 contexts: '/dev/qseecom -c u:object_r:tee_device:s0\n'}
++        header = '#define AID_SYSTEM 1000\n#define AID_DRMRPC 1026 /* drm rpc */\n'
++
++        def verify(changes, aids=header):
++            buf = io.BytesIO()
++            with ZipFile(buf, 'w') as package:
++                for name, value in {**files, **changes}.items():
++                    if value is not None:
++                        package.writestr(name, value)
++            with ZipFile(buf) as package:
++                check(package, aids)
++
++        verify({})
++        for name, value in [('VENDOR/build.prop', 'ro.product.vendor.device=whyred'),
++                            ('SYSTEM/etc/ueventd.rc', '# import /vendor/etc/ueventd.rc'),
++                            (vendor, None), (vendor, files[vendor].replace('0660', '0666')),
++                            (vendor, files[vendor].replace('drmrpc', 'system')),
++                            ('ODM/etc/ueventd.rc', '/dev/qsee* 0666 root root'),
++                            ('VENDOR/ueventd.rc', files[vendor]), (contexts, None),
++                            (contexts, files[contexts].replace('tee_device', 'device'))]:
++            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
++                verify({name: value})
++        for aids in (header.replace('1026', '1025'), header.replace('1000', '0'), '/*' + header + '*/'):
++            with self.subTest(aids=aids), self.assertRaises(ValueError):
++                verify({}, aids)
++
+     def test_pmic_paths(self):
+         root = ANDROID.parent
+         tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']

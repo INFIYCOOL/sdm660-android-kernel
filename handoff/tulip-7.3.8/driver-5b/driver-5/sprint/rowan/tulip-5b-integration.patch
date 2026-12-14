@@ -1,0 +1,1619 @@
+diff --git a/.github/workflows/check-tulip-qseecom.yml b/.github/workflows/check-tulip-qseecom.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ad049ea4cc8777fd1719de705d08782a195cd88
+--- /dev/null
++++ b/.github/workflows/check-tulip-qseecom.yml
+@@ -0,0 +1,117 @@
++name: Check Tulip QSEECom ABI and objects
++
++on:
++  workflow_dispatch:
++    inputs:
++      full_link:
++        description: "Also link vmlinux and verify the gated SCM and driver functions"
++        type: boolean
++        default: false
++      neutron_tag:
++        description: "Neutron release tag to pin (empty = latest)"
++        required: false
++        type: string
++        default: ""
++
++permissions:
++  contents: read
++
++jobs:
++  compile:
++    runs-on: ubuntu-24.04
++    timeout-minutes: ${{ inputs.full_link && 90 || 30 }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++
++      - name: Require driver-5 and a fresh Clang tree
++        run: |
++          set -euo pipefail
++          test -s patches/0018-misc-tulip-qseecom.patch
++          test -s compat/tulip/tulip-qseecom.c
++          mkdir linux-clang
++
++      - name: Install build and ABI test dependencies
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y build-essential flex bison bc libssl-dev libelf-dev \
++            device-tree-compiler zstd kmod cpio libarchive-tools curl xz-utils git python3 \
++            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
++            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
++
++      - name: Check pinned Xiaomi QSEECom ABI on host, ARM32 and ARM64
++        run: |
++          set -euo pipefail
++          for tool in arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc qemu-arm qemu-aarch64; do
++            command -v "$tool"
++          done
++          bash tests/test-tulip-qseecom.sh --arm
++
++      - name: Prepare pinned source and verify staged driver
++        run: |
++          set -euo pipefail
++          bash scripts/prepare-kernel.sh linux-clang
++          for file in tulip-qseecom.c qseecom-{abi,buffer,modfd}.h; do
++            cmp "compat/tulip/$file" "linux-clang/drivers/misc/$file"
++          done
++          grep -Fx '#ifdef CONFIG_TULIP_QSEECOM' linux-clang/drivers/firmware/qcom/qcom_scm.c
++
++      - name: Check ordinary defconfig and compile gated objects with Neutron
++        env:
++          NEUTRON_TAG: ${{ inputs.neutron_tag }}
++          FULL_LINK: ${{ inputs.full_link }}
++        run: |
++          set -euo pipefail
++          export NEUTRON_DIR="$RUNNER_TEMP/neutron-clang"
++          bash scripts/setup-neutron-clang.sh linux-clang
++          export PATH="$NEUTRON_DIR/bin:$PATH" ARCH=arm64 LLVM=1
++          cp configs/sdm660_android_defconfig linux-clang/arch/arm64/configs/
++          cd linux-clang
++
++          check_config() {
++            bash ../scripts/check-tulip-storage.sh .config
++            for option in CC_IS_CLANG SECURITY_SELINUX DM_CRYPT QCOM_SCM QCOM_QSEECOM COMPAT; do
++              grep -Fx "CONFIG_$option=y" .config
++            done
++            local state
++            state=$(grep -E '^(# )?CONFIG_TULIP_QSEECOM( |=)' .config)
++            echo "$state"
++            test "$state" = "$1"
++          }
++
++          make sdm660_android_defconfig
++          check_config '# CONFIG_TULIP_QSEECOM is not set'
++          scripts/config --file .config -e TULIP_QSEECOM
++          make olddefconfig
++          check_config 'CONFIG_TULIP_QSEECOM=y'
++
++          objects=(drivers/firmware/qcom/qcom_scm.o drivers/misc/tulip-qseecom.o)
++          for obj in "${objects[@]}"; do
++            test ! -e "$obj" || { echo "Unexpected existing $obj" >&2; exit 1; }
++          done
++          make -j"$(nproc)" "${objects[@]}"
++          for obj in "${objects[@]}"; do
++            test -s "$obj" || { echo "Missing or empty $obj" >&2; exit 1; }
++          done
++          sha256sum "${objects[@]}"
++
++          case "$FULL_LINK" in
++            false) exit 0 ;;
++            true) ;;
++            *) echo "Invalid full_link input" >&2; exit 1 ;;
++          esac
++          test ! -e vmlinux || { echo "Unexpected existing vmlinux" >&2; exit 1; }
++          make -j"$(nproc)" vmlinux
++          test -s vmlinux || { echo "Missing or empty vmlinux" >&2; exit 1; }
++          check_config 'CONFIG_TULIP_QSEECOM=y'
++          llvm-readelf -h vmlinux > "$RUNNER_TEMP/vmlinux.header"
++          grep -E 'Machine:[[:space:]]+AArch64$' "$RUNNER_TEMP/vmlinux.header"
++          grep -E 'Type:[[:space:]]+(EXEC|DYN)\b' "$RUNNER_TEMP/vmlinux.header"
++          llvm-nm --defined-only --no-sort -P vmlinux > "$RUNNER_TEMP/vmlinux.symbols"
++          for symbol in tulip_ioctl tulip_km_version; do
++            grep -E "^${symbol} [tT] " "$RUNNER_TEMP/vmlinux.symbols" || {
++              echo "Missing linked function $symbol" >&2; exit 1
++            }
++          done
++          sha256sum vmlinux
+diff --git a/android/device/generic/sdm660/tulip/ueventd.rc b/android/device/generic/sdm660/tulip/ueventd.rc
+index 15daa2c16c5dfca5a056ac6db4ddabdb77d2494c..0ca11446cd00542650d82ea23ab0515e566ab5cb 100644
+--- a/android/device/generic/sdm660/tulip/ueventd.rc
++++ b/android/device/generic/sdm660/tulip/ueventd.rc
+@@ -5,6 +5,7 @@ modalias_handling enabled
+ /dev/dri/renderD128             0666 system graphics
+ /dev/input/*                    0660 system input
+ /dev/lirc0                      0200 system system
++/dev/qseecom                    0660 system drmrpc
+ 
+ # Android's light service writes only brightness. It does not need
+ # permission to select triggers or modify power supply settings.
+diff --git a/compat/tulip/tulip-qseecom.c b/compat/tulip/tulip-qseecom.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae5cb39f0e2f674cd67df8aada931d6dbbe9aeee
+--- /dev/null
++++ b/compat/tulip/tulip-qseecom.c
+@@ -0,0 +1,471 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Xiaomi Tulip legacy Android QSEECom ABI. Only fixed, typed SCM calls. */
++#include <linux/capability.h>
++#include <linux/compat.h>
++#include <linux/cred.h>
++#include <linux/dma-mapping.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/fs.h>
++#include <linux/iosys-map.h>
++#include <linux/kref.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/scatterlist.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/user_namespace.h>
++
++#include "qseecom-buffer.h"
++#include "qseecom-modfd.h"
++
++struct tulip_qsee_device {
++	struct miscdevice misc;
++	struct kref refs;
++	struct mutex lock;
++	struct device *scm;
++	struct qcom_scm_tulip_ops ops;
++	bool offline;
++};
++
++struct tulip_buffer {
++	struct tulip_qsee_slot slot;
++	struct dma_buf_attachment *attachment;
++	struct sg_table *sgt;
++};
++
++struct tulip_qsee_file {
++	struct tulip_qsee_device *dev;
++	struct mutex lock;
++	/* File-owned record only. SCM lookup does not confer unload rights. */
++	struct tulip_qsee_query *resident;
++	struct tulip_buffer *shared;
++	bool version_read;
++};
++
++static void tulip_device_free(struct kref *refs)
++{
++	struct tulip_qsee_device *dev = container_of(refs, struct tulip_qsee_device, refs);
++
++	put_device(dev->scm);
++	kfree(dev);
++}
++
++/* In addition to VFS DAC and SELinux, restrict the Android identities and
++ * recheck on every ioctl, including cloned and transferred descriptors.
++ */
++static bool tulip_authorized(const struct file *file)
++{
++	kuid_t uid = current_euid();
++
++	if (current_user_ns() != &init_user_ns || !uid_eq(uid, file->f_cred->euid))
++		return false;
++	return uid_eq(uid, KUIDT_INIT(1000)) ||
++	       (uid_eq(uid, GLOBAL_ROOT_UID) && capable(CAP_SYS_ADMIN));
++}
++
++static int tulip_open(struct inode *inode, struct file *file)
++{
++	struct miscdevice *misc = file->private_data;
++	struct tulip_qsee_device *dev = container_of(misc, struct tulip_qsee_device, misc);
++	struct tulip_qsee_file *ctx;
++
++	if (!tulip_authorized(file) || (file->f_mode & (FMODE_READ | FMODE_WRITE)) !=
++	    (FMODE_READ | FMODE_WRITE))
++		return -EACCES;
++	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
++	if (!ctx)
++		return -ENOMEM;
++	/* misc_open serializes this callback with misc_deregister. */
++	mutex_lock(&dev->lock);
++	if (dev->offline) {
++		mutex_unlock(&dev->lock);
++		kfree(ctx);
++		return -ENODEV;
++	}
++	kref_get(&dev->refs);
++	mutex_unlock(&dev->lock);
++	ctx->dev = dev;
++	mutex_init(&ctx->lock);
++	file->private_data = ctx;
++	return nonseekable_open(inode, file);
++}
++
++static void tulip_buffer_put(struct tulip_buffer *b)
++{
++	if (!b)
++		return;
++	if (b->sgt)
++		dma_buf_unmap_attachment_unlocked(b->attachment, b->sgt, DMA_BIDIRECTIONAL);
++	if (b->attachment)
++		dma_buf_detach(b->slot.buf, b->attachment);
++	tulip_qsee_close(&b->slot);
++	kfree(b);
++}
++
++/* Xiaomi leaves Keymaster resident. Drop only this client's resources.
++ * Called under ctx->lock or at final file release, never from SCM.
++ */
++static void tulip_drop_client(struct tulip_qsee_file *ctx)
++{
++	tulip_buffer_put(ctx->shared);
++	ctx->shared = NULL;
++	kfree(ctx->resident);
++	ctx->resident = NULL;
++	ctx->version_read = false;
++}
++
++static int tulip_release(struct inode *inode, struct file *file)
++{
++	struct tulip_qsee_file *ctx = file->private_data;
++
++	tulip_drop_client(ctx);
++	kref_put(&ctx->dev->refs, tulip_device_free);
++	kfree(ctx);
++	return 0;
++}
++
++static bool tulip_keymaster(const char *name)
++{
++	return !strcmp(name, "keymaster") || !strcmp(name, "keymaster64");
++}
++
++static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
++{
++	struct tulip_qsee_query query = {}, *record;
++	struct tulip_qsee_load load = {};
++	struct tulip_qsee_app app;
++	const void *output;
++	size_t size;
++	u32 id = 0;
++	int ret;
++
++	if (cmd == TULIP_QSEE_LOAD) {
++		if (copy_from_user(&load, arg, sizeof(load)))
++			return -EFAULT;
++	} else if (copy_from_user(&query, arg, sizeof(query))) {
++		return -EFAULT;
++	}
++	ret = tulip_qsee_app_request(&app, cmd, &load, &query, ~0ULL);
++	if (ret)
++		return ret;
++	if (!tulip_keymaster(app.name))
++		return -EACCES;
++
++	if (ctx->resident)
++		return -EBUSY;
++	mutex_lock(&ctx->dev->lock);
++	if (ctx->dev->offline)
++		ret = -ENODEV;
++	else
++		ret = qcom_scm_qseecom_app_get_id(app.name, &id);
++	mutex_unlock(&ctx->dev->lock);
++
++	/* Boot-loaded apps have unknown ELF class, independent of caller ABI. */
++	ret = tulip_qsee_query_result(&query, ret, id, 0);
++	/* Like Xiaomi, recheck for a competing loader before touching the fd.
++	 * A miss needs an authenticated image and common library transport.
++	 */
++	if (!ret && cmd == TULIP_QSEE_LOAD)
++		return -EOPNOTSUPP;
++	if (ret != -EEXIST)
++		return ret;
++	memcpy(query.name, app.name, sizeof(query.name));
++	record = kmemdup(&query, sizeof(query), GFP_KERNEL);
++	if (!record)
++		return -ENOMEM;
++	if (cmd == TULIP_QSEE_LOAD) {
++		load.id = id;
++		output = &load;
++		size = sizeof(load);
++		ret = 0;
++	} else {
++		output = record;
++		size = sizeof(*record);
++	}
++	if (copy_to_user(arg, output, size)) {
++		kfree(record);
++		return -EFAULT;
++	}
++	ctx->resident = record;
++	return ret;
++}
++
++/* Build a candidate before replacing the file's current slot. DMA addresses
++ * are only checked here. The secure call uses its own private TZ allocation.
++ */
++static int tulip_set_mem(struct tulip_qsee_file *ctx, unsigned int cmd,
++			 const union tulip_qsee_request *in)
++{
++	struct dma_buf_attachment *attachment;
++	struct tulip_qsee_window window;
++	struct tulip_buffer *b;
++	struct sg_table *sgt;
++	struct dma_buf *buf;
++	int ret;
++
++	if (!ctx->resident)
++		return -EINVAL;
++	ret = tulip_qsee_window_init(&window, cmd, in, SZ_64K);
++	if (ret)
++		return ret;
++	if (window.fd < 0 || !access_ok(u64_to_user_ptr(window.base), window.length))
++		return -EFAULT;
++	b = kzalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	tulip_qsee_slot_init(&b->slot);
++	ret = tulip_qsee_bind(&b->slot, cmd, in);
++	if (ret)
++		goto out;
++	buf = b->slot.buf;
++	if (buf->size > SZ_64K) {
++		ret = -E2BIG;
++		goto out;
++	}
++	if ((buf->file->f_mode & (FMODE_READ | FMODE_WRITE)) != (FMODE_READ | FMODE_WRITE)) {
++		ret = -EACCES;
++		goto out;
++	}
++	attachment = dma_buf_attach(buf, ctx->dev->scm);
++	if (IS_ERR(attachment)) {
++		ret = PTR_ERR(attachment);
++		goto out;
++	}
++	b->attachment = attachment;
++	sgt = dma_buf_map_attachment_unlocked(attachment, DMA_BIDIRECTIONAL);
++	if (IS_ERR(sgt)) {
++		ret = PTR_ERR(sgt);
++		goto out;
++	}
++	b->sgt = sgt;
++	if (!sgt->sgl || !sgt->nents) {
++		ret = -EINVAL;
++		goto out;
++	}
++	/* Protocol 0x1001000 uses 64-bit descriptors regardless of caller ABI. */
++	ret = tulip_qsee_check_dma_span(sg_dma_address(sgt->sgl), sg_dma_len(sgt->sgl),
++					sgt->nents, window.length, 64);
++	if (ret)
++		goto out;
++	mutex_lock(&ctx->dev->lock);
++	if (ctx->dev->offline)
++		ret = -ENODEV;
++	else {
++		swap(ctx->shared, b);
++		ctx->version_read = false;
++	}
++	mutex_unlock(&ctx->dev->lock);
++out:
++	tulip_buffer_put(b);
++	return ret;
++}
++
++static int tulip_send(struct tulip_qsee_file *ctx, unsigned int cmd,
++		      const union tulip_qsee_request *in)
++{
++	struct tulip_qsee_device *dev = ctx->dev;
++	struct tulip_qsee_offsets offsets;
++	struct tulip_qsee_window window;
++	struct iosys_map map = {};
++	struct dma_buf *buf;
++	__le32 request[6];
++	__le32 *reply;
++	u32 id = 0;
++	int ret, end;
++
++	if (!ctx->resident || !ctx->shared)
++		return -EINVAL;
++	buf = tulip_qsee_acquire(&ctx->shared->slot, &window);
++	if (IS_ERR(buf))
++		return PTR_ERR(buf);
++	ret = tulip_qsee_command(&offsets, &window, cmd, in);
++	if (ret)
++		goto put;
++	if (offsets.request || offsets.response != offsets.request_len ||
++	    (offsets.request_len != sizeof(*request) && offsets.request_len != sizeof(request)) ||
++	    offsets.response_len != TULIP_KM_WINDOW - offsets.request_len) {
++		ret = -EOPNOTSUPP;
++		goto put;
++	}
++	if (offsets.request_len == sizeof(request) && !ctx->version_read) {
++		ret = -EPERM;
++		goto put;
++	}
++	ctx->version_read = false;
++	reply = kvmalloc(offsets.response_len, GFP_KERNEL);
++	if (!reply) {
++		ret = -ENOMEM;
++		goto put;
++	}
++	ret = dma_buf_begin_cpu_access(buf, DMA_BIDIRECTIONAL);
++	if (ret)
++		goto free;
++	ret = dma_buf_vmap_unlocked(buf, &map);
++	if (ret)
++		goto finish;
++	iosys_map_memcpy_from(request, &map, 0, offsets.request_len);
++	/* SCM constructs the command itself. Userspace can't change a checked
++	 * command or supply a target ID or a secure address during the call.
++	 */
++	mutex_lock(&dev->lock);
++	if (dev->offline) {
++		ret = -ENODEV;
++	} else {
++		ret = qcom_scm_qseecom_app_get_id(ctx->resident->name, &id);
++		if (!ret && id != ctx->resident->id)
++			ret = -ESTALE;
++		if (!ret) {
++			ret = dev->ops.version(id, request, offsets.request_len, reply);
++			if (ret == -EPROTO || ret == -ESHUTDOWN)
++				WRITE_ONCE(dev->offline, true);
++		}
++	}
++	mutex_unlock(&dev->lock);
++	if (!ret)
++		iosys_map_memcpy_to(&map, offsets.response, reply, offsets.response_len);
++	dma_buf_vunmap_unlocked(buf, &map);
++finish:
++	end = dma_buf_end_cpu_access(buf, DMA_BIDIRECTIONAL);
++	if (!ret)
++		ret = end;
++	if (!ret && offsets.request_len == sizeof(*request) && !reply[0])
++		ctx->version_read = true;
++free:
++	kvfree_sensitive(reply, offsets.response_len);
++put:
++	dma_buf_put(buf);
++	return ret;
++}
++
++static int tulip_dispatch(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
++{
++	union tulip_qsee_request in = {};
++	bool compat = in_compat_syscall();
++
++	if (cmd == TULIP_QSEE_QUERY || cmd == TULIP_QSEE_LOAD)
++		return tulip_lookup(ctx, cmd, arg);
++	if (cmd == TULIP_QSEE_UNLOAD) {
++		if (!ctx->resident || !ctx->resident->id)
++			return -EINVAL;
++		if (!tulip_keymaster(ctx->resident->name))
++			return -EOPNOTSUPP;
++		tulip_drop_client(ctx);
++		return 0;
++	}
++	if (cmd == (compat ? TULIP_QSEE_MEM32 : TULIP_QSEE_MEM64) ||
++	    cmd == (compat ? TULIP_QSEE_CMD32 : TULIP_QSEE_CMD64)) {
++		if (copy_from_user(&in, arg, _IOC_SIZE(cmd)))
++			return -EFAULT;
++		if (cmd == TULIP_QSEE_MEM32 || cmd == TULIP_QSEE_MEM64)
++			return tulip_set_mem(ctx, cmd, &in);
++		return tulip_send(ctx, cmd, &in);
++	}
++	if (cmd == (compat ? TULIP_QSEE_LISTENER32 : TULIP_QSEE_LISTENER64) ||
++	    cmd == (compat ? TULIP_QSEE_MODCMD32(4) : TULIP_QSEE_MODCMD64(4)) ||
++	    cmd == (compat ? TULIP_QSEE_MODCMD32(35) : TULIP_QSEE_MODCMD64(35)) ||
++	    cmd == (compat ? TULIP_QSEE_MODREPLY32(21) : TULIP_QSEE_MODREPLY64(21)) ||
++	    cmd == (compat ? TULIP_QSEE_MODREPLY32(36) : TULIP_QSEE_MODREPLY64(36)) ||
++	    cmd == TULIP_QSEE_RECEIVE || cmd == TULIP_QSEE_RESPOND ||
++	    cmd == TULIP_QSEE_UNREGISTER)
++		return -EOPNOTSUPP;
++	return -ENOTTY;
++}
++
++static long tulip_ioctl(struct file *file, unsigned int cmd, unsigned long value)
++{
++	struct tulip_qsee_file *ctx = file->private_data;
++	void __user *arg = (void __user *)value;
++	int ret;
++
++	if (!tulip_authorized(file))
++		return -EACCES;
++	if (READ_ONCE(ctx->dev->offline))
++		return -ENODEV;
++	if (cmd == TULIP_QSEE_VERSION)
++		return put_user(TULIP_QSEOS_VERSION_14, (u32 __user *)arg);
++	if (!mutex_trylock(&ctx->lock))
++		return -EBUSY;
++	ret = tulip_dispatch(ctx, cmd, arg);
++	mutex_unlock(&ctx->lock);
++	return ret > 0 ? -EIO : ret;
++}
++
++static const struct file_operations tulip_fops = {
++	.owner = THIS_MODULE,
++	.open = tulip_open,
++	.release = tulip_release,
++	.unlocked_ioctl = tulip_ioctl,
++#ifdef CONFIG_COMPAT
++	/* Dispatch checks the exact compat encoding before any variable copy. */
++	.compat_ioctl = compat_ptr_ioctl,
++#endif
++};
++
++static int tulip_probe(struct platform_device *pdev)
++{
++	const struct qcom_scm_tulip_ops *ops = dev_get_platdata(&pdev->dev);
++	struct tulip_qsee_device *dev;
++	int ret;
++
++	if (!ops || !ops->version || !pdev->dev.parent ||
++	    !of_machine_is_compatible("xiaomi,tulip") ||
++	    !of_machine_is_compatible("qcom,sdm636") || !qcom_scm_is_available())
++		return -ENODEV;
++	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
++	if (!dev)
++		return -ENOMEM;
++	kref_init(&dev->refs);
++	dev->scm = get_device(pdev->dev.parent);
++	dev->ops = *ops;
++	mutex_init(&dev->lock);
++	dev->misc.minor = MISC_DYNAMIC_MINOR;
++	dev->misc.name = "qseecom";
++	dev->misc.fops = &tulip_fops;
++	dev->misc.parent = &pdev->dev;
++	/* Android ueventd assigns system:drmrpc and the vendor policy label. */
++	dev->misc.mode = 0600;
++	ret = misc_register(&dev->misc);
++	if (ret) {
++		kref_put(&dev->refs, tulip_device_free);
++		return ret;
++	}
++	platform_set_drvdata(pdev, dev);
++	return 0;
++}
++
++static void tulip_shutdown(struct platform_device *pdev)
++{
++	struct tulip_qsee_device *dev = platform_get_drvdata(pdev);
++
++	mutex_lock(&dev->lock);
++	WRITE_ONCE(dev->offline, true);
++	mutex_unlock(&dev->lock);
++}
++
++static void tulip_remove(struct platform_device *pdev)
++{
++	struct tulip_qsee_device *dev = platform_get_drvdata(pdev);
++
++	tulip_shutdown(pdev);
++	misc_deregister(&dev->misc);
++	kref_put(&dev->refs, tulip_device_free);
++}
++
++static struct platform_driver tulip_driver = {
++	.driver = {
++		.name = "tulip-qseecom",
++		.suppress_bind_attrs = true,
++	},
++	.probe = tulip_probe,
++	.remove = tulip_remove,
++	.shutdown = tulip_shutdown,
++};
++builtin_platform_driver(tulip_driver);
++
++MODULE_DESCRIPTION("Xiaomi Tulip Android QSEECom interface");
++MODULE_IMPORT_NS("DMA_BUF");
++MODULE_LICENSE("GPL");
+diff --git a/patches/0018-misc-tulip-qseecom.patch b/patches/0018-misc-tulip-qseecom.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..ace8db38bfebe19ec94d36ec323cc09579bd34e7
+--- /dev/null
++++ b/patches/0018-misc-tulip-qseecom.patch
+@@ -0,0 +1,192 @@
++diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
++--- a/drivers/firmware/qcom/qcom_scm.c
+++++ b/drivers/firmware/qcom/qcom_scm.c
++@@ -2356,6 +2356,117 @@ static void qcom_scm_qseecom_free(void *data)
++ 	platform_device_put(qseecom_dev);
++ }
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++/* A suspended transaction may still own its buffer. Keep at most one
+++ * allocation pinned and prevent further Tulip sends until a reset.
+++ */
+++static void *tulip_pending;
+++
+++static int tulip_km_version(u32 app_id, const void *request, size_t size, void *reply)
+++{
+++	/* Both observed ARM64 KeymasterUtils constructors use these exact
+++	 * records, including the last zero word in the SET request.
+++	 */
+++	static const __le32 get[] = { cpu_to_le32(0x200) };
+++	static const __le32 set[] = {
+++		cpu_to_le32(0x207), cpu_to_le32(4), cpu_to_le32(5),
+++		cpu_to_le32(4), cpu_to_le32(5), 0,
+++	};
+++	const size_t len = TULIP_KM_WINDOW;
+++	const __le32 *record;
+++	struct qcom_scm_qseecom_resp res = {};
+++	struct qcom_scm_desc feature = {
+++		.owner = QSEECOM_TZ_OWNER_SIP,
+++		.svc = QSEECOM_TZ_SVC_INFO,
+++		.cmd = QSEECOM_TZ_CMD_INFO_VERSION,
+++		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
+++		.args = { 15 }, /* Xiaomi whitelist feature */
+++	};
+++	struct qcom_scm_desc send = {
+++		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
+++		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
+++		.cmd = QSEECOM_TZ_CMD_APP_SEND,
+++		.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL, QCOM_SCM_RW,
+++					 QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
+++	};
+++	phys_addr_t pa;
+++	u8 *buf;
+++	int ret;
+++
+++	if (!app_id || !request || !reply)
+++		return -EINVAL;
+++	if (size == sizeof(get))
+++		record = get;
+++	else if (size == sizeof(set))
+++		record = set;
+++	else
+++		return -EOPNOTSUPP;
+++	if (memcmp(request, record, size))
+++		return -EOPNOTSUPP;
+++	mutex_lock(&qcom_scm_qseecom_call_lock);
+++	if (tulip_pending) {
+++		ret = -ESHUTDOWN;
+++		goto out;
+++	}
+++	/* Only an explicit zero permits the legacy five-argument form. */
+++	ret = __qcom_scm_qseecom_call(&feature, &res);
+++	if (ret)
+++		goto out;
+++	if (res.result) {
+++		ret = -EOPNOTSUPP;
+++		goto out;
+++	}
+++	buf = qcom_tzmem_alloc(__scm->mempool, len, GFP_KERNEL);
+++	if (!buf) {
+++		ret = -ENOMEM;
+++		goto out;
+++	}
+++	pa = qcom_tzmem_to_phys(buf);
+++	/* Resident TA class is unknown. Respect Xiaomi's stricter 32-bit end. */
+++	if (!pa || pa > U32_MAX - len) {
+++		ret = -EOVERFLOW;
+++		goto free;
+++	}
+++	memcpy(buf, record, size);
+++	/* Never give userspace a zero status from an unwritten reply. */
+++	memset(buf + size, 0xff, len - size);
+++	send.args[0] = app_id;
+++	send.args[1] = pa;
+++	send.args[2] = size;
+++	send.args[3] = pa + size;
+++	send.args[4] = len - size;
+++	dma_wmb();
+++	ret = __qcom_scm_qseecom_call(&send, &res);
+++	dma_rmb();
+++	if (ret)
+++		goto free;
+++	if (res.result == QSEECOM_RESULT_FAILURE) {
+++		ret = -EIO;
+++		goto free;
+++	}
+++	if (res.result != QSEECOM_RESULT_SUCCESS) {
+++		tulip_pending = buf;
+++		ret = -EPROTO;
+++		goto out;
+++	}
+++	if (!memchr_inv(buf + size, 0xff, len - size)) {
+++		ret = -EPROTO;
+++		goto free;
+++	}
+++	memcpy(reply, buf + size, len - size);
+++free:
+++	memzero_explicit(buf, len);
+++	qcom_tzmem_free(buf);
+++out:
+++	mutex_unlock(&qcom_scm_qseecom_call_lock);
+++	return ret > 0 ? -EIO : ret;
+++}
+++
+++static const struct qcom_scm_tulip_ops tulip_ops = {
+++	.version = tulip_km_version,
+++};
+++#endif
+++
++ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
++ {
++ 	struct platform_device *qseecom_dev;
++@@ -2379,6 +2490,26 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
++
++ 	dev_info(scm->dev, "qseecom: found qseecom with version 0x%x\n", version);
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++	/* Separate from the generic app bus and its machine allowlist. */
+++	if (version == 0x1001000 &&
+++	    of_machine_is_compatible("xiaomi,tulip") &&
+++	    of_machine_is_compatible("qcom,sdm636") &&
+++	    __get_convention() == SMC_CONVENTION_ARM_64) {
+++		struct platform_device *legacy;
+++
+++		legacy = platform_device_register_data(scm->dev, "tulip-qseecom",
+++						       PLATFORM_DEVID_NONE, &tulip_ops,
+++						       sizeof(tulip_ops));
+++		if (IS_ERR(legacy))
+++			ret = PTR_ERR(legacy);
+++		else
+++			ret = devm_add_action_or_reset(scm->dev, qcom_scm_qseecom_free, legacy);
+++		if (ret)
+++			dev_err(scm->dev, "Tulip QSEECom registration failed: %d\n", ret);
+++	}
+++#endif
+++
++ 	if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
++ 		dev_info(scm->dev, "qseecom: untested machine, skipping\n");
++ 		return 0;
++diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
++--- a/drivers/misc/Kconfig
+++++ b/drivers/misc/Kconfig
++@@ -595,4 +595,14 @@ config UID_SYS_STATS
++ 	  /proc/uid_procstat/set interface. Used by Android's storaged and
++ 	  battery statistics. Ported from the Android common kernel.
++
+++config TULIP_QSEECOM
+++	bool "Xiaomi Tulip legacy Android QSEECom interface (experimental)"
+++	depends on ARM64 && ARCH_QCOM && OF && QCOM_SCM=y && QCOM_QSEECOM
+++	depends on DMA_SHARED_BUFFER && SECURITY_SELINUX
+++	default n
+++	help
+++	  Enable the restricted Android QSEECom ABI on a matching Tulip
+++	  board and firmware only. Requires the matching vendor device
+++	  permissions and policy. Incomplete, leave disabled by default.
+++
++ endmenu
++diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
++--- a/drivers/misc/Makefile
+++++ b/drivers/misc/Makefile
++@@ -72,3 +72,4 @@ obj-y				+= amd-sbi/
++ obj-$(CONFIG_MISC_RP1)		+= rp1/
++ obj-$(CONFIG_INTEL_SSEI)	+= issei/
++ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+++obj-$(CONFIG_TULIP_QSEECOM)	+= tulip-qseecom.o
++diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
++--- a/include/linux/firmware/qcom/qcom_scm.h
+++++ b/include/linux/firmware/qcom/qcom_scm.h
++@@ -169,6 +169,14 @@ int qcom_scm_shm_bridge_delete(u64 handle);
++
++ #ifdef CONFIG_QCOM_QSEECOM
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++/* Private platform data for the built-in Tulip child. */
+++#define TULIP_KM_WINDOW 0xa000U
+++struct qcom_scm_tulip_ops {
+++	int (*version)(u32 app_id, const void *request, size_t size, void *reply);
+++};
+++#endif
+++
++ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
++ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
++ 			      void *rsp, size_t rsp_size);
+diff --git a/scripts/check-tulip-qseecom.py b/scripts/check-tulip-qseecom.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..df3c1452a6bcf902275ac8c648152d4c7623b732
+--- /dev/null
++++ b/scripts/check-tulip-qseecom.py
+@@ -0,0 +1,84 @@
++"""Check Tulip target-files text and the matching Android platform AID header offline."""
++import argparse
++from fnmatch import fnmatchcase
++from pathlib import Path
++import re
++from zipfile import BadZipFile, ZipFile
++
++NODE = '/dev/qseecom'
++VENDOR_RC = 'VENDOR/etc/ueventd.rc'
++LABEL = 'u:object_r:tee_device:s0'
++
++
++def rows(text):
++    for line in text.splitlines():
++        fields = line.partition('#')[0].split()
++        if fields:
++            yield fields
++
++
++def check(package, header):
++    names = set(package.namelist())
++    if len(names) != len(package.infolist()):
++        raise ValueError('Duplicate target-files member')
++
++    def read(name):
++        if name not in names or package.getinfo(name).file_size > 4 * 1024 * 1024:
++            raise ValueError(f'Missing or oversized {name}')
++        return package.read(name).decode()
++
++    devices = {line.strip() for path in ('VENDOR/build.prop', 'VENDOR/etc/build.prop')
++               if path in names for line in read(path).splitlines()
++               if line.strip().startswith('ro.product.vendor.device=')}
++    if devices != {'ro.product.vendor.device=tulip'}:
++        raise ValueError('Expected Tulip vendor build.prop')
++
++    # Limit this check to direct, canonical imports. Refuse ambiguous overrides
++    # instead of guessing precedence, including legacy paths on pre-T launches.
++    system = list(rows(read('SYSTEM/etc/ueventd.rc')))
++    imports = [row[1:] for row in system if row[0] == 'import']
++    if imports.count(['/vendor/etc/ueventd.rc']) != 1:
++        raise ValueError('Expected one direct /vendor/etc/ueventd.rc import')
++    files = {VENDOR_RC, 'VENDOR/ueventd.rc', 'ODM/ueventd.rc', 'ROOT/ueventd.tulip.rc'}
++    for entry in imports:
++        if len(entry) != 1 or not re.fullmatch(r'/(vendor|odm|system_ext|product)/etc/ueventd\.rc', entry[0]):
++            raise ValueError(f'Unsupported ueventd import {entry}')
++        files.add(entry[0].split('/')[1].upper() + '/etc/ueventd.rc')
++    rules = [('SYSTEM/etc/ueventd.rc', row) for row in system if fnmatchcase(NODE, row[0])]
++    for path in sorted(files & names):
++        for row in rows(read(path)):
++            if row[0] == 'import':
++                raise ValueError(f'Unsupported nested import in {path}')
++            if fnmatchcase(NODE, row[0]):
++                rules.append((path, row))
++    if rules != [(VENDOR_RC, [NODE, '0660', 'system', 'drmrpc'])]:
++        raise ValueError(f'Expected only {VENDOR_RC} {NODE} 0660 system drmrpc, found {rules}')
++
++    contexts = ('SYSTEM/etc/selinux/plat_file_contexts', 'VENDOR/etc/selinux/vendor_file_contexts',
++                'ODM/etc/selinux/odm_file_contexts', 'PRODUCT/etc/selinux/product_file_contexts',
++                'SYSTEM_EXT/etc/selinux/system_ext_file_contexts')
++    labels = [row[1:] for path in contexts if path in names
++              for row in rows(read(path)) if row[0] == NODE]
++    if labels not in ([[LABEL]], [['-c', LABEL]]):
++        raise ValueError(f'Expected one exact {NODE} mapping to {LABEL}, found {labels}')
++
++    # Android generates the lowercase platform names from these definitions.
++    header = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', header, flags=re.S)
++    for aid, number in (('AID_SYSTEM', '1000'), ('AID_DRMRPC', '1026')):
++        values = [line.split()[2:] for line in header.splitlines()
++                  if line.split()[:2] == ['#define', aid]]
++        if values != [[number]]:
++            raise ValueError(f'Expected Android {aid} {number}, found {values}')
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('target_files', type=Path)
++    parser.add_argument('android_filesystem_config', type=Path)
++    args = parser.parse_args()
++    try:
++        with ZipFile(args.target_files) as package:
++            check(package, args.android_filesystem_config.read_text())
++    except (BadZipFile, OSError, ValueError) as exc:
++        parser.exit(1, f'QSEECom check failed: {exc}\n')
++    print('Tulip target-files rule, exact label entry and Android AID definitions verified.')
+diff --git a/scripts/prepare-kernel.sh b/scripts/prepare-kernel.sh
+index 43c17279c87804b67286f1e65a36bd3715dcd3f4..40932432d4f24eb3819d2e05134e4c338a82552d 100755
+--- a/scripts/prepare-kernel.sh
++++ b/scripts/prepare-kernel.sh
+@@ -40,6 +40,18 @@ for delta in patch-7.3.6-7 patch-7.3.7-8; do
+ done
+ patches+=("$root/patches/stable/msft-after.patch")
+ patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
++# Stage the reviewed Tulip sources through the same reversible index as
++# the numbered patches. Refuse to overwrite a different existing file.
++for src in "$root"/compat/tulip/{tulip-qseecom.c,qseecom-abi.h,qseecom-buffer.h,qseecom-modfd.h}; do
++    name="drivers/misc/${src##*/}"
++    patch="$work/${src##*/}.patch"
++    {
++        printf 'diff --git a/%s b/%s\nnew file mode 100644\n' "$name" "$name"
++        printf '%s\n' '--- /dev/null' "+++ b/$name" "@@ -0,0 +1,$(wc -l < "$src") @@"
++        sed 's/^/+/' "$src"
++    } > "$patch"
++    patches+=("$patch")
++done
+ export GIT_INDEX_FILE="$work/index"
+ git -C "$kdir" read-tree --empty
+ git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"
+diff --git a/scripts/tulip-boot-progress.py b/scripts/tulip-boot-progress.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..34ed8a0443dcf9d28a86d92cf4ca0642769613e3
+--- /dev/null
++++ b/scripts/tulip-boot-progress.py
+@@ -0,0 +1,83 @@
++"""Read one Tulip serial boot from stdin. Emit observations only, never capture text."""
++
++import json
++from pathlib import Path
++import re
++import runpy
++import sys
++
++
++ROOT = Path(__file__).resolve().parents[1]
++property_observed = runpy.run_path(str(ROOT / 'tests/qemu/android_second_stage.py'))['property_observed']
++PREFIX = re.compile(r'^(?:<\d+>)?(?:\s*\[[^]]+\])*\s*')
++REQUEST = re.compile(r"init: starting service '([^']+)'")
++START = re.compile(r"init: (?:\.\.\. )?started service '([^']+)' has pid ([1-9]\d*)\b")
++EXIT = re.compile(r"init: Service '([^']+)' \(pid ([1-9]\d*)\) "
++                  r"(?:(?:received|killed by) (signal \d+|SIG[A-Z][A-Z0-9]*(?:[+-]\d+)?)"
++                  r"|exited with status (\d+))\b")
++# Every init-reported signal ends PID ownership. Only these two count as aborts.
++ABORT_SIGNALS = ('signal 6', 'SIGABRT')
++VDC = r"exec \d+ \((?:/system/bin/)?vdc keymaster earlyBootEnded\)"
++WAIT = re.compile(rf"init: SVC_EXEC service '({VDC})' pid ([1-9]\d*) (?:\([^)]*\) )?started; waiting\b")
++
++
++def progress(lines):
++    services = {'vendor.qseecomd': 'qseecomd', 'keymaster-3-0': 'keymaster',
++                'gatekeeper-1-0': 'gatekeeper'}
++    starts = {name: set() for name in services.values()}
++    aborts = {name: set() for name in services.values()}
++    requested = set()
++    entered = fatal = zygote = completed = False
++    pending = None
++    vdc = 'unobserved'
++    for raw in lines:
++        line = PREFIX.sub('', raw.strip())
++        if line.startswith(('Kernel panic', 'reboot: Restarting system', 'init: InitFatalReboot')):
++            fatal = True
++            break
++        if entered and line in ('init: init first stage started!', 'init: init second stage started!'):
++            raise ValueError('Multiple init stages after entry. Supply one boot per report.')
++        if line == 'init: init second stage started!':
++            entered = True
++        if not entered or not line.startswith('init: '):
++            continue
++        request = REQUEST.match(line)
++        if request:
++            requested.add(request[1])
++        start = START.match(line)
++        if start:
++            if start[1] in services:
++                starts[services[start[1]]].add(start[2])
++            elif start[1] == 'zygote':
++                zygote = True
++        wait = WAIT.match(line)
++        if wait:
++            pending = wait.groups()
++            vdc = 'wait_without_exit'
++        exit_event = EXIT.match(line)
++        if exit_event:
++            service, pid, signal, status = exit_event.groups()
++            if service in services and signal in ABORT_SIGNALS:
++                aborts[services[service]].add(pid)
++            if pending == (service, pid):
++                vdc = 'exit_zero' if status == '0' else 'failed'
++                pending = None
++        if zygote and line.count('init: ') == 1 and property_observed(line, 'sys.boot_completed', '1'):
++            completed = True
++
++    report = {'second_stage': entered, 'earlyBootEnded': vdc,
++              'zygote_requested': 'zygote' in requested, 'zygote_pid_seen': zygote,
++              'boot_completed_after_zygote': completed, 'fatal_or_reboot': fatal}
++    for service, name in services.items():
++        report[name] = {'requested': service in requested, 'started': len(starts[name]),
++                        'sigabrt': len(aborts[name]),
++                        'repeated_aborts': len(aborts[name]) >= 2}
++    return report
++
++
++if __name__ == '__main__':
++    try:
++        report = progress(line.decode('utf-8', 'replace') for line in sys.stdin.buffer)
++    except ValueError as error:
++        sys.exit(str(error))
++    print(json.dumps(report, indent=2))
+diff --git a/scripts/tulip-first-failure.py b/scripts/tulip-first-failure.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..229c60125e35e5aa673b37c7690c97eaf9479a3d
+--- /dev/null
++++ b/scripts/tulip-first-failure.py
+@@ -0,0 +1,155 @@
++"""Classify evidence preceding the first init-reported SIGABRT per Tulip HAL.
++
++Read one chronological logcat -v threadtime stream, optionally with -v monotonic.
++Mixed timestamp formats, decreasing monotonic time and explicit reboot boundaries
++invalidate both results.
++Only PID 1 init records delimit service lifetimes. Missing boundaries or
++conflicting categories can leave a result unknown. Evidence is not a diagnosis.
++Use --evidence to include the status of each HAL's first observed abort.
++"""
++
++import json
++from pathlib import Path
++import re
++import runpy
++import sys
++
++
++boot = runpy.run_path(str(Path(__file__).with_name('tulip-boot-progress.py')))
++SERVICES = {'keymaster-3-0': 'keymaster', 'gatekeeper-1-0': 'gatekeeper'}
++RECORD = re.compile(r'(?:\d\d-\d\d \d\d:\d\d:\d\d\.\d+|(\d{1,12}\.\d{3}(?:\d{3}){0,2}))\s+'
++                    r'([1-9]\d*)\s+[1-9]\d*\s+'
++                    r'([VDIWEF])\s+([^:\s]+)\s*:\s*(.+)', re.ASCII)
++ERRORS = {
++    'loader': (('linker', 'linker64'), r'CANNOT LINK EXECUTABLE "([^"]+)": '
++               r'(?:library "[^"]+" not found|cannot locate symbol "[^"]+")'),
++    'qsee_open': (('qseecomapi',), r'(?:failed to open /dev/qseecom(?: device)?|open\(/dev/qseecom\) failed)'),
++    'allocator': (('qseecomapi', 'ion', 'dmabufheap'),
++                  r'(?:Cannot open ION device|(?:ion_alloc|DMA_HEAP_IOCTL_ALLOC|dma_buf_heap_alloc) failed)'),
++    'app_load': (('qseecomapi', 'keymasterutils'),
++                 r'(?:Loading keymaster app|QSEECom_start_app|QSEECOM_IOCTL_LOAD_APP_REQ) failed'),
++    'ta_version': (('qseecomapi', 'keymasterutils'),
++                   r'(?:TA version mismatch|(?:get TA version|TA version query|(?:get|set)_version status) failed)'),
++}
++DETAIL = r'(?:: (?:Permission denied|No such file or directory|-?\d+))?'
++
++
++def category_for(service, tag, message):
++    name = SERVICES[service]
++    for category, (tags, pattern) in ERRORS.items():
++        found = re.fullmatch(pattern + DETAIL, message, re.I)
++        if found:
++            if tag.lower() not in (*tags, service, name, name + 'haldevice'):
++                return 'unknown'
++            if category == 'loader':
++                tokens = re.split('[^a-z0-9]+', Path(found[1]).name.lower())
++                if set(tokens).intersection(SERVICES.values()) != {name}:
++                    return 'unknown'
++            return category
++
++
++def finding(status, category='unknown'):
++    return {'status': status, 'category': category}
++
++
++def conflicting_stream():
++    return {name: finding('conflicting_evidence') for name in SERVICES.values()}
++
++
++def first_abort(owner, service, hits):
++    if owner is None and not hits:
++        return finding('missing_pid1_start')
++    if owner != service or 'unknown' in hits or len(hits) > 1:
++        return finding('conflicting_evidence')
++    if not hits:
++        return finding('missing_matching_error')
++    return finding('valid_first_evidence', next(iter(hits)))
++
++
++def check_evidence(lines):
++    active, result = {}, {}
++    started = set()
++    seen_first_stage = seen_init_activity = False
++    monotonic = previous = None
++    evidence = {service: set() for service in SERVICES}
++    for line in lines:
++        record = RECORD.fullmatch(line.strip())
++        if not record:
++            continue
++        stamp, pid, priority, tag, message = record.groups()
++        if monotonic is None:
++            monotonic = stamp is not None
++        if monotonic != (stamp is not None):
++            return conflicting_stream()
++        if stamp is not None:
++            seconds, fraction = stamp.split('.')
++            current = (int(seconds), fraction.ljust(9, '0'))
++            if previous is not None and current < previous:
++                return conflicting_stream()
++            previous = current
++        if pid == '1' and tag == 'init':
++            if re.match(r'InitFatalReboot\b', message):
++                return conflicting_stream()
++            if message == 'init first stage started!':
++                if seen_first_stage or seen_init_activity:
++                    return conflicting_stream()
++                seen_first_stage = True
++                continue
++            if message == 'init second stage started!':
++                # A new boot can reuse both a service name and its former PID.
++                if seen_init_activity:
++                    return conflicting_stream()
++                seen_init_activity = True
++                continue
++            event = 'init: ' + message
++            start, end = boot['START'].match(event), boot['EXIT'].match(event)
++            if not (start or end):
++                continue
++            seen_init_activity = True
++            service, child = (start or end).groups()[:2]
++            # Overlapping owners or an inconsistent exit invalidate the window.
++            owner = active.get(child)
++            if owner in SERVICES and owner != service:
++                evidence[owner].add('unknown')
++            if start:
++                if service in SERVICES:
++                    started.add(service)
++                    if child == '1' or owner or service in active.values():
++                        evidence[service].add('unknown')
++                active[child] = service
++                continue
++            active.pop(child, None)
++            if service not in SERVICES or service in result:
++                continue
++            hits = evidence[service]
++            if service in active.values():
++                hits.add('unknown')
++            if end[3] in boot['ABORT_SIGNALS']:
++                result[service] = first_abort(owner, service, hits)
++            if service not in active.values():
++                hits.clear()
++            continue
++        service = active.get(pid)
++        if service in SERVICES and service not in result and priority in ('E', 'F'):
++            category = category_for(service, tag, message)
++            if category:
++                evidence[service].add(category)
++    for service in SERVICES:
++        if service not in result:
++            hits = evidence[service]
++            if 'unknown' in hits or len(hits) > 1:
++                result[service] = finding('conflicting_evidence')
++            else:
++                result[service] = finding('missing_abort' if service in started else 'missing_pid1_start')
++    return {name: result[service] for service, name in SERVICES.items()}
++
++
++def classify(lines):
++    return {name: row['category'] for name, row in check_evidence(lines).items()}
++
++
++if __name__ == '__main__':
++    if sys.argv[1:] not in ([], ['--evidence']):
++        sys.exit('Usage: tulip-first-failure.py [--evidence]')
++    report = check_evidence if sys.argv[1:] else classify
++    print(json.dumps(report(line.decode('utf-8', 'replace') for line in sys.stdin.buffer)))
+diff --git a/tests/qemu/android_second_stage.py b/tests/qemu/android_second_stage.py
+index 058910498b9ae973a5fb21923762eb810f31edfc..802e573e59f5d5494a7d330841412ec42b67c856 100644
+--- a/tests/qemu/android_second_stage.py
++++ b/tests/qemu/android_second_stage.py
+@@ -159,6 +159,14 @@ def sdk_boot_args(vendor_files):
+     return ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
+ 
+ 
++def property_observed(line, key, value):
++    return any(marker in line for marker in (
++        f"init: processing action ({key}={value})",
++        f"init: Wait for property '{key}={value}' took ",
++        f'init: start_waiting_for_property("{key}", "{value}"): already set',
++    ))
++
++
+ def judge(lines, physical=False, require="entry"):
+     """Report independent observations, then require the requested boot milestone."""
+     devices, mounted = {}, set()
+@@ -170,12 +178,6 @@ def judge(lines, physical=False, require="entry"):
+     coldboot_denied = coldboot_done = False
+     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
+     first_avc = None
+-    def property_observed(line, key, value):
+-        return any(marker in line for marker in (
+-            f"init: processing action ({key}={value})",
+-            f"init: Wait for property '{key}={value}' took ",
+-            f'init: start_waiting_for_property("{key}", "{value}"): already set',
+-        ))
+ 
+     for line in lines:
+         if physical:
+diff --git a/tests/test-tulip-boot-progress.py b/tests/test-tulip-boot-progress.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b85de4167cebc1abfb04a5b610fd78aa0ee72010
+--- /dev/null
++++ b/tests/test-tulip-boot-progress.py
+@@ -0,0 +1,90 @@
++"""Synthetic serial evidence only."""
++
++import json
++from pathlib import Path
++import runpy
++import subprocess
++import sys
++import unittest
++
++
++SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tulip-boot-progress.py'
++progress = runpy.run_path(str(SCRIPT))['progress']
++ENTRY = '<6>[ 11.02][ T1] init: init second stage started!\r\n'
++ZYGOTE = "init: ... started service 'zygote' has pid 250"
++DONE = 'init: processing action (sys.boot_completed=1) from (/system/etc/init/hw/init.rc:5)'
++EXEC = "'exec 8 (/system/bin/vdc keymaster earlyBootEnded)'"
++WAIT = f'init: SVC_EXEC service {EXEC} pid 60 (uid 0 gid 0+0 context default) started; waiting...'
++EXIT = f'init: Service {EXEC} (pid 60) exited with status 0 waiting took 0.1 seconds'
++
++
++class BootProgress(unittest.TestCase):
++    def test_restarts_during_wait(self):
++        lines = [ENTRY, WAIT, "init: ... started service 'vendor.qseecomd' has pid 61"]
++        for pid in range(100, 186, 2):
++            for service, n in [('keymaster-3-0', pid), ('gatekeeper-1-0', pid + 1)]:
++                lines += [f"init: starting service '{service}'...",
++                          f"init: ... started service '{service}' has pid {n}",
++                          f"init: Service '{service}' (pid {n}) received SIGABRT"]
++        report = progress(lines)
++        for name in ('keymaster', 'gatekeeper'):
++            self.assertEqual(report[name], dict(requested=True, started=43, sigabrt=43, repeated_aborts=True))
++        self.assertEqual(report['qseecomd']['started'], 1)
++        self.assertEqual(report['earlyBootEnded'], 'wait_without_exit')
++        self.assertFalse(report['zygote_pid_seen'] or report['boot_completed_after_zygote'])
++
++    def test_duplicate_abort_and_other_exits(self):
++        abort = "init: Service 'keymaster-3-0' (pid 8) received signal 6"
++        report = progress([ENTRY, abort, abort.replace('signal 6', 'SIGABRT'),
++                           abort.replace('8)', '9)').replace('6', '60'),
++                           "init: Service 'gatekeeper-1-0' (pid 12) received SIGABRT_EXTRA",
++                           "init: Service 'gatekeeper-1-0' (pid 10) exited with status 6",
++                           "init: starting service 'gatekeeper-1-0'..."])
++        self.assertEqual(report['keymaster']['sigabrt'], 1)
++        self.assertFalse(report['keymaster']['repeated_aborts'])
++        self.assertEqual(report['gatekeeper'], dict(requested=True, started=0, sigabrt=0, repeated_aborts=False))
++
++    def test_wait_requires_matching_exit(self):
++        self.assertEqual(progress([ENTRY, EXIT])['earlyBootEnded'], 'unobserved')
++        for event in (EXIT.replace('60', '61'), EXIT.replace('exec 8', 'exec 9'), ZYGOTE):
++            self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'wait_without_exit')
++        for event in (EXIT.replace('status 0', 'status 1'), f'init: Service {EXEC} (pid 60) received signal 9',
++                      f'init: Service {EXEC} (pid 60) received SIGABRT',
++                      f'init: Service {EXEC} (pid 60) killed by SIGTERM'):
++            self.assertEqual(progress([ENTRY, WAIT, event])['earlyBootEnded'], 'failed')
++        report = progress([ENTRY, WAIT, EXIT])
++        self.assertEqual(report['earlyBootEnded'], 'exit_zero')
++        self.assertFalse(report['boot_completed_after_zygote'])
++
++    def test_completion_requires_ordered_positive_evidence(self):
++        for lines in ([], [ZYGOTE, DONE, ENTRY], [ENTRY, DONE, ZYGOTE],
++                      [ENTRY, "init: starting service 'zygote'...", DONE],
++                      [ENTRY, ZYGOTE.replace('250', '0'), DONE],
++                      [ENTRY, ZYGOTE, 'init: Unable to set property sys.boot_completed=1'],
++                      [ENTRY, ZYGOTE, 'init: waiting for sys.boot_completed=1'],
++                      [ENTRY, ZYGOTE, 'init: rejected message ' + DONE],
++                      [ENTRY, ZYGOTE, 'Kernel panic - not syncing', DONE]):
++            self.assertFalse(progress(lines)['boot_completed_after_zygote'])
++        for marker in (DONE, "init: Wait for property 'sys.boot_completed=1' took 15ms",
++                       'init: start_waiting_for_property("sys.boot_completed", "1"): already set'):
++            self.assertTrue(progress([ENTRY, ZYGOTE, marker])['boot_completed_after_zygote'])
++        self.assertTrue(progress([ENTRY, ZYGOTE, DONE, 'reboot: Restarting system'])['fatal_or_reboot'])
++
++    def test_one_boot_per_report(self):
++        first = 'init: init first stage started!'
++        self.assertTrue(progress([first, ENTRY, ZYGOTE, DONE])['boot_completed_after_zygote'])
++        for boundary in (first, ENTRY):
++            with self.assertRaises(ValueError):
++                progress([ENTRY, ZYGOTE, boundary, DONE])
++
++    def test_cli_never_echoes_input(self):
++        data = ENTRY.encode() + b'\xfffixture-only\ninit: starting service \'zygote\'...\n'
++        result = subprocess.run([sys.executable, '-I', '-B', SCRIPT], input=data, capture_output=True, check=True)
++        self.assertNotIn(b'fixture-only', result.stdout + result.stderr)
++        report = json.loads(result.stdout)
++        self.assertTrue(report['second_stage'] and report['zygote_requested'])
++        self.assertFalse(report['zygote_pid_seen'])
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tests/test-tulip-first-failure.py b/tests/test-tulip-first-failure.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f8c058581d852ec5c54eaec96f3cd601dc2af2a
+--- /dev/null
++++ b/tests/test-tulip-first-failure.py
+@@ -0,0 +1,216 @@
++"""Synthetic threadtime records for the first-abort classifier."""
++
++import json
++from pathlib import Path
++import runpy
++import subprocess
++import sys
++import unittest
++
++
++SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tulip-first-failure.py'
++parser = runpy.run_path(str(SCRIPT))
++classify = parser['classify']
++check_evidence = parser['check_evidence']
++KM, GK = 'keymaster-3-0', 'gatekeeper-1-0'
++UNKNOWN = {'keymaster': 'unknown', 'gatekeeper': 'unknown'}
++
++
++def record(pid, tag, text, level='E'):
++    return f'01-01 00:00:01.123 {pid:5d}   701 {level} {tag:8s}: {text}\n'
++
++
++def start(service=KM, pid=70):
++    return record(1, 'init', f"... started service '{service}' has pid {pid}", 'I')
++
++
++def end(service=KM, pid=70, reason='received signal 6'):
++    return record(1, 'init', f"Service '{service}' (pid {pid}) {reason}", 'I')
++
++
++ENTRY = record(1, 'init', 'init second stage started!', 'I')
++OPEN = record(70, 'QSEEComAPI', 'Failed to open /dev/qseecom: Permission denied')
++APP = record(70, 'QSEEComAPI', 'QSEECom_start_app failed: -1')
++LOADER = 'CANNOT LINK EXECUTABLE "/vendor/bin/hw/keymaster-3-0": library "fixture.so" not found'
++
++
++class EvidenceStatus(unittest.TestCase):
++    def test_five_statuses_for_each_hal(self):
++        for service, name in ((KM, 'keymaster'), (GK, 'gatekeeper')):
++            begin, abort = start(service), end(service, reason='received SIGABRT')
++            other_pid = record(701, 'QSEEComAPI', 'QSEECom_start_app failed')
++            fake = record(2, 'init', f"started service '{service}' has pid 70")
++            for status, events in (
++                    ('missing_pid1_start', []),
++                    ('missing_pid1_start', [fake, OPEN, abort]),
++                    ('missing_abort', [begin]),
++                    ('missing_abort', [begin, OPEN, end(service, reason='exited with status 6')]),
++                    ('missing_matching_error', [begin, other_pid, abort]),
++                    ('missing_matching_error', [OPEN, begin, abort, APP]),
++                    ('conflicting_evidence', [begin, OPEN, APP, abort]),
++                    ('conflicting_evidence', [begin, OPEN, end(service, 71)]),
++                    ('valid_first_evidence', [begin, OPEN, OPEN, abort])):
++                with self.subTest(service=service, status=status):
++                    row = check_evidence(iter([ENTRY, *events]))[name]
++                    expected = 'qsee_open' if status == 'valid_first_evidence' else 'unknown'
++                    self.assertEqual(row, {'status': status, 'category': expected})
++
++    def test_incomplete_first_abort_is_final_but_other_hal_is_independent(self):
++        for first, status in (([end()], 'missing_pid1_start'),
++                              ([start(), end()], 'missing_matching_error'),
++                              ([start(), APP, OPEN, end()], 'conflicting_evidence')):
++            lines = [ENTRY, start(GK, 81), *first, start(), OPEN, end(),
++                     record(81, 'ion', 'ion_alloc failed'), end(GK, 81)]
++            self.assertEqual(check_evidence(lines), {
++                'keymaster': {'status': status, 'category': 'unknown'},
++                'gatekeeper': {'status': 'valid_first_evidence', 'category': 'allocator'}})
++
++    def test_pid_reuse_requires_a_fresh_start(self):
++        closed = [start(), APP, end(reason='received SIGTERM')]
++        self.assertEqual(check_evidence([*closed, OPEN, end()])['keymaster']['status'], 'missing_pid1_start')
++        self.assertEqual(check_evidence([*closed, start(), end()])['keymaster']['status'], 'missing_matching_error')
++
++    def test_ambiguous_identity_and_cross_boot_stream(self):
++        for events in ([start(), start(GK), OPEN, end(), end(GK)],
++                       [start(), OPEN, end(), ENTRY],
++                       [start(), OPEN.replace('01-01 00:00:01.123', '21.123'), end()]):
++            for row in check_evidence(events).values():
++                self.assertEqual(row, {'status': 'conflicting_evidence', 'category': 'unknown'})
++        peer = record(70, 'GatekeeperHalDevice', 'TA version mismatch')
++        self.assertEqual(check_evidence([start(), peer, end()])['keymaster']['status'], 'conflicting_evidence')
++
++    def test_cli_reports_only_fixed_fields(self):
++        data = ''.join([ENTRY, start(), record(70, 'linker', LOADER, 'F'), end(), start(GK, 71)]).encode()
++        run = subprocess.run([sys.executable, '-I', '-B', SCRIPT, '--evidence'],
++                             input=data + b'\xffsynthetic-noise\n', capture_output=True, check=True)
++        self.assertEqual(run.stderr, b'')
++        self.assertEqual(json.loads(run.stdout), {
++            'keymaster': {'status': 'valid_first_evidence', 'category': 'loader'},
++            'gatekeeper': {'status': 'missing_abort', 'category': 'unknown'}})
++
++
++class FirstFailure(unittest.TestCase):
++    def test_monotonic_clock_and_boot_reset(self):
++        def timed(line, stamp):
++            return line.replace('01-01 00:00:01.123', '   ' + stamp)
++
++        first = timed(start(), '9.999')
++        error = timed(OPEN, '10.000001')
++        last = timed(end(reason='received SIGABRT'), '10.000001000')
++        self.assertEqual(classify([first, error, last]), dict(UNKNOWN, keymaster='qsee_open'))
++        for stream in ([first, error, timed(end(), '1.001')], [first, OPEN, last],
++                       [start(), error, end()], [first, error, last, timed(ENTRY, '0.001')],
++                       [first, error, timed(end(), '10.000000999')]):
++            self.assertEqual(classify(stream), UNKNOWN)
++
++    def test_documented_error_phrases(self):
++        for tag, message, category in (
++                ('QSEECOMAPI', 'Failed to open /dev/qseecom device', 'qsee_open'),
++                ('QSEECOMAPI', 'Cannot open ION device', 'allocator'),
++                ('KeymasterUtils', 'Loading keymaster app failed', 'app_load'),
++                ('KeymasterUtils', 'get_version status failed', 'ta_version'),
++                ('KeyMasterHalDevice', 'set_version status failed: -1', 'ta_version')):
++            error = record(70, tag, message)
++            self.assertEqual(classify([start(), error, end()]), dict(UNKNOWN, keymaster=category))
++            self.assertEqual(classify([start(), record(71, tag, message), end()]), UNKNOWN)
++            self.assertEqual(classify([start(), record(70, tag, message + ' resolved'), end()]), UNKNOWN)
++        self.assertEqual(classify([start(GK), record(70, 'KeyMasterHalDevice', 'get_version status failed'),
++                                   end(GK)]), UNKNOWN)
++        self.assertEqual(classify([start(), record(70, 'KeymasterUtils', 'QSEECom_send_cmd failed'), end()]), UNKNOWN)
++
++    def test_first_stage_and_fatal_reboot(self):
++        first = record(1, 'init', 'init first stage started!', 'I')
++        life = [start(GK, 81), record(81, 'ion', 'ion_alloc failed'), end(GK, 81, 'received SIGABRT')]
++        self.assertEqual(classify([first, ENTRY, *life]), dict(UNKNOWN, gatekeeper='allocator'))
++        self.assertEqual(classify([first, first, *life]), UNKNOWN)
++        self.assertEqual(classify([ENTRY, first, *life]), UNKNOWN)
++        for boundary in (first, record(1, 'init', 'InitFatalReboot'),
++                         record(1, 'init', 'InitFatalReboot: rebooting into bootloader')):
++            for pos in (1, 2, 3):
++                self.assertEqual(classify(life[:pos] + [boundary] + life[pos:]), UNKNOWN)
++
++    def test_no_pid_correlation_across_second_stage(self):
++        for lines in ([start(), ENTRY, OPEN, end()], [start(), OPEN, ENTRY, end()],
++                      [ENTRY, ENTRY, start(), OPEN, end()],
++                      [start(), end(reason='exited with status 0'), ENTRY, start(), APP, end()]):
++            self.assertEqual(classify(lines), UNKNOWN)
++
++    def test_separate_boot_results_cannot_be_combined(self):
++        first = [ENTRY, start(), OPEN, end()]
++        second = [ENTRY, start(GK), APP, end(GK)]
++        self.assertEqual(classify(first), dict(UNKNOWN, keymaster='qsee_open'))
++        self.assertEqual(classify(second), dict(UNKNOWN, gatekeeper='app_load'))
++        self.assertEqual(classify(first + second), UNKNOWN)
++        self.assertEqual(classify(first + second[1:] + [ENTRY]), UNKNOWN)
++
++    def test_buffer_switches_and_unrelated_tags_preserve_one_boot(self):
++        lines = ['--------- beginning of system', ENTRY, start(), '--------- beginning of main',
++                 OPEN, '--------- beginning of crash', record(55, 'init', 'init second stage started!'),
++                 record(1, 'other', 'init second stage started!'), '--------- switch to system', end()]
++        self.assertEqual(classify(lines), dict(UNKNOWN, keymaster='qsee_open'))
++
++    def test_categories_and_repeated_same_evidence(self):
++        for category, error in [('loader', record(70, 'linker64', LOADER, 'F')),
++                                ('qsee_open', OPEN), ('app_load', APP),
++                                ('allocator', record(70, 'ion', 'ion_alloc failed')),
++                                ('ta_version', record(70, 'Keymaster', 'TA version mismatch'))]:
++            with self.subTest(category=category):
++                self.assertEqual(classify([start(), error, error, end()]), dict(UNKNOWN, keymaster=category))
++
++    def test_interleaved_services_and_first_abort_only(self):
++        lines = [start(), start(GK, 71), OPEN, record(71, 'Gatekeeper', 'get TA version failed'),
++                 end(GK, 71), end(), start(), APP, end()]
++        self.assertEqual(classify(lines), {'keymaster': 'qsee_open', 'gatekeeper': 'ta_version'})
++        self.assertEqual(classify([end(), start(), APP, end()]), UNKNOWN)
++        self.assertEqual(classify([start(), end(), start(), APP, end()]), UNKNOWN)
++
++    def test_named_abort_locks_first_result(self):
++        for service, name in ((KM, 'keymaster'), (GK, 'gatekeeper')):
++            retry = [start(service, 72), record(72, 'ion', 'ion_alloc failed'), end(service, 72)]
++            first = [start(service), OPEN, end(service, reason='received SIGABRT')]
++            self.assertEqual(classify(first + retry), {**UNKNOWN, name: 'qsee_open'})
++            self.assertEqual(classify([first[0], first[2], *retry]), UNKNOWN)
++            self.assertEqual(classify([start(service), OPEN, end(service, reason='received SIGABRT2')]), UNKNOWN)
++
++    def test_pid_reuse_after_non_abort(self):
++        lines = [start(), OPEN, end(reason='exited with status 6'), start(GK), APP, end(GK)]
++        self.assertEqual(classify(lines), dict(UNKNOWN, gatekeeper='app_load'))
++
++    def test_non_abort_signal_ends_pid_ownership(self):
++        for signal in ('SIGKILL', 'signal 9', 'SIGTERM', 'signal 15', 'SIGSEGV', 'SIGUSR1'):
++            for action in ('received', 'killed by'):
++                with self.subTest(signal=signal, action=action):
++                    prefix = [start(), OPEN, end(reason=f'{action} {signal}')]
++                    abort = end(reason='received SIGABRT')
++                    self.assertEqual(classify([*prefix, abort]), UNKNOWN)
++                    self.assertEqual(classify([*prefix, start(), APP, abort]), dict(UNKNOWN, keymaster='app_load'))
++
++    def test_unmatched_or_ambiguous_windows(self):
++        for lines in ([], [start(), OPEN], [OPEN, start(), end()], [start(), end(), OPEN],
++                      [start(), OPEN, end(GK)], [start(), OPEN, end(pid=71)],
++                      [start(), OPEN, end(reason='received signal 60')],
++                      [start(), start(GK), OPEN, end(GK), end()], [start(), OPEN, start(pid=72), end()],
++                      [start(), OPEN, APP, end()], [start(), OPEN, APP, end(), start(), APP, end()],
++                      [record(2, 'init', "started service 'keymaster-3-0' has pid 70"), OPEN, end()]):
++            self.assertEqual(classify(lines), UNKNOWN)
++
++    def test_reject_wrong_pid_tag_executable_and_lookalikes(self):
++        for error in (record(701, 'Keymaster', 'TA version mismatch'),
++                      record(70, 'Gatekeeper', 'TA version mismatch'),
++                      record(70, 'linker', LOADER.replace(KM, GK)),
++                      record(70, 'linker', LOADER.replace(KM, KM + '-' + GK)),
++                      record(70, 'ion', 'ion_alloc failed', 'I'),
++                      record(70, 'QSEEComAPI', 'Failed to open /dev/qseecom2'),
++                      record(70, 'Keymaster', 'TA version mismatch resolved'),
++                      record(70, 'Keymaster', 'QSEECom_start_app failed, ion_alloc failed')):
++            self.assertEqual(classify([start(), error, end()]), UNKNOWN)
++
++    def test_cli_emits_only_fixed_values(self):
++        data = ''.join([start(), record(70, 'linker', LOADER), end()]).encode() + b'\xff\n'
++        run = subprocess.run([sys.executable, '-I', '-B', SCRIPT], input=data, capture_output=True, check=True)
++        self.assertEqual(run.stderr, b'')
++        self.assertEqual(json.loads(run.stdout), dict(UNKNOWN, keymaster='loader'))
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tests/test-tulip-product.py b/tests/test-tulip-product.py
+index bf2f471e5fc0c395f829ef7b0a76d0bd11728856..6f94630644f0c4cf3dfbfaec2decdbb3fc3a8183 100644
+--- a/tests/test-tulip-product.py
++++ b/tests/test-tulip-product.py
+@@ -1,10 +1,13 @@
+ """Exercise the Tulip make inputs independently of an AOSP checkout."""
+ from pathlib import Path
++from fnmatch import fnmatchcase
+ import hashlib
++import io
+ import runpy
+ import subprocess
+ import unittest
+ import xml.etree.ElementTree as ET
++from zipfile import ZipFile
+ 
+ ANDROID = Path(__file__).resolve().parents[1] / 'android'
+ DEVICE = Path('device/generic/sdm660/tulip')
+@@ -58,31 +61,72 @@ class Product(unittest.TestCase):
+             self.assertEqual(dt['/irled'].get('status', b'okay\0'), b'okay\0')
+ 
+     def test_device_permissions(self):
+-        src = '''LOCAL_PATH := device/generic/sdm660/shared
++        src = '''ifneq ($(TARGET_PRODUCT),control)
++LOCAL_PATH := device/generic/sdm660/$(if $(filter whyred,$(TARGET_PRODUCT)),whyred,tulip)
++include $(LOCAL_PATH)/device.mk
++endif
++LOCAL_PATH := device/generic/sdm660/shared
+ include device/generic/sdm660/shared/device.mk
+ all:
+ \t@echo '$(PRODUCT_COPY_FILES)'
+ '''
+-        for product in ('tulip', 'tulip_demo', 'control'):
++        for product in ('tulip', 'tulip_demo', 'whyred', 'control'):
+             output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
+                                      'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
+                                     text=True, capture_output=True, check=True).stdout.split()
+-            rules = [pair for pair in output if pair.endswith('/ueventd.rc')]
++            rules = [pair for pair in output if pair.split(':')[1].endswith('/ueventd.rc')]
+             self.assertEqual(len(rules), 1)
++            data = (ANDROID / rules[0].split(':')[0]).read_text()
++            entries = [line.partition('#')[0].split() for line in data.splitlines()]
++            matches = [row for row in entries if row and fnmatchcase('/dev/qseecom', row[0])]
+             override = any('set_wlan_mac' in entry for entry in output)
+-            if product == 'control':
++            if product in ('whyred', 'control'):
++                self.assertEqual(matches, [])
+                 self.assertTrue(override)
+                 self.assertTrue(rules[0].endswith(':vendor/ueventd.rc'))
+                 continue
+             self.assertFalse(override)
+             self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
+-            data = (ANDROID / DEVICE / 'ueventd.rc').read_text()
++            self.assertEqual(matches, [['/dev/qseecom', '0660', 'system', 'drmrpc']])
+             sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
+             self.assertEqual({s[0] for s in sysfs}, {
+                 '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
+             for fields in sysfs:
+                 self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
+ 
++    def test_qseecom_target_files(self):
++        check = runpy.run_path(str(ANDROID.parent / 'scripts/check-tulip-qseecom.py'))['check']
++        vendor = 'VENDOR/etc/ueventd.rc'
++        contexts = 'VENDOR/etc/selinux/vendor_file_contexts'
++        files = {'VENDOR/build.prop': 'ro.product.vendor.device=tulip\n',
++                 'SYSTEM/etc/ueventd.rc': 'import /vendor/etc/ueventd.rc\nimport /odm/etc/ueventd.rc\n',
++                 vendor: (ANDROID / DEVICE / 'ueventd.rc').read_text(),
++                 contexts: '/dev/qseecom -c u:object_r:tee_device:s0\n'}
++        header = '#define AID_SYSTEM 1000\n#define AID_DRMRPC 1026 /* drm rpc */\n'
++
++        def verify(changes, aids=header):
++            buf = io.BytesIO()
++            with ZipFile(buf, 'w') as package:
++                for name, value in {**files, **changes}.items():
++                    if value is not None:
++                        package.writestr(name, value)
++            with ZipFile(buf) as package:
++                check(package, aids)
++
++        verify({})
++        for name, value in [('VENDOR/build.prop', 'ro.product.vendor.device=whyred'),
++                            ('SYSTEM/etc/ueventd.rc', '# import /vendor/etc/ueventd.rc'),
++                            (vendor, None), (vendor, files[vendor].replace('0660', '0666')),
++                            (vendor, files[vendor].replace('drmrpc', 'system')),
++                            ('ODM/etc/ueventd.rc', '/dev/qsee* 0666 root root'),
++                            ('VENDOR/ueventd.rc', files[vendor]), (contexts, None),
++                            (contexts, files[contexts].replace('tee_device', 'device'))]:
++            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
++                verify({name: value})
++        for aids in (header.replace('1026', '1025'), header.replace('1000', '0'), '/*' + header + '*/'):
++            with self.subTest(aids=aids), self.assertRaises(ValueError):
++                verify({}, aids)
++
+     def test_pmic_paths(self):
+         root = ANDROID.parent
+         tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']

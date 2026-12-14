@@ -1,0 +1,55 @@
+diff --git a/.github/workflows/check-tulip-qseecom.yml b/.github/workflows/check-tulip-qseecom.yml
+--- a/.github/workflows/check-tulip-qseecom.yml
++++ b/.github/workflows/check-tulip-qseecom.yml
+@@ -3,6 +3,10 @@ name: Check Tulip QSEECom ABI and objects
+ on:
+   workflow_dispatch:
+     inputs:
++      full_link:
++        description: "Also link vmlinux and verify the gated SCM and driver functions"
++        type: boolean
++        default: false
+       neutron_tag:
+         description: "Neutron release tag to pin (empty = latest)"
+         required: false
+@@ -15,7 +19,7 @@ permissions:
+ jobs:
+   compile:
+     runs-on: ubuntu-24.04
+-    timeout-minutes: 30
++    timeout-minutes: ${{ inputs.full_link && 90 || 30 }}
+     steps:
+       - uses: actions/checkout@v4
+         with:
+@@ -56,6 +60,7 @@ jobs:
+       - name: Check ordinary defconfig and compile gated objects with Neutron
+         env:
+           NEUTRON_TAG: ${{ inputs.neutron_tag }}
++          FULL_LINK: ${{ inputs.full_link }}
+         run: |
+           set -euo pipefail
+           export NEUTRON_DIR="$RUNNER_TEMP/neutron-clang"
+@@ -90,3 +95,23 @@ jobs:
+             test -s "$obj" || { echo "Missing or empty $obj" >&2; exit 1; }
+           done
+           sha256sum "${objects[@]}"
++
++          case "$FULL_LINK" in
++            false) exit 0 ;;
++            true) ;;
++            *) echo "Invalid full_link input" >&2; exit 1 ;;
++          esac
++          test ! -e vmlinux || { echo "Unexpected existing vmlinux" >&2; exit 1; }
++          make -j"$(nproc)" vmlinux
++          test -s vmlinux || { echo "Missing or empty vmlinux" >&2; exit 1; }
++          check_config 'CONFIG_TULIP_QSEECOM=y'
++          llvm-readelf -h vmlinux > "$RUNNER_TEMP/vmlinux.header"
++          grep -E 'Machine:[[:space:]]+AArch64$' "$RUNNER_TEMP/vmlinux.header"
++          grep -E 'Type:[[:space:]]+(EXEC|DYN)\b' "$RUNNER_TEMP/vmlinux.header"
++          llvm-nm --defined-only --no-sort -P vmlinux > "$RUNNER_TEMP/vmlinux.symbols"
++          for symbol in tulip_ioctl tulip_km_version; do
++            grep -E "^${symbol} [tT] " "$RUNNER_TEMP/vmlinux.symbols" || {
++              echo "Missing linked function $symbol" >&2; exit 1
++            }
++          done
++          sha256sum vmlinux

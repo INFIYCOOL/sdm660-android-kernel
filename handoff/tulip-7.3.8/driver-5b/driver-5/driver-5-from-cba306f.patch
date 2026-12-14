@@ -1,0 +1,679 @@
+diff --git a/compat/tulip/tulip-qseecom.c b/compat/tulip/tulip-qseecom.c
+new file mode 100644
+index 0000000..cacadbf
+--- /dev/null
++++ b/compat/tulip/tulip-qseecom.c
+@@ -0,0 +1,452 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Xiaomi Tulip legacy Android QSEECom ABI. Only fixed, typed SCM calls. */
++#include <linux/capability.h>
++#include <linux/compat.h>
++#include <linux/cred.h>
++#include <linux/dma-mapping.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/fs.h>
++#include <linux/iosys-map.h>
++#include <linux/kref.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/scatterlist.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/user_namespace.h>
++
++#include "qseecom-buffer.h"
++#include "qseecom-modfd.h"
++
++struct tulip_qsee_device {
++	struct miscdevice misc;
++	struct kref refs;
++	struct mutex lock;
++	struct device *scm;
++	struct qcom_scm_tulip_ops ops;
++	bool offline;
++};
++
++struct tulip_buffer {
++	struct tulip_qsee_slot slot;
++	struct dma_buf_attachment *attachment;
++	struct sg_table *sgt;
++};
++
++struct tulip_qsee_file {
++	struct tulip_qsee_device *dev;
++	struct mutex lock;
++	/* File-owned record only. SCM lookup does not confer unload rights. */
++	struct tulip_qsee_query *resident;
++	struct tulip_buffer *shared;
++	bool version_read;
++};
++
++static void tulip_device_free(struct kref *refs)
++{
++	struct tulip_qsee_device *dev = container_of(refs, struct tulip_qsee_device, refs);
++
++	put_device(dev->scm);
++	kfree(dev);
++}
++
++/* In addition to VFS DAC and SELinux, restrict the Android identities and
++ * recheck on every ioctl, including cloned and transferred descriptors.
++ */
++static bool tulip_authorized(const struct file *file)
++{
++	kuid_t uid = current_euid();
++
++	if (current_user_ns() != &init_user_ns || !uid_eq(uid, file->f_cred->euid))
++		return false;
++	return uid_eq(uid, KUIDT_INIT(1000)) ||
++	       (uid_eq(uid, GLOBAL_ROOT_UID) && capable(CAP_SYS_ADMIN));
++}
++
++static int tulip_open(struct inode *inode, struct file *file)
++{
++	struct miscdevice *misc = file->private_data;
++	struct tulip_qsee_device *dev = container_of(misc, struct tulip_qsee_device, misc);
++	struct tulip_qsee_file *ctx;
++
++	if (!tulip_authorized(file) || (file->f_mode & (FMODE_READ | FMODE_WRITE)) !=
++	    (FMODE_READ | FMODE_WRITE))
++		return -EACCES;
++	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
++	if (!ctx)
++		return -ENOMEM;
++	/* misc_open serializes this callback with misc_deregister. */
++	mutex_lock(&dev->lock);
++	if (dev->offline) {
++		mutex_unlock(&dev->lock);
++		kfree(ctx);
++		return -ENODEV;
++	}
++	kref_get(&dev->refs);
++	mutex_unlock(&dev->lock);
++	ctx->dev = dev;
++	mutex_init(&ctx->lock);
++	file->private_data = ctx;
++	return nonseekable_open(inode, file);
++}
++
++static void tulip_buffer_put(struct tulip_buffer *b)
++{
++	if (!b)
++		return;
++	if (b->sgt)
++		dma_buf_unmap_attachment_unlocked(b->attachment, b->sgt, DMA_BIDIRECTIONAL);
++	if (b->attachment)
++		dma_buf_detach(b->slot.buf, b->attachment);
++	tulip_qsee_close(&b->slot);
++	kfree(b);
++}
++
++static int tulip_release(struct inode *inode, struct file *file)
++{
++	struct tulip_qsee_file *ctx = file->private_data;
++
++	tulip_buffer_put(ctx->shared);
++	kfree(ctx->resident);
++	kref_put(&ctx->dev->refs, tulip_device_free);
++	kfree(ctx);
++	return 0;
++}
++
++static bool tulip_keymaster(const char *name)
++{
++	return !strcmp(name, "keymaster") || !strcmp(name, "keymaster64");
++}
++
++static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
++{
++	struct tulip_qsee_query query = {}, *record;
++	struct tulip_qsee_load load = {};
++	struct tulip_qsee_app app;
++	const void *output;
++	size_t size;
++	u32 id = 0;
++	int ret;
++
++	if (cmd == TULIP_QSEE_LOAD) {
++		if (copy_from_user(&load, arg, sizeof(load)))
++			return -EFAULT;
++	} else if (copy_from_user(&query, arg, sizeof(query))) {
++		return -EFAULT;
++	}
++	ret = tulip_qsee_app_request(&app, cmd, &load, &query, ~0ULL);
++	if (ret)
++		return ret;
++	if (!tulip_keymaster(app.name))
++		return -EACCES;
++
++	if (ctx->resident)
++		return -EBUSY;
++	mutex_lock(&ctx->dev->lock);
++	if (ctx->dev->offline)
++		ret = -ENODEV;
++	else
++		ret = qcom_scm_qseecom_app_get_id(app.name, &id);
++	mutex_unlock(&ctx->dev->lock);
++
++	/* Boot-loaded apps have unknown ELF class, independent of caller ABI. */
++	ret = tulip_qsee_query_result(&query, ret, id, 0);
++	/* Like Xiaomi, recheck for a competing loader before touching the fd.
++	 * A miss needs an authenticated image and common library transport.
++	 */
++	if (!ret && cmd == TULIP_QSEE_LOAD)
++		return -EOPNOTSUPP;
++	if (ret != -EEXIST)
++		return ret;
++	memcpy(query.name, app.name, sizeof(query.name));
++	record = kmemdup(&query, sizeof(query), GFP_KERNEL);
++	if (!record)
++		return -ENOMEM;
++	if (cmd == TULIP_QSEE_LOAD) {
++		load.id = id;
++		output = &load;
++		size = sizeof(load);
++		ret = 0;
++	} else {
++		output = record;
++		size = sizeof(*record);
++	}
++	if (copy_to_user(arg, output, size)) {
++		kfree(record);
++		return -EFAULT;
++	}
++	ctx->resident = record;
++	return ret;
++}
++
++/* Build a candidate before replacing the file's current slot. DMA addresses
++ * are only checked here. The secure call uses its own private TZ allocation.
++ */
++static int tulip_set_mem(struct tulip_qsee_file *ctx, unsigned int cmd,
++			 const union tulip_qsee_request *in)
++{
++	struct dma_buf_attachment *attachment;
++	struct tulip_qsee_window window;
++	struct tulip_buffer *b;
++	struct sg_table *sgt;
++	struct dma_buf *buf;
++	int ret;
++
++	if (!ctx->resident)
++		return -EINVAL;
++	ret = tulip_qsee_window_init(&window, cmd, in, SZ_64K);
++	if (ret)
++		return ret;
++	if (window.fd < 0 || !access_ok(u64_to_user_ptr(window.base), window.length))
++		return -EFAULT;
++	b = kzalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	tulip_qsee_slot_init(&b->slot);
++	ret = tulip_qsee_bind(&b->slot, cmd, in);
++	if (ret)
++		goto out;
++	buf = b->slot.buf;
++	if (buf->size > SZ_64K) {
++		ret = -E2BIG;
++		goto out;
++	}
++	if ((buf->file->f_mode & (FMODE_READ | FMODE_WRITE)) != (FMODE_READ | FMODE_WRITE)) {
++		ret = -EACCES;
++		goto out;
++	}
++	attachment = dma_buf_attach(buf, ctx->dev->scm);
++	if (IS_ERR(attachment)) {
++		ret = PTR_ERR(attachment);
++		goto out;
++	}
++	b->attachment = attachment;
++	sgt = dma_buf_map_attachment_unlocked(attachment, DMA_BIDIRECTIONAL);
++	if (IS_ERR(sgt)) {
++		ret = PTR_ERR(sgt);
++		goto out;
++	}
++	b->sgt = sgt;
++	if (!sgt->sgl || !sgt->nents) {
++		ret = -EINVAL;
++		goto out;
++	}
++	/* Protocol 0x1001000 uses 64-bit descriptors regardless of caller ABI. */
++	ret = tulip_qsee_check_dma_span(sg_dma_address(sgt->sgl), sg_dma_len(sgt->sgl),
++					sgt->nents, window.length, 64);
++	if (ret)
++		goto out;
++	mutex_lock(&ctx->dev->lock);
++	if (ctx->dev->offline)
++		ret = -ENODEV;
++	else {
++		swap(ctx->shared, b);
++		ctx->version_read = false;
++	}
++	mutex_unlock(&ctx->dev->lock);
++out:
++	tulip_buffer_put(b);
++	return ret;
++}
++
++static int tulip_send(struct tulip_qsee_file *ctx, unsigned int cmd,
++		      const union tulip_qsee_request *in)
++{
++	struct tulip_qsee_device *dev = ctx->dev;
++	struct tulip_qsee_offsets offsets;
++	struct tulip_qsee_window window;
++	struct iosys_map map = {};
++	struct dma_buf *buf;
++	__le32 request[6];
++	__le32 *reply;
++	u32 id = 0;
++	int ret, end;
++
++	if (!ctx->resident || !ctx->shared)
++		return -EINVAL;
++	buf = tulip_qsee_acquire(&ctx->shared->slot, &window);
++	if (IS_ERR(buf))
++		return PTR_ERR(buf);
++	ret = tulip_qsee_command(&offsets, &window, cmd, in);
++	if (ret)
++		goto put;
++	if (offsets.request || offsets.response != offsets.request_len ||
++	    (offsets.request_len != sizeof(*request) && offsets.request_len != sizeof(request)) ||
++	    offsets.response_len != TULIP_KM_WINDOW - offsets.request_len) {
++		ret = -EOPNOTSUPP;
++		goto put;
++	}
++	if (offsets.request_len == sizeof(request) && !ctx->version_read) {
++		ret = -EPERM;
++		goto put;
++	}
++	ctx->version_read = false;
++	reply = kvmalloc(offsets.response_len, GFP_KERNEL);
++	if (!reply) {
++		ret = -ENOMEM;
++		goto put;
++	}
++	ret = dma_buf_begin_cpu_access(buf, DMA_BIDIRECTIONAL);
++	if (ret)
++		goto free;
++	ret = dma_buf_vmap_unlocked(buf, &map);
++	if (ret)
++		goto finish;
++	iosys_map_memcpy_from(request, &map, 0, offsets.request_len);
++	/* SCM constructs the command itself. Userspace can't change a checked
++	 * command or supply a target ID or a secure address during the call.
++	 */
++	mutex_lock(&dev->lock);
++	if (dev->offline) {
++		ret = -ENODEV;
++	} else {
++		ret = qcom_scm_qseecom_app_get_id(ctx->resident->name, &id);
++		if (!ret && id != ctx->resident->id)
++			ret = -ESTALE;
++		if (!ret) {
++			ret = dev->ops.version(id, request, offsets.request_len, reply);
++			if (ret == -EPROTO || ret == -ESHUTDOWN)
++				WRITE_ONCE(dev->offline, true);
++		}
++	}
++	mutex_unlock(&dev->lock);
++	if (!ret)
++		iosys_map_memcpy_to(&map, offsets.response, reply, offsets.response_len);
++	dma_buf_vunmap_unlocked(buf, &map);
++finish:
++	end = dma_buf_end_cpu_access(buf, DMA_BIDIRECTIONAL);
++	if (!ret)
++		ret = end;
++	if (!ret && offsets.request_len == sizeof(*request) && !reply[0])
++		ctx->version_read = true;
++free:
++	kvfree_sensitive(reply, offsets.response_len);
++put:
++	dma_buf_put(buf);
++	return ret;
++}
++
++static int tulip_dispatch(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
++{
++	union tulip_qsee_request in = {};
++	bool compat = in_compat_syscall();
++
++	if (cmd == TULIP_QSEE_QUERY || cmd == TULIP_QSEE_LOAD)
++		return tulip_lookup(ctx, cmd, arg);
++	if (cmd == (compat ? TULIP_QSEE_MEM32 : TULIP_QSEE_MEM64) ||
++	    cmd == (compat ? TULIP_QSEE_CMD32 : TULIP_QSEE_CMD64)) {
++		if (copy_from_user(&in, arg, _IOC_SIZE(cmd)))
++			return -EFAULT;
++		if (cmd == TULIP_QSEE_MEM32 || cmd == TULIP_QSEE_MEM64)
++			return tulip_set_mem(ctx, cmd, &in);
++		return tulip_send(ctx, cmd, &in);
++	}
++	if (cmd == (compat ? TULIP_QSEE_LISTENER32 : TULIP_QSEE_LISTENER64) ||
++	    cmd == (compat ? TULIP_QSEE_MODCMD32(4) : TULIP_QSEE_MODCMD64(4)) ||
++	    cmd == (compat ? TULIP_QSEE_MODCMD32(35) : TULIP_QSEE_MODCMD64(35)) ||
++	    cmd == (compat ? TULIP_QSEE_MODREPLY32(21) : TULIP_QSEE_MODREPLY64(21)) ||
++	    cmd == (compat ? TULIP_QSEE_MODREPLY32(36) : TULIP_QSEE_MODREPLY64(36)) ||
++	    cmd == TULIP_QSEE_RECEIVE || cmd == TULIP_QSEE_RESPOND ||
++	    cmd == TULIP_QSEE_UNREGISTER || cmd == TULIP_QSEE_UNLOAD)
++		return -EOPNOTSUPP;
++	return -ENOTTY;
++}
++
++static long tulip_ioctl(struct file *file, unsigned int cmd, unsigned long value)
++{
++	struct tulip_qsee_file *ctx = file->private_data;
++	void __user *arg = (void __user *)value;
++	int ret;
++
++	if (!tulip_authorized(file))
++		return -EACCES;
++	if (READ_ONCE(ctx->dev->offline))
++		return -ENODEV;
++	if (cmd == TULIP_QSEE_VERSION)
++		return put_user(TULIP_QSEOS_VERSION_14, (u32 __user *)arg);
++	if (!mutex_trylock(&ctx->lock))
++		return -EBUSY;
++	ret = tulip_dispatch(ctx, cmd, arg);
++	mutex_unlock(&ctx->lock);
++	return ret > 0 ? -EIO : ret;
++}
++
++static const struct file_operations tulip_fops = {
++	.owner = THIS_MODULE,
++	.open = tulip_open,
++	.release = tulip_release,
++	.unlocked_ioctl = tulip_ioctl,
++#ifdef CONFIG_COMPAT
++	/* Dispatch checks the exact compat encoding before any variable copy. */
++	.compat_ioctl = compat_ptr_ioctl,
++#endif
++};
++
++static int tulip_probe(struct platform_device *pdev)
++{
++	const struct qcom_scm_tulip_ops *ops = dev_get_platdata(&pdev->dev);
++	struct tulip_qsee_device *dev;
++	int ret;
++
++	if (!ops || !ops->version || !pdev->dev.parent ||
++	    !of_machine_is_compatible("xiaomi,tulip") ||
++	    !of_machine_is_compatible("qcom,sdm636") || !qcom_scm_is_available())
++		return -ENODEV;
++	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
++	if (!dev)
++		return -ENOMEM;
++	kref_init(&dev->refs);
++	dev->scm = get_device(pdev->dev.parent);
++	dev->ops = *ops;
++	mutex_init(&dev->lock);
++	dev->misc.minor = MISC_DYNAMIC_MINOR;
++	dev->misc.name = "qseecom";
++	dev->misc.fops = &tulip_fops;
++	dev->misc.parent = &pdev->dev;
++	/* Android ueventd assigns system:drmrpc and the vendor policy label. */
++	dev->misc.mode = 0600;
++	ret = misc_register(&dev->misc);
++	if (ret) {
++		kref_put(&dev->refs, tulip_device_free);
++		return ret;
++	}
++	platform_set_drvdata(pdev, dev);
++	return 0;
++}
++
++static void tulip_shutdown(struct platform_device *pdev)
++{
++	struct tulip_qsee_device *dev = platform_get_drvdata(pdev);
++
++	mutex_lock(&dev->lock);
++	WRITE_ONCE(dev->offline, true);
++	mutex_unlock(&dev->lock);
++}
++
++static void tulip_remove(struct platform_device *pdev)
++{
++	struct tulip_qsee_device *dev = platform_get_drvdata(pdev);
++
++	tulip_shutdown(pdev);
++	misc_deregister(&dev->misc);
++	kref_put(&dev->refs, tulip_device_free);
++}
++
++static struct platform_driver tulip_driver = {
++	.driver = {
++		.name = "tulip-qseecom",
++		.suppress_bind_attrs = true,
++	},
++	.probe = tulip_probe,
++	.remove = tulip_remove,
++	.shutdown = tulip_shutdown,
++};
++builtin_platform_driver(tulip_driver);
++
++MODULE_DESCRIPTION("Xiaomi Tulip Android QSEECom interface");
++MODULE_IMPORT_NS("DMA_BUF");
++MODULE_LICENSE("GPL");
+diff --git a/patches/0018-misc-tulip-qseecom.patch b/patches/0018-misc-tulip-qseecom.patch
+new file mode 100644
+index 0000000..ace8db3
+--- /dev/null
++++ b/patches/0018-misc-tulip-qseecom.patch
+@@ -0,0 +1,192 @@
++diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
++--- a/drivers/firmware/qcom/qcom_scm.c
+++++ b/drivers/firmware/qcom/qcom_scm.c
++@@ -2356,6 +2356,117 @@ static void qcom_scm_qseecom_free(void *data)
++ 	platform_device_put(qseecom_dev);
++ }
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++/* A suspended transaction may still own its buffer. Keep at most one
+++ * allocation pinned and prevent further Tulip sends until a reset.
+++ */
+++static void *tulip_pending;
+++
+++static int tulip_km_version(u32 app_id, const void *request, size_t size, void *reply)
+++{
+++	/* Both observed ARM64 KeymasterUtils constructors use these exact
+++	 * records, including the last zero word in the SET request.
+++	 */
+++	static const __le32 get[] = { cpu_to_le32(0x200) };
+++	static const __le32 set[] = {
+++		cpu_to_le32(0x207), cpu_to_le32(4), cpu_to_le32(5),
+++		cpu_to_le32(4), cpu_to_le32(5), 0,
+++	};
+++	const size_t len = TULIP_KM_WINDOW;
+++	const __le32 *record;
+++	struct qcom_scm_qseecom_resp res = {};
+++	struct qcom_scm_desc feature = {
+++		.owner = QSEECOM_TZ_OWNER_SIP,
+++		.svc = QSEECOM_TZ_SVC_INFO,
+++		.cmd = QSEECOM_TZ_CMD_INFO_VERSION,
+++		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
+++		.args = { 15 }, /* Xiaomi whitelist feature */
+++	};
+++	struct qcom_scm_desc send = {
+++		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
+++		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
+++		.cmd = QSEECOM_TZ_CMD_APP_SEND,
+++		.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL, QCOM_SCM_RW,
+++					 QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
+++	};
+++	phys_addr_t pa;
+++	u8 *buf;
+++	int ret;
+++
+++	if (!app_id || !request || !reply)
+++		return -EINVAL;
+++	if (size == sizeof(get))
+++		record = get;
+++	else if (size == sizeof(set))
+++		record = set;
+++	else
+++		return -EOPNOTSUPP;
+++	if (memcmp(request, record, size))
+++		return -EOPNOTSUPP;
+++	mutex_lock(&qcom_scm_qseecom_call_lock);
+++	if (tulip_pending) {
+++		ret = -ESHUTDOWN;
+++		goto out;
+++	}
+++	/* Only an explicit zero permits the legacy five-argument form. */
+++	ret = __qcom_scm_qseecom_call(&feature, &res);
+++	if (ret)
+++		goto out;
+++	if (res.result) {
+++		ret = -EOPNOTSUPP;
+++		goto out;
+++	}
+++	buf = qcom_tzmem_alloc(__scm->mempool, len, GFP_KERNEL);
+++	if (!buf) {
+++		ret = -ENOMEM;
+++		goto out;
+++	}
+++	pa = qcom_tzmem_to_phys(buf);
+++	/* Resident TA class is unknown. Respect Xiaomi's stricter 32-bit end. */
+++	if (!pa || pa > U32_MAX - len) {
+++		ret = -EOVERFLOW;
+++		goto free;
+++	}
+++	memcpy(buf, record, size);
+++	/* Never give userspace a zero status from an unwritten reply. */
+++	memset(buf + size, 0xff, len - size);
+++	send.args[0] = app_id;
+++	send.args[1] = pa;
+++	send.args[2] = size;
+++	send.args[3] = pa + size;
+++	send.args[4] = len - size;
+++	dma_wmb();
+++	ret = __qcom_scm_qseecom_call(&send, &res);
+++	dma_rmb();
+++	if (ret)
+++		goto free;
+++	if (res.result == QSEECOM_RESULT_FAILURE) {
+++		ret = -EIO;
+++		goto free;
+++	}
+++	if (res.result != QSEECOM_RESULT_SUCCESS) {
+++		tulip_pending = buf;
+++		ret = -EPROTO;
+++		goto out;
+++	}
+++	if (!memchr_inv(buf + size, 0xff, len - size)) {
+++		ret = -EPROTO;
+++		goto free;
+++	}
+++	memcpy(reply, buf + size, len - size);
+++free:
+++	memzero_explicit(buf, len);
+++	qcom_tzmem_free(buf);
+++out:
+++	mutex_unlock(&qcom_scm_qseecom_call_lock);
+++	return ret > 0 ? -EIO : ret;
+++}
+++
+++static const struct qcom_scm_tulip_ops tulip_ops = {
+++	.version = tulip_km_version,
+++};
+++#endif
+++
++ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
++ {
++ 	struct platform_device *qseecom_dev;
++@@ -2379,6 +2490,26 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
++
++ 	dev_info(scm->dev, "qseecom: found qseecom with version 0x%x\n", version);
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++	/* Separate from the generic app bus and its machine allowlist. */
+++	if (version == 0x1001000 &&
+++	    of_machine_is_compatible("xiaomi,tulip") &&
+++	    of_machine_is_compatible("qcom,sdm636") &&
+++	    __get_convention() == SMC_CONVENTION_ARM_64) {
+++		struct platform_device *legacy;
+++
+++		legacy = platform_device_register_data(scm->dev, "tulip-qseecom",
+++						       PLATFORM_DEVID_NONE, &tulip_ops,
+++						       sizeof(tulip_ops));
+++		if (IS_ERR(legacy))
+++			ret = PTR_ERR(legacy);
+++		else
+++			ret = devm_add_action_or_reset(scm->dev, qcom_scm_qseecom_free, legacy);
+++		if (ret)
+++			dev_err(scm->dev, "Tulip QSEECom registration failed: %d\n", ret);
+++	}
+++#endif
+++
++ 	if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
++ 		dev_info(scm->dev, "qseecom: untested machine, skipping\n");
++ 		return 0;
++diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
++--- a/drivers/misc/Kconfig
+++++ b/drivers/misc/Kconfig
++@@ -595,4 +595,14 @@ config UID_SYS_STATS
++ 	  /proc/uid_procstat/set interface. Used by Android's storaged and
++ 	  battery statistics. Ported from the Android common kernel.
++
+++config TULIP_QSEECOM
+++	bool "Xiaomi Tulip legacy Android QSEECom interface (experimental)"
+++	depends on ARM64 && ARCH_QCOM && OF && QCOM_SCM=y && QCOM_QSEECOM
+++	depends on DMA_SHARED_BUFFER && SECURITY_SELINUX
+++	default n
+++	help
+++	  Enable the restricted Android QSEECom ABI on a matching Tulip
+++	  board and firmware only. Requires the matching vendor device
+++	  permissions and policy. Incomplete, leave disabled by default.
+++
++ endmenu
++diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
++--- a/drivers/misc/Makefile
+++++ b/drivers/misc/Makefile
++@@ -72,3 +72,4 @@ obj-y				+= amd-sbi/
++ obj-$(CONFIG_MISC_RP1)		+= rp1/
++ obj-$(CONFIG_INTEL_SSEI)	+= issei/
++ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+++obj-$(CONFIG_TULIP_QSEECOM)	+= tulip-qseecom.o
++diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
++--- a/include/linux/firmware/qcom/qcom_scm.h
+++++ b/include/linux/firmware/qcom/qcom_scm.h
++@@ -169,6 +169,14 @@ int qcom_scm_shm_bridge_delete(u64 handle);
++
++ #ifdef CONFIG_QCOM_QSEECOM
++
+++#ifdef CONFIG_TULIP_QSEECOM
+++/* Private platform data for the built-in Tulip child. */
+++#define TULIP_KM_WINDOW 0xa000U
+++struct qcom_scm_tulip_ops {
+++	int (*version)(u32 app_id, const void *request, size_t size, void *reply);
+++};
+++#endif
+++
++ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
++ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
++ 			      void *rsp, size_t rsp_size);
+diff --git a/scripts/prepare-kernel.sh b/scripts/prepare-kernel.sh
+index 43c1727..4093243 100755
+--- a/scripts/prepare-kernel.sh
++++ b/scripts/prepare-kernel.sh
+@@ -40,6 +40,18 @@ for delta in patch-7.3.6-7 patch-7.3.7-8; do
+ done
+ patches+=("$root/patches/stable/msft-after.patch")
+ patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
++# Stage the reviewed Tulip sources through the same reversible index as
++# the numbered patches. Refuse to overwrite a different existing file.
++for src in "$root"/compat/tulip/{tulip-qseecom.c,qseecom-abi.h,qseecom-buffer.h,qseecom-modfd.h}; do
++    name="drivers/misc/${src##*/}"
++    patch="$work/${src##*/}.patch"
++    {
++        printf 'diff --git a/%s b/%s\nnew file mode 100644\n' "$name" "$name"
++        printf '%s\n' '--- /dev/null' "+++ b/$name" "@@ -0,0 +1,$(wc -l < "$src") @@"
++        sed 's/^/+/' "$src"
++    } > "$patch"
++    patches+=("$patch")
++done
+ export GIT_INDEX_FILE="$work/index"
+ git -C "$kdir" read-tree --empty
+ git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"

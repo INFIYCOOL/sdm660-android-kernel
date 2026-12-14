@@ -1,0 +1,9 @@
+{
+  "source": "Juniper's saved serial capture replay",
+  "independent_replay_by_lyra": false,
+  "reported_sigabrt_counts": {
+    "keymaster": 43,
+    "gatekeeper": 43
+  },
+  "first_failure_evidence": "unavailable"
+}
