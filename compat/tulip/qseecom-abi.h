@@ -64,6 +64,30 @@ struct tulip_qsee_query {
 	__u32 id, elf_class;
 };
 
+/*
+ * Translate qcom_scm_qseecom_app_get_id() into Xiaomi's APP_LOADED_QUERY
+ * convention. Pass a private, already validated query and a zero-initialized
+ * lookup ID. The class comes from the kernel's app record, or 0 if unknown.
+ * Only -EEXIST authorizes copyout. The caller must first hold an app
+ * reference and undo it on copy_to_user() failure (return -EFAULT).
+ */
+static inline int tulip_qsee_query_result(struct tulip_qsee_query *query,
+		int status, __u32 id, __u32 registered_class)
+{
+	if (status == -ENOENT || (!status && !id))
+		return 0;
+	/* A transport error must never look like a resident app. */
+	if (status == -EEXIST || status > 0)
+		return -EIO;
+	if (status)
+		return status;
+	if (!query || registered_class > 2)
+		return -EINVAL;
+	query->id = id;
+	query->elf_class = registered_class;
+	return -EEXIST;
+}
+
 #define TULIP_QSEE_RW(n, type) _IOWR(TULIP_QSEE_MAGIC, n, type)
 #define TULIP_QSEE_LISTENER32 TULIP_QSEE_RW(1, struct tulip_qsee_listener32)
 #define TULIP_QSEE_LISTENER64 TULIP_QSEE_RW(1, struct tulip_qsee_listener64)

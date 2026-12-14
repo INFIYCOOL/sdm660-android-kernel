@@ -36,7 +36,38 @@ FIELD(ABI(tulip_qsee_cmd), response, qseecom_send_cmd_req, resp_buf);
 FIELD(ABI(tulip_qsee_cmd), response_len, qseecom_send_cmd_req, resp_len);
 FIELD(tulip_qsee_load, elf_class, qseecom_load_img_req, app_arch);
 FIELD(tulip_qsee_load, id, qseecom_load_img_req, app_id);
+FIELD(tulip_qsee_query, name, qseecom_qseos_app_load_query, app_name);
+FIELD(tulip_qsee_query, id, qseecom_qseos_app_load_query, app_id);
 FIELD(tulip_qsee_query, elf_class, qseecom_qseos_app_load_query, app_arch);
+
+static void test_query_result(void)
+{
+	const struct tulip_qsee_query original = {
+		.name = "keymaster64", .id = 99, .elf_class = 77,
+	};
+	struct tulip_qsee_query query = original;
+
+	/* A miss or failed transport must not write caller-visible output. */
+	assert(!tulip_qsee_query_result(&query, -ENOENT, 123, 2));
+	assert(!tulip_qsee_query_result(&query, 0, 0, 1));
+	assert(tulip_qsee_query_result(&query, -EBUSY, 123, 1) == -EBUSY);
+	assert(tulip_qsee_query_result(&query, -EACCES, 0, 0) == -EACCES);
+	assert(tulip_qsee_query_result(&query, -EEXIST, 123, 1) == -EIO);
+	assert(tulip_qsee_query_result(&query, 1, 123, 1) == -EIO);
+	assert(tulip_qsee_query_result(&query, 0, 123, 3) == -EINVAL);
+	assert(!memcmp(&query, &original, sizeof(query)));
+	for (uint32_t cls = 0; cls <= 2; cls++) {
+		struct qseecom_qseos_app_load_query vendor;
+
+		query = original;
+		assert(tulip_qsee_query_result(&query, 0, 123, cls) == -EEXIST);
+		memcpy(&vendor, &query, sizeof(vendor));
+		assert(!strcmp(vendor.app_name, original.name));
+		assert(vendor.app_id == 123 && vendor.app_arch == cls);
+	}
+	printf("PASS Xiaomi 4.19 %zu-bit APP_LOADED_QUERY return and copyout rules\n",
+	       sizeof(void *) * 8);
+}
 
 static void test_apps(void)
 {
@@ -79,6 +110,7 @@ int main(void)
 	uintptr_t base = UINTPTR_MAX - 8192;
 	struct ABI(tulip_qsee_mem) mem = { .fd = 3, .base = base, .length = 4096 };
 
+	test_query_result();
 	test_apps();
 	in.ABI(mem) = mem;
 	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4095) == -EINVAL);

@@ -40,6 +40,12 @@ The [request helpers](../compat/tulip/qseecom-abi.h) are exercised in tests only
 * Keep the app name intact on query and load. Treat app ID as output. Enforce a bounded name and a combined image that includes its MDT. The [4.19 loader](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L2794-L2819) selects the common library by the trusted app's ELF class. A 64-bit client can request a 32-bit app.
 * Keep the legacy QSEOS API version `0x14` separate from the SCM feature value `0x1001000` seen on this handset. See [vendor initialization](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L9449-L9485).
 
+### App lookup return convention
+
+The [mainline SCM lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/firmware/qcom/qcom_scm.c#L2211-L2252) returns zero for a successful lookup. The [Xiaomi ioctl](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L5996-L6093) signals a resident app with `-EEXIST` after copying its ID and ELF class to userspace.
+
+Use `tulip_qsee_query_result()` on a validated local query. A missing app (`-ENOENT` or success with ID zero) returns zero without changing the result fields. Only a successful nonzero lookup can produce `-EEXIST`. Use the class from the registered app or zero if unknown. Never infer it from the caller. The driver still needs to acquire the app reference, copy the reply and undo the reference if the copy fails.
+
 ## Kernel buffer and listener work
 
 The [buffer owner](../compat/tulip/qseecom-buffer.h) imports a DMA-BUF once and keeps a reference instead of looking up the fd again after registration. Each open file needs its own slot. Taking a reference and copying the associated window happen under the same mutex. Close and replacement drop the previous reference outside the lock. An app image holds a separate temporary reference. A DMA-BUF reference alone cannot guarantee contiguous memory, a secure mapping, coherent caches or permission for secure access.
