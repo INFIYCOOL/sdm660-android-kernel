@@ -15,7 +15,7 @@
  * with secure world, and finish DMA before retiring the corresponding slot.
  */
 enum tulip_listener_state {
-	TULIP_IDLE, TULIP_READY, TULIP_DELIVERED, TULIP_REPLIED, TULIP_STOPPED,
+	TULIP_REGISTERING, TULIP_IDLE, TULIP_READY, TULIP_DELIVERED, TULIP_REPLIED, TULIP_STOPPED,
 };
 
 struct tulip_listener {
@@ -34,9 +34,11 @@ static inline void tulip_listener_put(struct tulip_listener *l)
 	}
 }
 
-/* Registry and registering file each hold one reference on success. */
+/* Reserve the ID but keep the listener unreachable until registration is
+ * accepted. Registry and registering file each hold one reference.
+ */
 static inline struct tulip_listener *
-tulip_listener_add(struct xarray *registry, unsigned int cmd,
+tulip_listener_reserve(struct xarray *registry, unsigned int cmd,
 		   const union tulip_qsee_request *in)
 {
 	struct tulip_listener *l;
@@ -49,7 +51,7 @@ tulip_listener_add(struct xarray *registry, unsigned int cmd,
 		return ERR_PTR(-ENOMEM);
 	tulip_qsee_slot_init(&l->slot);
 	init_waitqueue_head(&l->wait);
-	atomic_set(&l->state, TULIP_IDLE);
+	atomic_set(&l->state, TULIP_REGISTERING);
 	ret = tulip_qsee_bind(&l->slot, cmd, in);
 	if (ret)
 		goto fail;
@@ -73,8 +75,11 @@ static inline struct tulip_listener *tulip_listener_get(struct xarray *registry,
 
 	xa_lock(registry);
 	l = xa_load(registry, id);
-	if (l)
+	if (l && atomic_read(&l->state) != TULIP_REGISTERING &&
+	    atomic_read(&l->state) != TULIP_STOPPED)
 		refcount_inc(&l->refs);
+	else
+		l = NULL;
 	xa_unlock(registry);
 	return l;
 }
@@ -105,6 +110,14 @@ static inline int tulip_listener_step(struct tulip_listener *l, int from, int to
 	return 0;
 }
 
+/* Only after transport acceptance. If cancellation wins, the transport
+ * must finish deregistration before removing the reserved ID.
+ */
+static inline int tulip_listener_activate(struct tulip_listener *l)
+{
+	return tulip_listener_step(l, TULIP_REGISTERING, TULIP_IDLE);
+}
+
 static inline int tulip_listener_post(struct tulip_listener *l)
 {
 	return tulip_listener_step(l, TULIP_IDLE, TULIP_READY);
@@ -124,6 +137,8 @@ static inline int tulip_listener_wait(struct tulip_listener *l, bool for_reply)
 	int to = for_reply ? TULIP_IDLE : TULIP_DELIVERED;
 	int ret;
 
+	if (atomic_read(&l->state) == TULIP_REGISTERING)
+		return -EAGAIN;
 	ret = wait_event_interruptible(l->wait,
 		atomic_read(&l->state) == from || atomic_read(&l->state) == TULIP_STOPPED);
 	if (ret)
