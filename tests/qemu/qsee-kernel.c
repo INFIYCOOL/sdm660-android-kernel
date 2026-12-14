@@ -62,9 +62,12 @@ static int export_fd(struct dma_buf *buf)
 struct waiter {
 	struct tulip_listener *listener;
 	struct completion done;
+	bool started;
 	bool reply;
 	int result;
 };
+
+static struct waiter rx, tx;
 
 static int wait_thread(void *arg)
 {
@@ -76,11 +79,43 @@ static int wait_thread(void *arg)
 	kthread_complete_and_exit(&w->done, 0);
 }
 
+static struct task_struct *start_waiter(struct waiter *w, struct tulip_listener *l, bool reply)
+{
+	struct task_struct *task;
+
+	init_completion(&w->done);
+	w->listener = l;
+	w->reply = reply;
+	refcount_inc(&l->refs);
+	task = kthread_run(wait_thread, w, "tulip-wait");
+	if (IS_ERR(task))
+		tulip_listener_put(l);
+	else
+		w->started = true;
+	return task;
+}
+
+static bool join_waiter(struct waiter *w, int expected)
+{
+	if (!wait_for_completion_timeout(&w->done, 2 * HZ))
+		return false;
+	w->started = false;
+	return w->result == expected;
+}
+
+static void drain_waiter(struct waiter *w)
+{
+	if (w->started) {
+		tulip_listener_cancel(w->listener);
+		wait_for_completion(&w->done);
+		w->started = false;
+	}
+}
+
 static int __init check_listeners(void)
 {
 	DEFINE_XARRAY(registry);
 	struct tulip_listener *first, *other, *current_owner, *pending;
-	static struct waiter rx, tx;
 	struct task_struct *receiver;
 	union tulip_qsee_request r = {};
 	struct dma_buf *buf = test_export(4096);
@@ -124,35 +159,41 @@ static int __init check_listeners(void)
 	CHECK(!tulip_listener_reply(first));
 	CHECK(tulip_listener_reply(first) == -EBUSY);
 	CHECK(!tulip_listener_wait(pending, true));
+	CHECK(tulip_listener_post(pending) == -EBUSY);
+	CHECK(!tulip_listener_finish(pending));
 	pr_info("TULIP-BUFFER: PASS exclusive listener IDs and routed replies\n");
 
-	rx.listener = tulip_listener_get(&registry, 43);
-	CHECK(rx.listener == other);
-	rx.reply = false;
-	init_completion(&rx.done);
-	receiver = kthread_run(wait_thread, &rx, "tulip-interrupt");
+	receiver = start_waiter(&rx, other, false);
 	CHECK(!IS_ERR(receiver));
 	for (int i = 0; i < 100 && !waitqueue_active(&other->wait); i++)
 		schedule_timeout_uninterruptible(1);
 	CHECK(waitqueue_active(&other->wait));
 	CHECK(!send_sig(SIGUSR1, receiver, 1));
-	CHECK(wait_for_completion_timeout(&rx.done, 2 * HZ) && rx.result == -ERESTARTSYS);
+	CHECK(join_waiter(&rx, -ERESTARTSYS));
 	CHECK(!tulip_listener_post(other));
 	CHECK(!tulip_listener_wait(other, false));
 	CHECK(!tulip_listener_reply(other));
 	CHECK(!tulip_listener_wait(other, true));
+	CHECK(!tulip_listener_finish(other));
 	pr_info("TULIP-BUFFER: PASS interrupted receive and retry\n");
 
-	tx.listener = tulip_listener_get(&registry, 42);
-	rx.listener = tulip_listener_get(&registry, 43);
-	CHECK(tx.listener == first && rx.listener == other);
+	CHECK(!IS_ERR(start_waiter(&rx, first, false)));
+	CHECK(!IS_ERR(start_waiter(&tx, first, false)));
+	for (int i = 0; i < 2; i++) {
+		CHECK(!tulip_listener_post(first));
+		for (int j = 0; j < 100 && atomic_read(&first->state) != TULIP_DELIVERED; j++)
+			schedule_timeout_uninterruptible(1);
+		CHECK(!tulip_listener_reply(first));
+		CHECK(!tulip_listener_wait(first, true));
+		CHECK(!tulip_listener_finish(first));
+	}
+	CHECK(join_waiter(&rx, 0) && join_waiter(&tx, 0));
+	pr_info("TULIP-BUFFER: PASS competing receivers consume two separate requests\n");
+
 	CHECK(!tulip_listener_post(first));
 	CHECK(!tulip_listener_wait(first, false));
-	tx.reply = true;
-	init_completion(&tx.done);
-	reinit_completion(&rx.done);
-	CHECK(!IS_ERR(kthread_run(wait_thread, &tx, "tulip-tx")));
-	CHECK(!IS_ERR(kthread_run(wait_thread, &rx, "tulip-rx")));
+	CHECK(!IS_ERR(start_waiter(&tx, first, true)));
+	CHECK(!IS_ERR(start_waiter(&rx, other, false)));
 	for (int i = 0; i < 100 && (!waitqueue_active(&first->wait) ||
 	     !waitqueue_active(&other->wait)); i++)
 		schedule_timeout_uninterruptible(1);
@@ -161,10 +202,10 @@ static int __init check_listeners(void)
 	CHECK(!tulip_listener_get(&registry, 42));
 	r.listener32.id = 42;
 	CHECK(PTR_ERR_OR_ZERO(tulip_listener_reserve(&registry, TULIP_QSEE_LISTENER32, &r)) == -EBUSY);
-	CHECK(wait_for_completion_timeout(&tx.done, 2 * HZ) && tx.result == -ENODEV);
+	CHECK(join_waiter(&tx, -ENODEV));
 	CHECK(!completion_done(&rx.done));
 	tulip_listener_remove(&registry, other);
-	CHECK(wait_for_completion_timeout(&rx.done, 2 * HZ) && rx.result == -ENODEV);
+	CHECK(join_waiter(&rx, -ENODEV));
 	tulip_listener_put(other);
 	tulip_listener_remove(&registry, first);
 	CHECK(!tulip_listener_get(&registry, 42));
@@ -176,6 +217,14 @@ static int __init check_listeners(void)
 	tulip_listener_put(pending);
 	pending = tulip_listener_get(&registry, 42);
 	CHECK(pending == current_owner);
+	CHECK(!tulip_listener_post(pending));
+	CHECK(!tulip_listener_wait(current_owner, false));
+	CHECK(!tulip_listener_reply(current_owner));
+	CHECK(!tulip_listener_wait(pending, true));
+	tulip_listener_cancel(current_owner);
+	CHECK(tulip_listener_finish(pending) == -ENODEV);
+	CHECK(tulip_listener_post(pending) == -ENODEV);
+	pr_info("TULIP-BUFFER: PASS window held through resume and cancellation\n");
 	tulip_listener_put(pending);
 	tulip_listener_remove(&registry, current_owner);
 	tulip_listener_put(current_owner);
@@ -290,6 +339,8 @@ static int __init run_buffer_checks(void)
 {
 	if (!check_buffers() && !check_listeners())
 		pr_info("TULIP-BUFFER: OK\n");
+	drain_waiter(&tx);
+	drain_waiter(&rx);
 	kernel_power_off();
 	return 0;
 }

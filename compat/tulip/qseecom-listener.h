@@ -15,7 +15,8 @@
  * with secure world, and finish DMA before retiring the corresponding slot.
  */
 enum tulip_listener_state {
-	TULIP_REGISTERING, TULIP_IDLE, TULIP_READY, TULIP_DELIVERED, TULIP_REPLIED, TULIP_STOPPED,
+	TULIP_REGISTERING, TULIP_IDLE, TULIP_READY, TULIP_DELIVERED,
+	TULIP_REPLIED, TULIP_RESUMING, TULIP_STOPPED,
 };
 
 struct tulip_listener {
@@ -128,21 +129,33 @@ static inline int tulip_listener_reply(struct tulip_listener *l)
 	return tulip_listener_step(l, TULIP_DELIVERED, TULIP_REPLIED);
 }
 
+/* Release the window only after cache synchronization and transport use.
+ * Cancellation is terminal even if an outstanding operation completes.
+ */
+static inline int tulip_listener_finish(struct tulip_listener *l)
+{
+	return tulip_listener_step(l, TULIP_RESUMING, TULIP_IDLE);
+}
+
 /* Signals leave the transaction pending. The caller must retry with the
  * same reference or cancel before teardown. Never hold the registry lock.
  */
 static inline int tulip_listener_wait(struct tulip_listener *l, bool for_reply)
 {
 	int from = for_reply ? TULIP_REPLIED : TULIP_READY;
-	int to = for_reply ? TULIP_IDLE : TULIP_DELIVERED;
+	int to = for_reply ? TULIP_RESUMING : TULIP_DELIVERED;
 	int ret;
 
 	if (atomic_read(&l->state) == TULIP_REGISTERING)
 		return -EAGAIN;
-	ret = wait_event_interruptible(l->wait,
-		atomic_read(&l->state) == from || atomic_read(&l->state) == TULIP_STOPPED);
-	if (ret)
-		return ret;
-	return tulip_listener_step(l, from, to);
+	do {
+		ret = wait_event_interruptible(l->wait,
+			atomic_read(&l->state) == from || atomic_read(&l->state) == TULIP_STOPPED);
+		if (ret)
+			return ret;
+		ret = tulip_listener_step(l, from, to);
+		/* A competing receiver can win the same READY wakeup. */
+	} while (!for_reply && ret == -EBUSY);
+	return ret;
 }
 #endif

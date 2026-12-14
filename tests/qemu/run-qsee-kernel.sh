@@ -24,5 +24,5 @@ timeout 90s qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 512M \
     -nographic -no-reboot -kernel arch/arm64/boot/Image \
     -append 'console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=8' | tee "$log"
 grep -F 'TULIP-BUFFER: OK' "$log"
-test "$(grep -c 'TULIP-BUFFER: PASS' "$log")" -eq 7
+test "$(grep -c 'TULIP-BUFFER: PASS' "$log")" -eq 9
 if grep -E 'TULIP-BUFFER: FAIL|BUG:|WARNING:|Kernel panic|Oops:' "$log"; then exit 1; fi
