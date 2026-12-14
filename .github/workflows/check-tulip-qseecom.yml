@@ -1,6 +1,14 @@
 name: Check Tulip QSEECom ABI and objects
 
 on:
+  workflow_call:
+    inputs:
+      full_link:
+        type: boolean
+        default: false
+      neutron_tag:
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       full_link:

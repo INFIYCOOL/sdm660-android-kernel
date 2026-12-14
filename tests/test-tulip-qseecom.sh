@@ -14,12 +14,28 @@ else
         -o "$work/qseecom.h"
 fi
 echo "203c76d43129154049e207bd5a81d0871460a7b67ec1e64a3b31fc44ffc27f91  $work/qseecom.h" | sha256sum -c -
-flags=(-Wall -Wextra -Werror -O2 -I"$work" tests/tulip-qseecom-abi.c)
+# Compile the driver's actual local release path against userspace stand-ins.
+# Missing or renamed definitions must fail compilation, never skip the test.
+sed -n '
+    /^struct tulip_qsee_file {$/,/^};$/p
+    /^static void tulip_drop_client(/,/^}$/p
+    /^static bool tulip_keymaster(/,/^}$/p
+    /^static int tulip_dispatch(/,/^}$/p
+    /^static long tulip_ioctl(/,/^}$/p
+' compat/tulip/tulip-qseecom.c > "$work/tulip-dispatch.h"
+flags=(-Wall -Wextra -Werror -O2 -DTULIP_TEST_DISPATCH -I"$work" tests/tulip-qseecom-abi.c)
 "${CC:-cc}" "${flags[@]}" -o "$work/host"
 "$work/host"
+run_arm() {
+    local bits=$1 emulator=$2 binary=$3
+    test -s "$binary"
+    "$emulator" "$binary" | tee "$binary.log"
+    grep -Fxq "PASS Xiaomi 4.19 $bits-bit UNLOAD_APP local client release" "$binary.log"
+    grep -Fxq "PASS Xiaomi 4.19 QSEECom $bits-bit layout and bounded shared buffers" "$binary.log"
+}
 if [[ ${1:-} == --arm ]]; then
     arm-linux-gnueabihf-gcc -static "${flags[@]}" -o "$work/arm"
     aarch64-linux-gnu-gcc -static "${flags[@]}" -o "$work/arm64"
-    qemu-arm "$work/arm"
-    qemu-aarch64 "$work/arm64"
+    run_arm 32 qemu-arm "$work/arm"
+    run_arm 64 qemu-aarch64 "$work/arm64"
 fi
