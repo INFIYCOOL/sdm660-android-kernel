@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 bash scripts/prepare-kernel.sh "$work/linux"
 cd "$work/linux"
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-cp "$root"/compat/tulip/qseecom-{abi,buffer}.h "$root/tests/qemu/qsee-kernel.c" drivers/dma-buf/
+cp "$root"/compat/tulip/qseecom-{abi,buffer,listener}.h "$root/tests/qemu/qsee-kernel.c" drivers/dma-buf/
 echo 'obj-y += qsee-kernel.o' >> drivers/dma-buf/Makefile
 make -s allnoconfig
 scripts/config -e ARCH_VIRT -e PRINTK -e TTY -e SERIAL_AMBA_PL011 \
@@ -24,5 +24,5 @@ timeout 90s qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 512M \
     -nographic -no-reboot -kernel arch/arm64/boot/Image \
     -append 'console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=8' | tee "$log"
 grep -F 'TULIP-BUFFER: OK' "$log"
-test "$(grep -c 'TULIP-BUFFER: PASS' "$log")" -eq 3
+test "$(grep -c 'TULIP-BUFFER: PASS' "$log")" -eq 5
 if grep -E 'TULIP-BUFFER: FAIL|BUG:|WARNING:|Kernel panic|Oops:' "$log"; then exit 1; fi

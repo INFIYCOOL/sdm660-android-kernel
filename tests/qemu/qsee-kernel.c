@@ -3,8 +3,10 @@
 #include <linux/fdtable.h>
 #include <linux/file.h>
 #include <linux/init.h>
+#include <linux/kthread.h>
 #include <linux/reboot.h>
-#include "qseecom-buffer.h"
+#include <linux/task_work.h>
+#include "qseecom-listener.h"
 
 static struct sg_table *test_map(struct dma_buf_attachment *a, enum dma_data_direction dir)
 {
@@ -55,6 +57,105 @@ static int export_fd(struct dma_buf *buf)
 	pr_err("TULIP-BUFFER: FAIL line %d: %s\n", __LINE__, #expr); \
 	return -EINVAL; \
 } } while (0)
+
+struct waiter {
+	struct tulip_listener *listener;
+	struct completion done;
+	bool reply;
+	int result;
+};
+
+static int wait_thread(void *arg)
+{
+	struct waiter *w = arg;
+
+	w->result = tulip_listener_wait(w->listener, w->reply);
+	tulip_listener_put(w->listener);
+	kthread_complete_and_exit(&w->done, 0);
+}
+
+static int __init check_listeners(void)
+{
+	DEFINE_XARRAY(registry);
+	struct tulip_listener *first, *other, *current_owner, *pending;
+	static struct waiter rx, tx;
+	union tulip_qsee_request r = {};
+	struct dma_buf *buf = test_export(4096);
+	int fd;
+
+	CHECK(!IS_ERR(buf));
+	fd = export_fd(buf);
+	CHECK(fd >= 0);
+	r.listener64 = (struct tulip_qsee_listener64){
+		.id = 42, .base = 0x100000000ULL, .length = 4096, .fd = fd,
+	};
+	first = tulip_listener_add(&registry, TULIP_QSEE_LISTENER64, &r);
+	CHECK(!IS_ERR(first));
+	CHECK(PTR_ERR_OR_ZERO(tulip_listener_add(&registry, TULIP_QSEE_LISTENER64, &r)) == -EBUSY);
+	CHECK(file_count(buf->file) == 3);
+	r.listener32 = (struct tulip_qsee_listener32){
+		.id = 43, .base = 0x20000, .length = 4096, .fd = fd,
+	};
+	other = tulip_listener_add(&registry, TULIP_QSEE_LISTENER32, &r);
+	CHECK(!IS_ERR(other));
+	pending = tulip_listener_get(&registry, 42);
+	CHECK(pending == first);
+	CHECK(!tulip_listener_post(pending));
+	CHECK(tulip_listener_post(pending) == -EBUSY);
+	CHECK(tulip_listener_reply(first) == -EBUSY);
+	CHECK(!tulip_listener_wait(first, false));
+	CHECK(tulip_listener_reply(other) == -EBUSY);
+	CHECK(!tulip_listener_reply(first));
+	CHECK(tulip_listener_reply(first) == -EBUSY);
+	CHECK(!tulip_listener_wait(pending, true));
+	pr_info("TULIP-BUFFER: PASS exclusive listener IDs and routed replies\n");
+
+	tx.listener = tulip_listener_get(&registry, 42);
+	rx.listener = tulip_listener_get(&registry, 43);
+	CHECK(tx.listener == first && rx.listener == other);
+	CHECK(!tulip_listener_post(first));
+	CHECK(!tulip_listener_wait(first, false));
+	tx.reply = true;
+	rx.reply = false;
+	init_completion(&tx.done);
+	init_completion(&rx.done);
+	CHECK(!IS_ERR(kthread_run(wait_thread, &tx, "tulip-tx")));
+	CHECK(!IS_ERR(kthread_run(wait_thread, &rx, "tulip-rx")));
+	for (int i = 0; i < 100 && (!waitqueue_active(&first->wait) ||
+	     !waitqueue_active(&other->wait)); i++)
+		schedule_timeout_uninterruptible(1);
+	CHECK(waitqueue_active(&first->wait) && waitqueue_active(&other->wait));
+	tulip_listener_cancel(first);
+	CHECK(wait_for_completion_timeout(&tx.done, 2 * HZ) && tx.result == -ENODEV);
+	CHECK(!completion_done(&rx.done));
+	tulip_listener_remove(&registry, other);
+	CHECK(wait_for_completion_timeout(&rx.done, 2 * HZ) && rx.result == -ENODEV);
+	tulip_listener_put(other);
+	tulip_listener_remove(&registry, first);
+	CHECK(!tulip_listener_get(&registry, 42));
+	r.listener32.id = 42;
+	current_owner = tulip_listener_add(&registry, TULIP_QSEE_LISTENER32, &r);
+	CHECK(!IS_ERR(current_owner));
+	tulip_listener_remove(&registry, first);
+	tulip_listener_put(first);
+	CHECK(tulip_listener_reply(pending) == -ENODEV);
+	tulip_listener_put(pending);
+	pending = tulip_listener_get(&registry, 42);
+	CHECK(pending == current_owner);
+	tulip_listener_put(pending);
+	tulip_listener_remove(&registry, current_owner);
+	tulip_listener_put(current_owner);
+	CHECK(xa_empty(&registry));
+	xa_destroy(&registry);
+	CHECK(!close_fd(fd));
+	CHECK(file_count(buf->file) == 1);
+	dma_buf_put(buf);
+	task_work_run();
+	flush_delayed_fput();
+	CHECK(atomic_read(&releases) == 3);
+	pr_info("TULIP-BUFFER: PASS cancellation of blocked receive and reply, safe ID reuse\n");
+	return 0;
+}
 
 static int __init check_buffers(void)
 {
@@ -143,6 +244,8 @@ static int __init check_buffers(void)
 	CHECK(file_count(a->file) == 1 && file_count(b->file) == 1);
 	dma_buf_put(a);
 	dma_buf_put(b);
+	/* PID 1 has no return to userspace before this test powers off. */
+	task_work_run();
 	flush_delayed_fput();
 	CHECK(atomic_read(&releases) == 2);
 	pr_info("TULIP-BUFFER: PASS listener isolation and exact release counts\n");
@@ -151,7 +254,7 @@ static int __init check_buffers(void)
 
 static int __init run_buffer_checks(void)
 {
-	if (!check_buffers())
+	if (!check_buffers() && !check_listeners())
 		pr_info("TULIP-BUFFER: OK\n");
 	kernel_power_off();
 	return 0;
