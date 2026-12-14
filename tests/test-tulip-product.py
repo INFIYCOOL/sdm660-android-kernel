@@ -1,10 +1,13 @@
 """Exercise the Tulip make inputs independently of an AOSP checkout."""
 from pathlib import Path
+from fnmatch import fnmatchcase
 import hashlib
+import io
 import runpy
 import subprocess
 import unittest
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 ANDROID = Path(__file__).resolve().parents[1] / 'android'
 DEVICE = Path('device/generic/sdm660/tulip')
@@ -58,30 +61,71 @@ class Product(unittest.TestCase):
             self.assertEqual(dt['/irled'].get('status', b'okay\0'), b'okay\0')
 
     def test_device_permissions(self):
-        src = '''LOCAL_PATH := device/generic/sdm660/shared
+        src = '''ifneq ($(TARGET_PRODUCT),control)
+LOCAL_PATH := device/generic/sdm660/$(if $(filter whyred,$(TARGET_PRODUCT)),whyred,tulip)
+include $(LOCAL_PATH)/device.mk
+endif
+LOCAL_PATH := device/generic/sdm660/shared
 include device/generic/sdm660/shared/device.mk
 all:
 \t@echo '$(PRODUCT_COPY_FILES)'
 '''
-        for product in ('tulip', 'tulip_demo', 'control'):
+        for product in ('tulip', 'tulip_demo', 'whyred', 'control'):
             output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
                                      'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
                                     text=True, capture_output=True, check=True).stdout.split()
-            rules = [pair for pair in output if pair.endswith('/ueventd.rc')]
+            rules = [pair for pair in output if pair.split(':')[1].endswith('/ueventd.rc')]
             self.assertEqual(len(rules), 1)
+            data = (ANDROID / rules[0].split(':')[0]).read_text()
+            entries = [line.partition('#')[0].split() for line in data.splitlines()]
+            matches = [row for row in entries if row and fnmatchcase('/dev/qseecom', row[0])]
             override = any('set_wlan_mac' in entry for entry in output)
-            if product == 'control':
+            if product in ('whyred', 'control'):
+                self.assertEqual(matches, [])
                 self.assertTrue(override)
                 self.assertTrue(rules[0].endswith(':vendor/ueventd.rc'))
                 continue
             self.assertFalse(override)
             self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
-            data = (ANDROID / DEVICE / 'ueventd.rc').read_text()
+            self.assertEqual(matches, [['/dev/qseecom', '0660', 'system', 'drmrpc']])
             sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
             self.assertEqual({s[0] for s in sysfs}, {
                 '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
             for fields in sysfs:
                 self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
+
+    def test_qseecom_target_files(self):
+        check = runpy.run_path(str(ANDROID.parent / 'scripts/check-tulip-qseecom.py'))['check']
+        vendor = 'VENDOR/etc/ueventd.rc'
+        contexts = 'VENDOR/etc/selinux/vendor_file_contexts'
+        files = {'VENDOR/build.prop': 'ro.product.vendor.device=tulip\n',
+                 'SYSTEM/etc/ueventd.rc': 'import /vendor/etc/ueventd.rc\nimport /odm/etc/ueventd.rc\n',
+                 vendor: (ANDROID / DEVICE / 'ueventd.rc').read_text(),
+                 contexts: '/dev/qseecom -c u:object_r:tee_device:s0\n'}
+        header = '#define AID_SYSTEM 1000\n#define AID_DRMRPC 1026 /* drm rpc */\n'
+
+        def verify(changes, aids=header):
+            buf = io.BytesIO()
+            with ZipFile(buf, 'w') as package:
+                for name, value in {**files, **changes}.items():
+                    if value is not None:
+                        package.writestr(name, value)
+            with ZipFile(buf) as package:
+                check(package, aids)
+
+        verify({})
+        for name, value in [('VENDOR/build.prop', 'ro.product.vendor.device=whyred'),
+                            ('SYSTEM/etc/ueventd.rc', '# import /vendor/etc/ueventd.rc'),
+                            (vendor, None), (vendor, files[vendor].replace('0660', '0666')),
+                            (vendor, files[vendor].replace('drmrpc', 'system')),
+                            ('ODM/etc/ueventd.rc', '/dev/qsee* 0666 root root'),
+                            ('VENDOR/ueventd.rc', files[vendor]), (contexts, None),
+                            (contexts, files[contexts].replace('tee_device', 'device'))]:
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                verify({name: value})
+        for aids in (header.replace('1026', '1025'), header.replace('1000', '0'), '/*' + header + '*/'):
+            with self.subTest(aids=aids), self.assertRaises(ValueError):
+                verify({}, aids)
 
     def test_pmic_paths(self):
         root = ANDROID.parent

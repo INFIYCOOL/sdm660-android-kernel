@@ -159,6 +159,14 @@ def sdk_boot_args(vendor_files):
     return ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
 
 
+def property_observed(line, key, value):
+    return any(marker in line for marker in (
+        f"init: processing action ({key}={value})",
+        f"init: Wait for property '{key}={value}' took ",
+        f'init: start_waiting_for_property("{key}", "{value}"): already set',
+    ))
+
+
 def judge(lines, physical=False, require="entry"):
     """Report independent observations, then require the requested boot milestone."""
     devices, mounted = {}, set()
@@ -170,12 +178,6 @@ def judge(lines, physical=False, require="entry"):
     coldboot_denied = coldboot_done = False
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
-    def property_observed(line, key, value):
-        return any(marker in line for marker in (
-            f"init: processing action ({key}={value})",
-            f"init: Wait for property '{key}={value}' took ",
-            f'init: start_waiting_for_property("{key}", "{value}"): already set',
-        ))
 
     for line in lines:
         if physical:
