@@ -154,6 +154,31 @@ struct tulip_qsee_window {
 	unsigned int bits;
 };
 
+/*
+ * Preflight a single-address transport after DMA mapping. Use the mapped
+ * entry count and device-visible span, never the userspace virtual base.
+ * Address width comes from the transport, independently of the caller ABI.
+ * This checks geometry only. The transport must separately establish that
+ * secure world can access this mapping for the lifetime of the operation.
+ */
+static inline int tulip_qsee_check_dma_span(__u64 address, __u64 mapped_len,
+		unsigned int nents, __u32 logical_len, unsigned int address_bits)
+{
+	__u64 limit;
+
+	if (!logical_len || !nents || (address_bits != 32 && address_bits != 64))
+		return -EINVAL;
+	if (nents != 1)
+		return -EOPNOTSUPP;
+	if (mapped_len < logical_len)
+		return -EINVAL;
+	limit = address_bits == 32 ? (__u32)-1 : (__u64)-1;
+	/* Inclusive last byte. Subtraction avoids wrapping at either limit. */
+	if (address > limit || logical_len - 1 > limit - address)
+		return -EOVERFLOW;
+	return 0;
+}
+
 struct tulip_qsee_offsets {
 	__u32 request, request_len, response, response_len;
 };

@@ -40,6 +40,26 @@ FIELD(tulip_qsee_query, name, qseecom_qseos_app_load_query, app_name);
 FIELD(tulip_qsee_query, id, qseecom_qseos_app_load_query, app_id);
 FIELD(tulip_qsee_query, elf_class, qseecom_qseos_app_load_query, app_arch);
 
+static void test_dma_span(void)
+{
+	const uint64_t last_page = UINT64_C(0xfffff000);
+
+	assert(!tulip_qsee_check_dma_span(last_page, 4096, 1, 4096, 32));
+	assert(tulip_qsee_check_dma_span(last_page + 1, 4096, 1, 4096, 32) == -EOVERFLOW);
+	assert(tulip_qsee_check_dma_span(UINT64_C(1) << 32, 1, 1, 1, 32) == -EOVERFLOW);
+	assert(!tulip_qsee_check_dma_span(UINT64_C(1) << 32, 4096, 1, 4096, 64));
+	assert(!tulip_qsee_check_dma_span(UINT64_MAX - 1, 2, 1, 2, 64));
+	assert(tulip_qsee_check_dma_span(UINT64_MAX, 2, 1, 2, 64) == -EOVERFLOW);
+	assert(tulip_qsee_check_dma_span(4096, 4095, 1, 4096, 64) == -EINVAL);
+	assert(tulip_qsee_check_dma_span(4096, 4096, 1, 0, 64) == -EINVAL);
+	assert(tulip_qsee_check_dma_span(4096, 4096, 0, 4096, 64) == -EINVAL);
+	assert(tulip_qsee_check_dma_span(4096, 4096, 2, 4096, 64) == -EOPNOTSUPP);
+	assert(tulip_qsee_check_dma_span(4096, 4096, 1, 4096, 48) == -EINVAL);
+	/* The loader's allocation is page rounded. Only the registered window counts. */
+	assert(!tulip_qsee_check_dma_span(4096, 0xb000, 1, 0xa080, 32));
+	puts("PASS QSEECom single-span bounds for 32-bit and 64-bit transport addresses");
+}
+
 static void test_query_result(void)
 {
 	const struct tulip_qsee_query original = {
@@ -110,6 +130,7 @@ int main(void)
 	uintptr_t base = UINTPTR_MAX - 8192;
 	struct ABI(tulip_qsee_mem) mem = { .fd = 3, .base = base, .length = 4096 };
 
+	test_dma_span();
 	test_query_result();
 	test_apps();
 	in.ABI(mem) = mem;
