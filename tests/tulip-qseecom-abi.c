@@ -8,6 +8,7 @@
 #include <string.h>
 #include "qseecom.h"
 #include "../compat/tulip/qseecom-abi.h"
+#include "../compat/tulip/qseecom-modfd.h"
 
 #if UINTPTR_MAX == UINT32_MAX
 #define ABI(name) name##32
@@ -39,6 +40,37 @@ FIELD(tulip_qsee_load, id, qseecom_load_img_req, app_id);
 FIELD(tulip_qsee_query, name, qseecom_qseos_app_load_query, app_name);
 FIELD(tulip_qsee_query, id, qseecom_qseos_app_load_query, app_id);
 FIELD(tulip_qsee_query, elf_class, qseecom_qseos_app_load_query, app_arch);
+
+SAME(TULIP_QSEE_MAX_FDS, MAX_ION_FD);
+SAME(ABI(TULIP_QSEE_MODCMD)(4), QSEECOM_IOCTL_SEND_MODFD_CMD_REQ);
+SAME(ABI(TULIP_QSEE_MODCMD)(35), QSEECOM_IOCTL_SEND_MODFD_CMD_64_REQ);
+SAME(ABI(TULIP_QSEE_MODREPLY)(21), QSEECOM_IOCTL_SEND_MODFD_RESP);
+SAME(ABI(TULIP_QSEE_MODREPLY)(36), QSEECOM_IOCTL_SEND_MODFD_RESP_64);
+FIELD(tulip_qsee_fd, offset, qseecom_ion_fd_info, cmd_buf_offset);
+FIELD(ABI(tulip_qsee_modcmd), fds, qseecom_send_modfd_cmd_req, ifd_data);
+FIELD(ABI(tulip_qsee_modreply), fds, qseecom_send_modfd_listener_resp, ifd_data);
+
+static void test_modfd(void)
+{
+	struct tulip_qsee_fd fds[4] = { { 3, 0 }, { 4, 8 }, { -1, 0 }, { 0, 0 } };
+	const unsigned int cmds[] = { ABI(TULIP_QSEE_MODCMD)(4), ABI(TULIP_QSEE_MODREPLY)(21),
+				      ABI(TULIP_QSEE_MODCMD)(35), ABI(TULIP_QSEE_MODREPLY)(36) };
+
+	for (unsigned int i = 0; i < 4; i++) {
+		uint32_t width = i < 2 ? 4 : 8;
+
+		fds[1].offset = 8;
+		assert(!tulip_qsee_modfd_offsets(cmds[i], 8 + width, fds));
+		assert(tulip_qsee_modfd_offsets(cmds[i], 7 + width, fds) == -EINVAL);
+		fds[1].offset = width - 1;
+		assert(tulip_qsee_modfd_offsets(cmds[i], 16, fds) == -EINVAL);
+		fds[1].offset = UINT32_MAX - 1;
+		assert(tulip_qsee_modfd_offsets(cmds[i], UINT32_MAX, fds) == -EINVAL);
+	}
+	assert(tulip_qsee_modfd_offsets(TULIP_QSEE_QUERY, 16, fds) == -ENOTTY);
+	printf("PASS Xiaomi %zu-bit modified-fd command and reply layouts and offsets\n",
+	       sizeof(void *) * 8);
+}
 
 static void test_dma_span(void)
 {
@@ -130,6 +162,7 @@ int main(void)
 	uintptr_t base = UINTPTR_MAX - 8192;
 	struct ABI(tulip_qsee_mem) mem = { .fd = 3, .base = base, .length = 4096 };
 
+	test_modfd();
 	test_dma_span();
 	test_query_result();
 	test_apps();
