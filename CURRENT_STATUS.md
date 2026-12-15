@@ -1,6 +1,16 @@
-# Tulip kernel status · 14 December 2026
+# Tulip kernel status · 15 December 2026
 
-Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `tulip-driver-5b`. The [v16 testing beta](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v16-testing) uses Neutron Clang at `4724a53`. **Android framework startup and encrypted unlock on Tulip remain unverified.** The three beta boot images contain a minimal ARM64 test init.
+
+The [build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49557751016) passed all 11 payload checks. [ARM64 QEMU](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49563578351) loaded the 17 early and 75 remaining signed modules, passed ext4 and F2FS fscrypt tests, and reported zero feature failures. A separate ARM64 kernel passed ten buffer, listener and shared-client tests. The [release notes](docs/RELEASE-NOTES-v16-testing.md) include the prebuilt ZIP digest.
+
+The [Android 16 SDK run](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49553496437) confirmed that upstream VFS fixes 0019 and 0020 preserved Android property access after PID 1 changed its mount namespace. With the same policy, the 20 property denials disappeared. Init acknowledged coldboot at 392 seconds and reached `post-fs-data` at 592 seconds. The run failed on 92 `kdevtmpfs` denials and skipped both writable partitions. The [guest tests and product checks](docs/TULIP_ANDROID_FIRST_STAGE.md) explain the separate SDK storage experiment and required phone partition evidence.
+
+The [isolated default-key test](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49569724804) passed on ARM64. It compared the first and last ciphertext blocks of two 4 KiB AES-XTS data units with independent vectors and read back the full 8 KiB through the mapper. The test used a synthetic key and a RAM-backed loop disk. The default-key patches are confined to the guest.
+
+The [gated driver](docs/TULIP_SECURITY.md) linked in [Neutron CI](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49509982645). It remains disabled in v16. No verified handset results establish secure app loading, hardware entropy, Keymaster or Gatekeeper operations.
+
+## Earlier builds and handset evidence
 
 [Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/b863606/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [57 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49152377259). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
 

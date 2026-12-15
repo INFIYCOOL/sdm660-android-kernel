@@ -45,6 +45,12 @@ def segments(header, secure):
         # Vendor QSEECom concatenates b00 through b(e_phnum - 1) after
         # the MDT, including the header and hash segments.
         required = {i: r[2] for i, r in enumerate(records)}
+        if not any(required.values()):
+            raise ValueError(f'{header.name}: empty QSEECom payload')
+        # The common library is fetched via firmware_class. Its kernel file
+        # reader rejects zero-byte files, even if the MDT declares that size.
+        if header.stem in ('cmnlib', 'cmnlib64') and 0 in required.values():
+            raise ValueError(f'{header.name}: empty common-library segment')
         # img_len and mdt_len remain 32-bit even for an ELF64 trusted app.
         # Check before reading or copying any large segment.
         if size + sum(required.values()) > 0xffffffff:

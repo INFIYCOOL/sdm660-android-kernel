@@ -124,6 +124,36 @@ else:
     raise AssertionError("oversized image accepted")
 PYTEST
 
+echo "run: reject empty common-library segments and empty trusted app payloads"
+python3 -I -B - "$HERE" "$VF" "$TMP" <<'PYTEST'
+from pathlib import Path
+import runpy, struct, sys
+repo, source, temp = map(Path, sys.argv[1:])
+segments = runpy.run_path(str(repo / 'scripts/tulip-firmware-sets.py'))['segments']
+for wide in (False, True):
+    fmt, start, stride = ('<Q', 64 + 32, 56) if wide else ('<I', 52 + 16, 32)
+    for name in ('cmnlib', 'keymaster'):
+        stem = name + ('64' if wide else '')
+        mdt = temp / (stem + '.mdt')
+        for empty in ((0,), (1,), (2,), (0, 1, 2)):
+            data = bytearray((source / mdt.name).read_bytes())
+            for i in range(3):
+                part = mdt.with_suffix(f'.b{i:02d}')
+                if i in empty:
+                    struct.pack_into(fmt, data, start + i * stride, 0)
+                    part.write_bytes(b'')
+                else:
+                    part.write_bytes((source / part.name).read_bytes())
+            mdt.write_bytes(data)
+            reject = name == 'cmnlib' or len(empty) == 3
+            try:
+                bits, files = segments(mdt, True)
+            except ValueError as error:
+                assert reject and 'empty' in str(error), error
+            else:
+                assert not reject and bits == 1 + wide and len(files) == 4
+PYTEST
+
 echo "run: incomplete firmware cannot replace the published set"
 for file in adsp.b02 modem.b02 venus.mdt keymaster.b01 keymaster64.b02 cmnlib64.mdt gatekeeper.mdt tas2557_uCDSP.bin sns.reg; do
   name="$STOCK/firmware_mnt/image/$file"
