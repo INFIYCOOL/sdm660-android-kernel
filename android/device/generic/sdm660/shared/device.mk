@@ -202,8 +202,12 @@ PRODUCT_PACKAGES += \
     android.hardware.light@2.0-service
 
 # Haptics
+ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+PRODUCT_PACKAGES += android.hardware.vibrator@1.1-service.tulip
+else
 PRODUCT_PACKAGES += \
     android.hardware.vibrator@1.1-service.ff
+endif
 
 # Android's canonical vendor import, with permissions for Tulip's PM660L.
 ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)

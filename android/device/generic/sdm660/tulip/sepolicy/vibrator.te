@@ -1,0 +1,2 @@
+# EVIOCGNAME distinguishes spmi_haptics from external rumble devices.
+allowxperm hal_vibrator_default input_device:chr_file ioctl 0x4506;

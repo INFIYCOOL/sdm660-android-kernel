@@ -1,0 +1,6 @@
+service vendor.vibrator-hal-1-1 /vendor/bin/hw/android.hardware.vibrator@1.1-service.tulip
+    class hal
+    user system
+    group input
+    interface android.hardware.vibrator@1.1::IVibrator default
+    interface android.hardware.vibrator@1.0::IVibrator default

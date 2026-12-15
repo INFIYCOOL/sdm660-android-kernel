@@ -56,3 +56,8 @@ ir=android/device/generic/sdm660/tulip/ir
     -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=write,--wrap=nanosleep -o "$work/ir"
 timeout 5 "$work/ir"
 echo "PASS IR carrier limits, LIRC timing, partial writes and device errors"
+vibrator=android/device/generic/sdm660/tulip/vibrator
+"${CXX:-c++}" -std=c++17 "${flags[@]}" -I"$vibrator" tests/tulip-vibrator.cpp "$vibrator/rumble.cpp" \
+    -Wl,--wrap=opendir,--wrap=readdir,--wrap=dirfd,--wrap=closedir,--wrap=openat,--wrap=close,--wrap=ioctl,--wrap=write \
+    -o "$work/vibrator"
+timeout 5 "$work/vibrator"

@@ -1,6 +1,6 @@
 # Vibrator HAL scans input devices to find the haptics device
 # it then calls ioctls on it.
-init_daemon_domain(hal_vibrator_default);
+# Android 16 vendor/hal_vibrator_default.te already defines the init transition.
 
 allow hal_vibrator_default input_device:chr_file { ioctl open read write };
 # EVIOCGBIT + EV_FF

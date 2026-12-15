@@ -5,5 +5,6 @@
 /sys/class/leds/white:status                                u:object_r:sysfs_lights:s0
 /dev/lirc0                                                  u:object_r:vendor_tulip_ir_device:s0
 /vendor/bin/hw/android\.hardware\.ir-service\.tulip          u:object_r:hal_ir_default_exec:s0
+/vendor/bin/hw/android\.hardware\.vibrator@1\.1-service\.tulip u:object_r:hal_vibrator_default_exec:s0
 /sys/devices/platform/soc@0/800f000\.spmi/spmi-0/0-03/800f000\.spmi:pmic@3:leds@d800/backlight(/.*)? u:object_r:sysfs_lights:s0
 /sys/devices/platform/soc@0/800f000\.spmi/spmi-0/0-03/800f000\.spmi:pmic@3:pwm/leds/white:status(/.*)? u:object_r:sysfs_lights:s0

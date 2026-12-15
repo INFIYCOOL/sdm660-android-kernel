@@ -1,0 +1,14 @@
+cc_binary {
+    name: "android.hardware.vibrator@1.1-service.tulip",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["service.cpp", "rumble.cpp"],
+    shared_libs: [
+        "android.hardware.vibrator@1.0",
+        "android.hardware.vibrator@1.1",
+        "libhidlbase",
+        "libutils",
+    ],
+    init_rc: ["vibrator.tulip.rc"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}
