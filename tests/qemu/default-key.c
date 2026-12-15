@@ -125,3 +125,27 @@ done:
 		close(fd);
 	return ok;
 }
+
+#ifdef TULIP_DEFAULT_KEY_INIT
+#include <sys/mount.h>
+#include <sys/reboot.h>
+
+int main(void)
+{
+	if (getpid() != 1)
+		return 1;
+	mkdir("/dev", 0755);
+	mkdir("/tmp", 0700);
+	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL))
+		return 1;
+	int fd = open("/dev/console", O_RDWR);
+	if (fd < 0)
+		return 1;
+	dup2(fd, 1);
+	dup2(fd, 2);
+	bool ok = !mount("tmpfs", "/tmp", "tmpfs", 0, NULL) && test_default_key();
+	dprintf(1, "DEFAULT-KEY: %s\n", ok ? "PASS" : "FAIL");
+	reboot(RB_POWER_OFF);
+	return 1;
+}
+#endif
