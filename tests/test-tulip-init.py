@@ -36,19 +36,22 @@ def data_actions(properties):
 
 
 class TulipInit(unittest.TestCase):
-    def test_retrofit_mount_phases(self):
-        rows = [line.split() for line in (DEVICE / 'fstab.retrofit-f2fs').read_text().splitlines()
-                if line and not line.startswith('#')]
+    def test_product_mount_phases(self):
         mounts = [(header, cmd) for header, cmd in sections() if cmd[0] == 'mount_all']
         self.assertCountEqual(mounts, [
             (['on', 'fs'], ['mount_all', '/vendor/etc/fstab.tulip', '--early']),
             (['on', 'late-fs'], ['mount_all', '/vendor/etc/fstab.tulip', '--late']),
         ])
-        for (_, event), (_, _, mode) in mounts:
-            eligible = [path for _, path, _, _, flags in rows
-                        if 'first_stage_mount' not in flags and 'voldmanaged=' not in flags
-                        and ('latemount' in flags.split(',')) == (mode == '--late')]
-            self.assertEqual(eligible, ['/cache'] if event == 'fs' else ['/data'])
+        # Only --late reports the encryption result to Android's queue_fs_event.
+        for layout, early in [('fstab.ramdisk', []), ('fstab.retrofit-f2fs', ['/cache'])]:
+            rows = [line.split() for line in (DEVICE / layout).read_text().splitlines()
+                    if line and not line.startswith('#')]
+            for (_, event), (_, _, mode) in mounts:
+                with self.subTest(layout=layout, phase=event):
+                    eligible = [path for _, path, _, _, flags in rows
+                                if 'first_stage_mount' not in flags and 'voldmanaged=' not in flags
+                                and ('latemount' in flags.split(',')) == (mode == '--late')]
+                    self.assertEqual(eligible, early if event == 'fs' else ['/data'])
 
     def test_vendor_data_requires_mounted_fbe(self):
         # fs_mgr sets ro.fstype.data after mounting userdata and ro.crypto.type
