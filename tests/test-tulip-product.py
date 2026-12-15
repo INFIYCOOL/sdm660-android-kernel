@@ -3,6 +3,7 @@ from pathlib import Path
 from fnmatch import fnmatchcase
 import hashlib
 import io
+import re
 import runpy
 import subprocess
 import unittest
@@ -26,6 +27,84 @@ all:
 
 
 class Product(unittest.TestCase):
+    def test_product_hal_providers(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/$(if $(filter whyred,$(TARGET_PRODUCT)),whyred,tulip)
+include $(LOCAL_PATH)/device.mk
+include $(LOCAL_PATH)/BoardConfig.mk
+LOCAL_PATH := device/generic/sdm660/shared
+include $(LOCAL_PATH)/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES)'
+\t@echo '$(PRODUCT_PROPERTY_OVERRIDES)'
+\t@echo '$(DEVICE_MANIFEST_FILE)'
+'''
+        drm = 'android.hardware.composer.hwc3-service.drm'
+        legacy = ['hwcomposer.drm', 'android.hardware.graphics.composer@2.3-impl',
+                  'android.hardware.graphics.composer@2.3-service']
+        for product in ('tulip', 'tulip_demo', 'whyred'):
+            with self.subTest(product=product):
+                output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
+                                        input=src, cwd=ANDROID, text=True, capture_output=True,
+                                        check=True).stdout.splitlines()
+                packages, properties, manifests = [line.split() for line in output]
+                self.assertCountEqual([p for p in packages if 'composer' in p],
+                                      legacy if product == 'whyred' else [drm])
+                self.assertEqual([p for p in properties if p.startswith('ro.hardware.hwcomposer=')],
+                                 ['ro.hardware.hwcomposer=drm'] if product == 'whyred' else [])
+                self.assertIn('ro.hardware.gralloc=minigbm_msm', properties)
+                for module in ('gralloc.minigbm_msm', 'android.hardware.graphics.allocator@4.0-service.minigbm_msm',
+                               'android.hardware.graphics.mapper@4.0-impl.minigbm_msm'):
+                    self.assertEqual(packages.count(module), 1)
+                hals = [hal for path in manifests for hal in ET.parse(ANDROID / path).findall('hal')]
+                composers = [hal for hal in hals if hal.findtext('name') in (
+                    'android.hardware.graphics.composer', 'android.hardware.graphics.composer3')]
+                motors = [hal for hal in hals if hal.findtext('name') == 'android.hardware.vibrator']
+                motor_packages = [p for p in packages if p.startswith('android.hardware.vibrator')]
+                if product == 'whyred':
+                    self.assertEqual(motor_packages, ['android.hardware.vibrator@1.1-service.ff'])
+                    motor, = motors
+                    self.assertEqual((motor.get('format'), motor.findtext('version')), ('hidl', '1.1'))
+                    composer, = composers
+                    self.assertEqual(composer.get('format'), 'hidl')
+                    self.assertEqual(composer.findtext('name'), 'android.hardware.graphics.composer')
+                    self.assertEqual(composer.findtext('transport'), 'hwbinder')
+                    self.assertEqual(composer.findtext('version'), '2.3')
+                    self.assertEqual(composer.findtext('interface/name'), 'IComposer')
+                    self.assertEqual(composer.findtext('interface/instance'), 'default')
+                else:
+                    # Both services install their own VINTF fragments.
+                    self.assertEqual(composers, [])
+                    self.assertEqual(motors, [])
+                    self.assertEqual(motor_packages, ['android.hardware.vibrator-service.tulip'])
+
+        contexts = (ANDROID / DEVICE / 'sepolicy/file_contexts').read_text().splitlines()
+        path = '/vendor/bin/hw/' + drm
+        matches = [line.split() for line in contexts if line and not line.startswith('#')
+                   and re.fullmatch(line.split()[0], path)]
+        self.assertEqual(matches, [[path.replace('.', r'\.'), 'u:object_r:hal_graphics_composer_default_exec:s0']])
+
+    def test_vibrator_registration(self):
+        directory = ANDROID / DEVICE / 'vibrator'
+        module = (directory / 'Android.bp').read_text()
+        binary, = re.findall(r'\bname: "([^"]+)"', module)
+        fragment, = re.findall(r'vintf_fragments: \["([^"]+)"\]', module)
+        rc, = re.findall(r'init_rc: \["([^"]+)"\]', module)
+        hal, = ET.parse(directory / fragment).findall('hal')
+        self.assertEqual(hal.get('format'), 'aidl')
+        self.assertEqual(hal.findtext('name'), 'android.hardware.vibrator')
+        self.assertEqual(hal.findtext('fqname'), 'IVibrator/default')
+        self.assertEqual(hal.findtext('version'), '2')
+        self.assertIn('"android.hardware.vibrator-V2-ndk"', module)
+        self.assertEqual(binary, 'android.hardware.vibrator-service.tulip')
+        service = (directory / rc).read_text().splitlines()
+        path = '/vendor/bin/hw/' + binary
+        self.assertEqual(service[0].split()[2], path)
+        self.assertIn('interface aidl android.hardware.vibrator.IVibrator/default',
+                      [line.strip() for line in service])
+        contexts = (ANDROID / DEVICE / 'sepolicy/file_contexts').read_text().splitlines()
+        self.assertEqual([line.split()[-1] for line in contexts if line.startswith('/') and
+                          re.fullmatch(line.split()[0], path)], ['u:object_r:hal_vibrator_default_exec:s0'])
+
     def test_signed_regulatory_database(self):
         _, paths = self.config()
         for name, digest in (

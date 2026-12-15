@@ -49,17 +49,22 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.hardware.gralloc=minigbm_msm \
-    ro.hardware.hwcomposer=drm \
     debug.sf.no_hw_vsync=1 \
     ro.opengles.version=196609
 
 #
 # Hardware Composer HAL
 #
+ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+# Android 16 drm_hwcomposer ships its own AIDL service, RC and VINTF fragment.
+PRODUCT_PACKAGES += android.hardware.composer.hwc3-service.drm
+else
+PRODUCT_PROPERTY_OVERRIDES += ro.hardware.hwcomposer=drm
 PRODUCT_PACKAGES += \
     hwcomposer.drm \
     android.hardware.graphics.composer@2.3-impl \
     android.hardware.graphics.composer@2.3-service
+endif
 
 #
 # Gralloc HAL
@@ -203,7 +208,7 @@ PRODUCT_PACKAGES += \
 
 # Haptics
 ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
-PRODUCT_PACKAGES += android.hardware.vibrator@1.1-service.tulip
+PRODUCT_PACKAGES += android.hardware.vibrator-service.tulip
 else
 PRODUCT_PACKAGES += \
     android.hardware.vibrator@1.1-service.ff

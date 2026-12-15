@@ -70,6 +70,9 @@ BOARD_SEPOLICY_DIRS += \
     system/bt/vendor_libs/linux/sepolicy
 
 DEVICE_MANIFEST_FILE := device/generic/sdm660/shared/manifest.xml
+ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+DEVICE_MANIFEST_FILE += device/generic/sdm660/shared/manifest_legacy.xml
+endif
 DEVICE_MATRIX_FILE := device/generic/sdm660/shared/compatibility_matrix.xml
 
 # Enable dex pre-opt to speed up initial boot

@@ -1,46 +1,75 @@
 #include "rumble.h"
 
-#include <android/hardware/vibrator/1.1/IVibrator.h>
-#include <hidl/HidlTransportSupport.h>
-#include <mutex>
+#include <aidl/android/hardware/vibrator/BnVibrator.h>
+#include <android/binder_manager.h>
+#include <android/binder_process.h>
+#include <cerrno>
+#include <string>
 
-using android::hardware::Return;
-using android::hardware::Void;
-using android::hardware::vibrator::V1_0::Effect;
-using android::hardware::vibrator::V1_0::EffectStrength;
-using android::hardware::vibrator::V1_0::Status;
-using android::hardware::vibrator::V1_1::Effect_1_1;
-using android::hardware::vibrator::V1_1::IVibrator;
+using namespace aidl::android::hardware::vibrator;
+using ndk::ScopedAStatus;
+using Callback = std::shared_ptr<IVibratorCallback>;
 
-class TulipVibrator final : public IVibrator {
-    std::mutex lock;
+class TulipVibrator final : public BnVibrator {
     tulip::Rumble motor;
 
-    Return<Status> on(uint32_t milliseconds) override {
-        if (!milliseconds || milliseconds > 0x7fff) return Status::BAD_VALUE;
-        std::lock_guard<std::mutex> guard(lock);
-        return motor.start(milliseconds) ? Status::OK : Status::UNKNOWN_ERROR;
+    static ScopedAStatus unsupported() {
+        return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     }
-    Return<Status> off() override {
-        std::lock_guard<std::mutex> guard(lock);
-        return motor.stop() ? Status::OK : Status::UNKNOWN_ERROR;
+    ScopedAStatus getCapabilities(int32_t* caps) override {
+        *caps = 0;
+        return ScopedAStatus::ok();
     }
-    Return<bool> supportsAmplitudeControl() override { return false; }
-    Return<Status> setAmplitude(uint8_t) override { return Status::UNSUPPORTED_OPERATION; }
-    Return<void> perform(Effect, EffectStrength, perform_cb reply) override {
-        reply(Status::UNSUPPORTED_OPERATION, 0);
-        return Void();
+    ScopedAStatus on(int32_t milliseconds, const Callback& callback) override {
+        if (callback) return unsupported();
+        if (milliseconds <= 0 || milliseconds > 0x7fff)
+            return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        return motor.start(milliseconds) ? ScopedAStatus::ok() : ScopedAStatus::fromServiceSpecificError(EIO);
     }
-    Return<void> perform_1_1(Effect_1_1, EffectStrength, perform_1_1_cb reply) override {
-        reply(Status::UNSUPPORTED_OPERATION, 0);
-        return Void();
+    ScopedAStatus off() override {
+        return motor.stop() ? ScopedAStatus::ok() : ScopedAStatus::fromServiceSpecificError(EIO);
+    }
+    ScopedAStatus getSupportedEffects(std::vector<Effect>* effects) override {
+        effects->clear();
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus perform(Effect, EffectStrength, const Callback&, int32_t*) override {
+        return unsupported();
+    }
+    ScopedAStatus setAmplitude(float) override { return unsupported(); }
+    ScopedAStatus setExternalControl(bool) override { return unsupported(); }
+    ScopedAStatus getCompositionDelayMax(int32_t*) override { return unsupported(); }
+    ScopedAStatus getCompositionSizeMax(int32_t*) override { return unsupported(); }
+    ScopedAStatus getSupportedPrimitives(std::vector<CompositePrimitive>*) override {
+        return unsupported();
+    }
+    ScopedAStatus getPrimitiveDuration(CompositePrimitive, int32_t*) override { return unsupported(); }
+    ScopedAStatus compose(const std::vector<CompositeEffect>&, const Callback&) override {
+        return unsupported();
+    }
+    ScopedAStatus getSupportedAlwaysOnEffects(std::vector<Effect>*) override { return unsupported(); }
+    ScopedAStatus alwaysOnEnable(int32_t, Effect, EffectStrength) override { return unsupported(); }
+    ScopedAStatus alwaysOnDisable(int32_t) override { return unsupported(); }
+    ScopedAStatus getResonantFrequency(float*) override { return unsupported(); }
+    ScopedAStatus getQFactor(float*) override { return unsupported(); }
+    ScopedAStatus getFrequencyResolution(float*) override { return unsupported(); }
+    ScopedAStatus getFrequencyMinimum(float*) override { return unsupported(); }
+    ScopedAStatus getBandwidthAmplitudeMap(std::vector<float>*) override { return unsupported(); }
+    ScopedAStatus getPwlePrimitiveDurationMax(int32_t*) override { return unsupported(); }
+    ScopedAStatus getPwleCompositionSizeMax(int32_t*) override { return unsupported(); }
+    ScopedAStatus getSupportedBraking(std::vector<Braking>*) override { return unsupported(); }
+    ScopedAStatus composePwle(const std::vector<PrimitivePwle>&, const Callback&) override {
+        return unsupported();
     }
 };
 
 int main() {
-    android::hardware::configureRpcThreadpool(1, true);
-    auto service = android::sp<TulipVibrator>::make();
-    if (service->registerAsService() != android::OK) return 1;
-    android::hardware::joinRpcThreadpool();
+    // Only the joining thread dispatches requests, serializing motor replacement and stop.
+    ABinderProcess_setThreadPoolMaxThreadCount(0);
+    auto service = ndk::SharedRefBase::make<TulipVibrator>();
+    const std::string instance = std::string(TulipVibrator::descriptor) + "/default";
+    if (AServiceManager_addService(service->asBinder().get(), instance.c_str()) != STATUS_OK)
+        return 1;
+    ABinderProcess_joinThreadPool();
     return 1;
 }
