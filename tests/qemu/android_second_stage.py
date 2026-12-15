@@ -192,7 +192,7 @@ def judge(lines, physical=False, require="entry"):
     metadata = data_mapper = post_data = False
 
     for line in lines:
-        if not entered and re.search(r'__mount\(source=/dev/block/by-name/metadata,target=/metadata,type=ext4\)=0:', line):
+        if not entered and not devices and re.search(r'__mount\(source=/dev/block/by-name/metadata,target=/metadata,type=ext4\)=0:', line):
             metadata = True
         if physical:
             mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
@@ -225,7 +225,7 @@ def judge(lines, physical=False, require="entry"):
             if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
                 coldboot_denied = True
         if entered:
-            data = re.search(r'__mount\(source=(/dev/block/dm-\d+),target=/data,type=ext4\)=0:', line)
+            data = re.search(r'__mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', line)
             if data and data[1] not in devices and metadata:
                 data_mapper = True
             if data_mapper and 'init: processing action (post-fs-data)' in line:

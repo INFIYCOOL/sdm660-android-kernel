@@ -44,6 +44,9 @@ bool test_fscrypt(const char *type);
 #define STRESS_SECONDS 25
 
 bool test_verity_fec(void);
+#ifdef TULIP_TEST_DEFAULT_KEY
+bool test_default_key(void);
+#endif
 #ifdef TULIP_NEUTRON
 bool test_tulip_storage(bool userdata);
 bool test_crash_snapshot(void);
@@ -407,6 +410,9 @@ int main(void)
 	check(stat("/proc/uid_procstat/set", &st) == 0, "/proc/uid_procstat/set exists");
 	check(stat("/proc/net/xt_quota", &st) == 0, "/proc/net/xt_quota exists (xt_quota2 initialised)");
 	check(test_verity_fec(), "dm-verity FEC recovers a damaged AVB-style data block");
+#ifdef TULIP_TEST_DEFAULT_KEY
+	check(test_default_key(), "dm-default-key AES-XTS vectors and direct readback");
+#endif
 #ifdef TULIP_TEST_FSCRYPT
 	check(test_fscrypt("ext4"), "fscrypt v2 emmc_optimized on ext4");
 	check(test_fscrypt("f2fs"), "fscrypt v2 emmc_optimized on f2fs");

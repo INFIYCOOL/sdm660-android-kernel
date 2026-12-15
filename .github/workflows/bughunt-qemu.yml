@@ -209,12 +209,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out-qemu/rd
-          aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_TEST_FSCRYPT -o out-qemu/rd/init tests/qemu/init.c tests/qemu/verity-fec.c tests/qemu/fscrypt.c
+          extra=()
+          if [[ "$SDK_STORAGE" == true ]]; then
+            extra=(-DTULIP_TEST_DEFAULT_KEY tests/qemu/default-key.c)
+          fi
+          aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_TEST_FSCRYPT -o out-qemu/rd/init tests/qemu/init.c tests/qemu/verity-fec.c tests/qemu/fscrypt.c "${extra[@]}"
           bash tests/qemu/make-verity-fixture.sh out-qemu/rd/verity.img
           (cd out-qemu/rd && printf '%s\n' init verity.img | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
 
       - name: Run in QEMU and judge the console log
-        run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log --fscrypt
+        run: |
+          bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log --fscrypt
+          if [[ "$SDK_STORAGE" == true ]]; then
+            grep -F 'PASS: dm-default-key AES-XTS vectors and direct readback' out-qemu/qemu-console.log
+          fi
 
       - name: Check AOSP init mounts system and vendor and switches root
         if: inputs.android_first_stage || inputs.android_second_stage

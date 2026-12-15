@@ -77,7 +77,11 @@ class ConsoleEvidence(unittest.TestCase):
         base = self.enforcing_lines()
         good = [meta, *base, data, action]
         self.assertTrue(runner['judge'](good, require='storage')[0])
+        named = data.replace('dm-8', 'mapper/userdata')
+        self.assertTrue(runner['judge']([meta, *base, named, action], require='storage')[0])
         for lines in (good[1:], good[:-1], [*base, meta, data, action], [meta, *base, action, data],
+                      [base[0], meta, *base[1:], named, action],
+                      [meta, *base, data.replace('dm-8', 'mapper/vendor'), action],
                       [meta, *base, data.replace('dm-8', 'vdc'), action],
                       [meta, *base, data.replace('dm-8', 'dm-3'), action],
                       [*good, 'avc: denied { write }']):
