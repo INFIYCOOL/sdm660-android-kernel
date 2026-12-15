@@ -4,10 +4,12 @@
 #include <linux/file.h>
 #include <linux/init.h>
 #include <linux/kthread.h>
+#include <linux/miscdevice.h>
 #include <linux/reboot.h>
 #include <linux/sched/signal.h>
 #include <linux/task_work.h>
 #include "qseecom-listener.h"
+#include "tulip-accounting.h"
 
 static struct sg_table *test_map(struct dma_buf_attachment *a, enum dma_data_direction dir)
 {
@@ -58,6 +60,54 @@ static int export_fd(struct dma_buf *buf)
 	pr_err("TULIP-BUFFER: FAIL line %d: %s\n", __LINE__, #expr); \
 	return -EINVAL; \
 } } while (0)
+
+static struct tulip_qsee_device accounting;
+static DECLARE_COMPLETION(release_start);
+static DECLARE_COMPLETION(release_ready);
+static DECLARE_COMPLETION(release_done);
+
+static int release_client(void *arg)
+{
+	complete(&release_ready);
+	wait_for_completion(&release_start);
+	tulip_resident_put(&accounting, arg);
+	kthread_complete_and_exit(&release_done, 0);
+}
+
+static int __init check_residents(void)
+{
+	struct tulip_resident *app, *peer, *other, *full, *reused;
+	struct task_struct *first, *second;
+	bool ready;
+
+	mutex_init(&accounting.lock);
+	mutex_lock(&accounting.lock);
+	app = tulip_resident_get(&accounting, 17);
+	peer = tulip_resident_get(&accounting, 17);
+	other = tulip_resident_get(&accounting, 18);
+	full = tulip_resident_get(&accounting, 19);
+	mutex_unlock(&accounting.lock);
+	CHECK(!IS_ERR(app) && app == peer && app->clients == 2);
+	CHECK(!IS_ERR(other) && other != app && PTR_ERR_OR_ZERO(full) == -EBUSY);
+	first = kthread_run(release_client, app, "tulip-client-a");
+	CHECK(!IS_ERR(first));
+	second = kthread_run(release_client, peer, "tulip-client-b");
+	ready = !IS_ERR(second) && wait_for_completion_timeout(&release_ready, 2 * HZ) &&
+		wait_for_completion_timeout(&release_ready, 2 * HZ);
+	complete_all(&release_start);
+	CHECK(wait_for_completion_timeout(&release_done, 2 * HZ));
+	CHECK(ready && wait_for_completion_timeout(&release_done, 2 * HZ));
+	CHECK(!app->clients && !app->id && other->id == 18 && other->clients == 1);
+	mutex_lock(&accounting.lock);
+	reused = tulip_resident_get(&accounting, 19);
+	mutex_unlock(&accounting.lock);
+	CHECK(reused == app && reused->id == 19 && reused->clients == 1);
+	tulip_resident_put(&accounting, reused);
+	tulip_resident_put(&accounting, other);
+	CHECK(!other->clients && !other->id && !app->clients && !app->id);
+	pr_info("TULIP-BUFFER: PASS concurrent resident release and reuse\n");
+	return 0;
+}
 
 struct waiter {
 	struct tulip_listener *listener;
@@ -337,7 +387,7 @@ static int __init check_buffers(void)
 
 static int __init run_buffer_checks(void)
 {
-	if (!check_buffers() && !check_listeners())
+	if (!check_residents() && !check_buffers() && !check_listeners())
 		pr_info("TULIP-BUFFER: OK\n");
 	drain_waiter(&tx);
 	drain_waiter(&rx);
