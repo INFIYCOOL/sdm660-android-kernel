@@ -1,0 +1,164 @@
+Subject: [PATCH] Input: qcom-pmi8998-haptics - defer register writes and stop on close
+
+Keep register access out of the ff-memless playback callback. Publish a
+single requested magnitude and apply it under the worker's play mutex.
+Initialize both synchronization objects before any probe cleanup and stop
+the motor even when close cancels a pending stop. Disconnect input before
+draining the worker and tearing down the lock.
+
+diff --git a/drivers/input/misc/qcom-pmi8998-haptics.c b/drivers/input/misc/qcom-pmi8998-haptics.c
+index 5a3427786efaa49a5605fe7e13e3f223bd0c8efb..50fa943dd7f664eb20e661ab372d12041d46c2b2 100644
+--- a/drivers/input/misc/qcom-pmi8998-haptics.c
++++ b/drivers/input/misc/qcom-pmi8998-haptics.c
+@@ -152,5 +152,5 @@ enum hap_play_control {
+  * @work: Work struct to play effects.
+  * @base: Base address of the regmap.
+- * @active: Atomic value used to track if haptics are currently playing.
++ * @magnitude: Requested rumble strength, zero requests a stop.
+  * @play_irq: Fired to load the next wave pattern.
+  * @sc_irq: Short circuit irq.
+@@ -160,5 +160,4 @@ enum hap_play_control {
+  * @wave_shape: The shape of the waves to use (sine or square).
+  * @play_mode: The play mode to use (direct, buffer, pwm, audio).
+- * @magnitude: The strength we should be playing at.
+  * @vmax: Max voltage to use when playing.
+  * @current_limit: The current limit for this hardware (400mA or 800mA).
+@@ -175,5 +174,5 @@ struct spmi_haptics {
+ 	u32 base;
+
+-	atomic_t active;
++	atomic_t magnitude;
+
+ 	int play_irq;
+@@ -185,5 +184,4 @@ struct spmi_haptics {
+ 	u8 wave_shape;
+ 	u8 play_mode;
+-	int magnitude;
+ 	u32 vmax;
+ 	u32 current_limit;
+@@ -630,7 +628,8 @@ static int spmi_haptics_init(struct spmi_haptics *haptics)
+  * spmi_haptics_enable - handler to start/stop vibration
+  * @haptics: pointer to haptics struct
++ * @magnitude: rumble strength requested by the input callback
+  * Returns: 0 on success, < 0 on failure
+  */
+-static int spmi_haptics_enable(struct spmi_haptics *haptics)
++static int spmi_haptics_enable(struct spmi_haptics *haptics, int magnitude)
+ {
+ 	int ret;
+@@ -642,4 +641,10 @@ static int spmi_haptics_enable(struct spmi_haptics *haptics)
+ 		goto out;
+ 	}
++	haptics->vmax = ((HAP_VMAX_MAX_MV - HAP_VMAX_MIN_MV) * magnitude) / 100 +
++			HAP_VMAX_MIN_MV;
++	ret = spmi_haptics_write_vmax(haptics);
++	if (ret < 0)
++		goto out;
++
+ 	ret = spmi_haptics_set_auto_res(haptics, false);
+ 	if (ret < 0) {
+@@ -707,13 +712,13 @@ static void spmi_haptics_work(struct work_struct *work)
+
+ 	int ret;
+-	bool enable;
++	int magnitude = atomic_read(&haptics->magnitude);
+
+-	enable = atomic_read(&haptics->active);
+-	dev_dbg(haptics->dev, "%s: state: %d\n", __func__, enable);
+-
+-	if (enable)
+-		ret = spmi_haptics_enable(haptics);
+-	else
++	if (magnitude) {
++		ret = spmi_haptics_enable(haptics, magnitude);
++		if (ret < 0)
++			spmi_haptics_disable(haptics);
++	} else {
+ 		ret = spmi_haptics_disable(haptics);
++	}
+ 	if (ret < 0)
+ 		dev_err(haptics->dev, "Error setting haptics, ret=%d", ret);
+@@ -730,9 +735,8 @@ static void spmi_haptics_close(struct input_dev *dev)
+ 	struct spmi_haptics *haptics = input_get_drvdata(dev);
+
++	/* Cancelling a queued stop does not stop a running motor. */
++	atomic_set(&haptics->magnitude, 0);
+ 	cancel_work_sync(&haptics->work);
+-	if (atomic_read(&haptics->active)) {
+-		atomic_set(&haptics->active, 0);
+-		schedule_work(&haptics->work);
+-	}
++	spmi_haptics_disable(haptics);
+ }
+
+@@ -747,28 +751,10 @@ static int spmi_haptics_play_effect(struct input_dev *dev, void *data,
+ {
+ 	struct spmi_haptics *haptics = input_get_drvdata(dev);
++	int magnitude = effect->u.rumble.strong_magnitude >> 8;
+
+-	dev_dbg(haptics->dev, "%s: Rumbling with strong: %d and weak: %d", __func__,
+-		effect->u.rumble.strong_magnitude, effect->u.rumble.weak_magnitude);
+-
+-	haptics->magnitude = effect->u.rumble.strong_magnitude >> 8;
+-	if (!haptics->magnitude)
+-		haptics->magnitude = effect->u.rumble.weak_magnitude >> 10;
+-
+-	if (!haptics->magnitude) {
+-		atomic_set(&haptics->active, 0);
+-		goto end;
+-	}
+-
+-	atomic_set(&haptics->active, 1);
+-
+-	haptics->vmax = ((HAP_VMAX_MAX_MV - HAP_VMAX_MIN_MV) * haptics->magnitude) / 100 +
+-					HAP_VMAX_MIN_MV;
+-
+-	dev_dbg(haptics->dev, "%s: magnitude: %d, vmax: %d", __func__,
+-		haptics->magnitude, haptics->vmax);
+-
+-	spmi_haptics_write_vmax(haptics);
+-
+-end:
++	/* ff-memless calls us with the input event lock held. */
++	if (!magnitude)
++		magnitude = effect->u.rumble.weak_magnitude >> 10;
++	atomic_set(&haptics->magnitude, magnitude);
+ 	schedule_work(&haptics->work);
+
+@@ -796,4 +782,6 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+
+ 	haptics->dev = &pdev->dev;
++	mutex_init(&haptics->play_lock);
++	INIT_WORK(&haptics->work, spmi_haptics_work);
+
+ 	ret = of_property_read_u32(node, "reg", &haptics->base);
+@@ -801,5 +789,5 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+ 		dev_err(haptics->dev, "Couldn't find reg in node = %s ret = %d\n",
+ 			node->full_name, ret);
+-		return ret;
++		goto register_fail;
+ 	}
+
+@@ -889,8 +877,9 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+
+ 	input_dev = devm_input_allocate_device(&pdev->dev);
+-	if (!input_dev)
+-		return -ENOMEM;
++	if (!input_dev) {
++		ret = -ENOMEM;
++		goto register_fail;
++	}
+
+-	INIT_WORK(&haptics->work, spmi_haptics_work);
+ 	haptics->haptics_input_dev = input_dev;
+
+@@ -941,7 +930,8 @@ static void spmi_haptics_remove(struct platform_device *pdev)
+ 	struct spmi_haptics *haptics = dev_get_drvdata(&pdev->dev);
+
++	input_unregister_device(haptics->haptics_input_dev);
+ 	cancel_work_sync(&haptics->work);
++	spmi_haptics_disable(haptics);
+ 	mutex_destroy(&haptics->play_lock);
+-	input_unregister_device(haptics->haptics_input_dev);
+ }
+
