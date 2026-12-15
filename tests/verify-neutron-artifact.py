@@ -13,6 +13,20 @@ PANELS = {'tulip': 'tulip', 'tulip-shenchao': 'tulip-shenchao',
 CONFIG = 'sdm660_android_defconfig.built'
 
 
+def verify_tulip_buttons(dtb):
+    nodes = boot['tree_props'](dtb.read_bytes())
+    pon = '/soc@0/spmi@800f000/pmic@0/pon@800/'
+    # Android 16 Generic.kl maps Linux 114, 115 and 116 to the phone keys.
+    for path, code in [(pon + 'pwrkey', 116), (pon + 'resin', 114), ('/gpio-keys/key-volup', 115)]:
+        node = nodes.get(path, {})
+        if boot['cells'](node.get('linux,code', b'')) != [code]:
+            raise ValueError(f'{dtb.name}: expected key {code} at {path}')
+        while path:
+            if nodes[path].get('status', b'okay\0') not in (b'okay\0', b'ok\0'):
+                raise ValueError(f'{dtb.name}: disabled input path {path}')
+            path = path.rsplit('/', 1)[0]
+
+
 def verify(root):
     files = {'Image.gz', 'Image.gz-dtb-tulip', 'modules.tar', CONFIG}
     files.update(f'sdm636-xiaomi-{p}.dtb' for p in PANELS)
@@ -29,6 +43,7 @@ def verify(root):
         raise ValueError(f'unverified assets {sorted(files)}')
     config = (root / CONFIG).read_text().splitlines()
     for line in ('CONFIG_CC_IS_CLANG=y', 'CONFIG_SECURITY_SELINUX=y', 'CONFIG_DM_CRYPT=y',
+                 'CONFIG_INPUT_EVDEV=y', 'CONFIG_KEYBOARD_GPIO=y', 'CONFIG_INPUT_PM8941_PWRKEY=y',
                  '# CONFIG_TULIP_QSEECOM is not set'):
         if line not in config:
             raise ValueError(f'expected {line}')
@@ -38,6 +53,8 @@ def verify(root):
     image = root / 'Image.gz'
     for panel, target in PANELS.items():
         dtb = root / f'sdm636-xiaomi-{panel}.dtb'
+        if panel.startswith('tulip'):
+            verify_tulip_buttons(dtb)
         board = [0x40008, 0] if panel.startswith('tulip') else [0x30008, 0, 0x10008, 0]
         props = boot['root_props'](dtb.read_bytes())
         for key, expected in [('qcom,board-id', board), ('qcom,msm-id', [0x159, 0])]:

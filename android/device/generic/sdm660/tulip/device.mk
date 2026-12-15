@@ -18,8 +18,10 @@ PRODUCT_COPY_FILES := \
     device/generic/sdm660/tulip/init.modules.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.modules.rc \
     device/generic/sdm660/tulip/audio.tulip.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio.tulip.xml \
     device/generic/sdm660/tulip/init.tulip.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.tulip.rc \
-    device/generic/sdm660/shared/init.sdm660.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.tulip.usb.rc \
-    device/generic/sdm660/shared/key_layout.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/tulip.kl
+    device/generic/sdm660/shared/init.sdm660.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.tulip.usb.rc
+
+# pm8941_pwrkey, pm8941_resin and gpio-keys use Android's Generic.kl.
+# The old shared PC keyboard layout contains obsolete WAKE_DROPPED flags.
 
 # Build generic Audio HAL
 PRODUCT_PACKAGES := audio.primary.tulip
