@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     ]))
     for cc in ('gcc', 'clang'):
         exe = path/cc
-        for test in ('test-qseecom-image.c', 'fixture.c'):
+        for test in ('test-qseecom-image.c', 'test-cmnlib.c', 'fixture.c'):
             sp.run([cc, '-O1', '-std=gnu11', '-Wall', '-Werror', '-fsanitize=undefined',
                     '-fno-sanitize-recover=all', '-I'+tmp, '-I'+str(src), test, '-o', exe], check=True)
             sp.run([exe], check=True)

@@ -128,4 +128,5 @@ int main(void)
 	mdt[EI_DATA] = ELFDATA2MSB;
 	assert(tulip_image_layout_read(&plan, mdt, len) == -ENOEXEC);
 	puts("PASS cold-load image class, segment, rollback and bounds fixture");
+	return 0;
 }

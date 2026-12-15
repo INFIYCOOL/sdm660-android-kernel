@@ -34,7 +34,7 @@ For a second comparison, nine files from the [sundrams-playground reference](htt
 
 ## Legacy QSEECom compatibility work
 
-The [request helpers](../compat/tulip/qseecom-abi.h) are exercised in tests only. [The ABI test](../tests/tulip-qseecom-abi.c) checks ten ioctl encodings and selected field offsets against the [pinned Xiaomi 4.19 header](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/include/uapi/linux/qseecom.h). Run `bash tests/test-tulip-qseecom.sh --arm` with the two ARM cross compilers and qemu-user. The script verifies the header digest and accepts a local copy through `QSEECOM_UAPI`.
+The [default-off driver](../compat/tulip/tulip-qseecom.c) uses the [request helpers](../compat/tulip/qseecom-abi.h) for resident Keymaster clients. [The ABI test](../tests/tulip-qseecom-abi.c) checks ioctl encodings and selected field offsets against the [pinned Xiaomi 4.19 header](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/include/uapi/linux/qseecom.h). Run `bash tests/test-tulip-qseecom.sh --arm` with the two ARM cross compilers and qemu-user. The script verifies the header digest and accepts a local copy through `QSEECOM_UAPI`.
 
 * Translate 32-bit and 64-bit shared memory and listener registrations. Bound command offsets by the registered window and check the window against the supplied buffer size. The guest also checks a mapped system DMA heap allocation.
 * Keep the app name intact on query and load. Treat app ID as output. Enforce a bounded name and a combined image that includes its MDT. The [4.19 loader](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L2794-L2819) selects the common library by the trusted app's ELF class. A 64-bit client can request a 32-bit app.
@@ -44,7 +44,7 @@ The [request helpers](../compat/tulip/qseecom-abi.h) are exercised in tests only
 
 The [mainline SCM lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/firmware/qcom/qcom_scm.c#L2211-L2252) returns zero for a successful lookup. The [Xiaomi ioctl](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/misc/qseecom.c#L5996-L6093) signals a resident app with `-EEXIST` after copying its ID and ELF class to userspace.
 
-Use `tulip_qsee_query_result()` on a validated local query. A missing app (`-ENOENT` or success with ID zero) returns zero without changing the result fields. Only a successful nonzero lookup can produce `-EEXIST`. Use the class from the registered app or zero if unknown. Never infer it from the caller. The driver still needs to acquire the app reference, copy the reply and undo the reference if the copy fails.
+The driver uses `tulip_qsee_query_result()` on a validated local query. A missing app (`-ENOENT` or success with ID zero) returns zero without changing the result fields. Only a successful nonzero lookup can produce `-EEXIST`. The resident ELF class remains unknown. The driver reserves a shared local reference by SCM ID under the device lock and rolls it back on failed copyout. Each client retains its own lookup name for revalidation. Closing the last client clears the slot and leaves the secure app resident.
 
 ## Kernel buffer and listener work
 

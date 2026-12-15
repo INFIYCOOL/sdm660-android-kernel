@@ -1,0 +1,29 @@
+diff --git a/compat/tulip/tulip-qseecom.c b/compat/tulip/tulip-qseecom.c
+--- a/compat/tulip/tulip-qseecom.c
++++ b/compat/tulip/tulip-qseecom.c
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /* Xiaomi Tulip legacy Android QSEECom ABI. Only fixed, typed SCM calls. */
++#include "qseecom-cmnlib.h"
+ #include <linux/capability.h>
+ #include <linux/compat.h>
+@@ -188,4 +189,4 @@
+  * hold the SCM device lock while waiting for an exporter or its fences.
+  */
+-static int tulip_stage_image(const struct tulip_qsee_load *load)
++static int tulip_stage_image(struct device *dev, const struct tulip_qsee_load *load)
+ {
+@@ -232,4 +233,6 @@
+ 					  app.image_len, app.elf_class, &library);
++	if (!ret)
++		ret = tulip_stage_library(dev, library, app.elf_class);
+ 	/* No authenticated library or application transport yet. */
+ 	kvfree_sensitive(image, app.image_len);
+ 	return ret ?: -EOPNOTSUPP;
+@@ -275,5 +278,5 @@
+ 	 */
+ 	if (!ret && cmd == TULIP_QSEE_LOAD)
+-		return tulip_stage_image(&load);
++		return tulip_stage_image(ctx->dev->scm, &load);
+ 	if (!record)
+ 		return ret;

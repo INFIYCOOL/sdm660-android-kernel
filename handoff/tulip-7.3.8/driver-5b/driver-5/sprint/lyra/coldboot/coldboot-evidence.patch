@@ -1,0 +1,93 @@
+diff --git a/tests/qemu/android_second_stage.py b/tests/qemu/android_second_stage.py
+index 802e573..9d931b7 100644
+--- a/tests/qemu/android_second_stage.py
++++ b/tests/qemu/android_second_stage.py
+@@ -167,6 +167,16 @@ def property_observed(line, key, value):
+     ))
+ 
+ 
++def coldboot_acknowledged(line):
++    # Require a complete init message. A quoted or truncated wait is insufficient.
++    return re.fullmatch(
++        r"(?:<\d+>)?\s*(?:\[\s*\d+\.\d+\]\s*)?(?:\[\s*T\s*\d+\]\s*)?init: (?:"
++        r"processing action \(ro\.cold_boot_done=true\)(?: from \([^()]+\))?"
++        r"|Wait for property 'ro\.cold_boot_done=true' took \d+(?:\.\d+)?ms"
++        r'|start_waiting_for_property\("ro\.cold_boot_done", "true"\): already set)',
++        line.strip()) is not None
++
++
+ def judge(lines, physical=False, require="entry"):
+     """Report independent observations, then require the requested boot milestone."""
+     devices, mounted = {}, set()
+@@ -175,7 +185,7 @@ def judge(lines, physical=False, require="entry"):
+     diagnostic = fatal = None
+     first_denial = None
+     enforcing = None
+-    coldboot_denied = coldboot_done = False
++    coldboot_denied = coldboot_done = coldboot_wait = False
+     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
+     first_avc = None
+ 
+@@ -208,11 +218,12 @@ def judge(lines, physical=False, require="entry"):
+         if "SELinux permission check failed" in line or (denied and "tclass=property_service" in line):
+             if not first_denial:
+                 first_denial = line.strip()
+-            if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done\b)", line):
++            if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
+                 coldboot_denied = True
+         if entered:
+             # A start request or a wait action is not positive evidence of readiness.
+-            coldboot_done |= property_observed(line, "ro.cold_boot_done", "true")
++            coldboot_wait |= "init: processing action (wait_for_coldboot_done)" in line
++            coldboot_done |= coldboot_acknowledged(line)
+             service_ready |= property_observed(line, "servicemanager.ready", "true")
+             completed |= property_observed(line, "sys.boot_completed", "1")
+             if re.search(r"\binit: .*\bservice 'zygote' has pid \d+\b", line, re.I):
+@@ -237,6 +248,8 @@ def judge(lines, physical=False, require="entry"):
+         "SELINUX_POLICY_LOADED_AND_ENFORCING": policy,
+         "NO_UNHANDLED_PROPERTY_DENIALS": entered and not first_denial,
+         "NO_AVC_DENIALS": entered and not first_avc,
++        "COLDBOOT_SET_DENIED": coldboot_denied,
++        "COLDBOOT_WAIT_ACTION": coldboot_wait,
+         "COLDBOOT_ACKNOWLEDGED": coldboot_done,
+         "SERVICE_MANAGER_READY": service_ready,
+         "ZYGOTE_STARTED": zygote,
+diff --git a/tests/qemu/test_android_second_stage.py b/tests/qemu/test_android_second_stage.py
+index aa78ce9..78cbdd3 100644
+--- a/tests/qemu/test_android_second_stage.py
++++ b/tests/qemu/test_android_second_stage.py
+@@ -91,6 +91,34 @@ class ConsoleEvidence(unittest.TestCase):
+             self.assertFalse(passed, detail)
+             self.assertIn("SECOND_STAGE_ENTERED=1", detail)
+ 
++    def test_coldboot_denial_after_gsid_and_later_wait(self):
++        lines = [*self.enforcing_lines()[:-1],
++                 "init: Unable to set property 'ro.gsid.image_running' SELinux permission check failed",
++                 "audit: avc: denied { set } for property=ro.cold_boot_done "
++                 "scontext=u:r:ueventd:s0 tcontext=u:object_r:cold_boot_done_prop:s0 "
++                 "tclass=property_service permissive=0",
++                 "ueventd: Coldboot took 38.71 seconds",
++                 "init: processing action (wait_for_coldboot_done) from (<Builtin Action>:0)"]
++        passed, detail = runner["judge"](lines, require="enforcing")
++        self.assertFalse(passed)
++        for marker in ("COLDBOOT_SET_DENIED=1", "COLDBOOT_WAIT_ACTION=1", "COLDBOOT_ACKNOWLEDGED=0"):
++            self.assertIn(marker, detail)
++        self.assertFalse(runner["judge"]([*lines, self.enforcing_lines()[-1]], require="enforcing")[0])
++
++    def test_coldboot_requires_complete_init_acknowledgement(self):
++        lines = self.enforcing_lines()[:-1]
++        for record in ("ueventd: Coldboot took 1 seconds", "init: Wait for property 'ro.cold_boot_done=true' took ",
++                       "other: init: processing action (ro.cold_boot_done=true)",
++                       self.enforcing_lines()[-1] + " failed"):
++            self.assertFalse(runner["judge"]([*lines, record], require="enforcing")[0])
++        for record in ("[ 22.123] init: Wait for property 'ro.cold_boot_done=true' took 15ms",
++                       "<6>[ 22.123][ T1] init: processing action (ro.cold_boot_done=true) from (/init.rc:7)"):
++            self.assertTrue(runner["judge"]([*lines, record], require="enforcing")[0])
++        other = "avc: denied { set } property=ro.cold_boot_done.other tclass=property_service"
++        passed, detail = runner["judge"]([*lines, other], require="enforcing")
++        self.assertFalse(passed)
++        self.assertIn("COLDBOOT_SET_DENIED=0", detail)
++
+     def test_framework_needs_positive_evidence_after_entry(self):
+         proof = ["init: processing action (servicemanager.ready=true) from (/system/etc/init/hw/init.rc:1)",
+                  "init: ... started service 'zygote' has pid 161",

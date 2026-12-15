@@ -22,6 +22,9 @@ for file in tulip-qseecom.c qseecom-image.h; do
     cmp "compat/tulip/$file" "$experiments/cold/work/compat/tulip/$file"
 done
 cp compat/tulip/tulip-qseecom.c tulip-cold.c
+git apply --whitespace=error-all "$experiments/cold/cmnlib-after-stage.patch"
+cp compat/tulip/tulip-qseecom.c tulip-cmnlib.c
+cp "$experiments/cold/qseecom-cmnlib.h" .
 cp compat/tulip/qseecom-{image,listener}.h .
 cp "$experiments/listener/qseecom-listener-map.h" .
 # Force code generation for the worker entry points, even though the driver
@@ -39,7 +42,7 @@ CHECK_FN(tulip_map_complete);
 CHECK_FN(tulip_map_stop);
 CHECK_FN(tulip_map_deregistered);
 EOF
-objects=(drivers/misc/tulip-{cold,listener-check}.o)
+objects=(drivers/misc/tulip-{cold,cmnlib,listener-check}.o)
 for file in *.h *.c; do
     test ! -e "$misc/$file"
     cp "$file" "$misc/$file"
