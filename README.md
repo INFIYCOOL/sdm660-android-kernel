@@ -10,13 +10,13 @@ This branch ports mainline Linux **7.3.8** to Android on the Snapdragon 636 Redm
 | Redmi Note 6 Pro | `tulip` | primary target |
 | Redmi Note 5 Pro | `whyred` | second target (tianma / shenchao panel variants) |
 
-The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the 15 numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
+The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
 
 ## Tulip status
 
 [Current validation, audit findings and next checks](CURRENT_STATUS.md)
 
-A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, Android 16 SDK init entered second stage with SELinux enforcing. Android framework boot, screen output from the mainline panel driver and usable touch on the handset still require evidence. [Latest test images and build handoff](handoff/tulip-7.3.8/bf04c97/README.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
+A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, the Android 16 SDK completed encrypted user 0 setup and started Zygote with SELinux enforcing. Boot completion, hardware-backed unlock, display and touch on the handset still require evidence. [v17 testing notes](docs/RELEASE-NOTES-v17-testing.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
 
 ## Historical Linux 7.2.3 build
 

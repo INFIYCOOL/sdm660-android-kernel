@@ -38,12 +38,12 @@ The current single-file super image producer supports one backing device and one
 
 Multiple backing devices need split image packaging. The physical system and vendor image limits and the synthetic fixture sizes cannot establish target geometry.
 
-For a matching target-files archive and the [v16 prebuilt](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v16-testing), select the actual panel (`tianma` or `shenchao`) and run both checks.
+For a matching target-files archive and the [v17 prebuilt](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/download/v17-testing/tulip-7.3.8-v17-prebuilt.zip), select the actual panel (`tianma` or `shenchao`) and run both checks.
 
 ```bash
 python3 -I -B scripts/verify-tulip-retrofit-boot.py "$TARGET_FILES" "$PREBUILT" --panel "$PANEL"
 python3 -I -B scripts/check-tulip-staged-modules.py "$TARGET_FILES" "$PREBUILT" \
-  --prebuilt-sha256 cdc827ecac9d1860f043c42a2927b7a56c728260b9c15038caba45985f9890bc
+  --prebuilt-sha256 2234d04f58b1f246faa3e39ee7bd81f4f455be96831ad7809b2150ade24784a4
 ```
 
 These checks cover the packed boot image, declared image budgets, staged module bytes and Android module indexes. They do not attest the flashed partition layout, bootloader trust or live module loading.
@@ -54,7 +54,7 @@ The console report distinguishes the bootstrap, normal and snapshot phases of AP
 
 For the demo **ROM for the phone**, use the [Tulip Android product and same-image QEMU test](TULIP_DEMO_ROM.md). The SDK path below is only a control, not a ROM for Tulip.
 
-The optional `android_second_stage` input to `bughunt-qemu.yml` runs the three mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. This uses an emulator-only fstab, not a change to either handset image. SELinux is not set permissive.
+The optional `android_second_stage` input to `bughunt-qemu.yml` runs four mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. The fourth regression uses the product retrofit fstab with disposable system, system_ext, product, vendor and odm partitions and a separate writable logdump partition for metadata. The subsequent SDK control uses an emulator-only fstab and enforcing SELinux.
 
 Use the generic API 36 revision 2 ARM64 SDK archive linked above. [Google's SDK manifest](https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml) lists 810736863 bytes and SHA-1 `62ad6714df790f89c8a8ad32552ffe20bb16fe87`. Despite its name, `arm64-v8a/system.img` is a **GPT disk**, not an ext4 partition. Its `super` contains `system`, `vendor`, `system_ext`, `product`, and `system_dlkm`. The standalone `vendor.img` is a different GPT disk and is not needed. Do not nest either disk inside a synthetic partition or combine partitions from different Android releases.
 
