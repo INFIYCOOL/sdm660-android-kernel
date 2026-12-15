@@ -160,7 +160,8 @@ def sdk_boot_args(vendor_files):
     return ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
 
 
-CONSOLE_PREFIX = re.compile(r"^(?:<\d+>)?\s*(?:\[\s*\d+\.\d+\]\s*)?(?:\[\s*T\s*\d+\]\s*)?")
+CONSOLE_PREFIX = re.compile(r"^(?:<\d+>)?\s*(?:\[\s*(\d+\.\d+)\]\s*)?(?:\[\s*T\s*\d+\]\s*)?")
+SDK_SYSTEM_SHA256 = '70f9e5d0091d5d5e1c8b013d2d3e108d0229c568f13393376cd14834f8084d2e'
 VDC_COMMANDS = {
     'checkpoint prepareCheckpoint': 'PREPARE_CHECKPOINT',
     '--wait cryptfs enablefilecrypto': 'ENABLE_FILE_CRYPTO',
@@ -278,6 +279,81 @@ class SDKProgress:
         return observations, details
 
 
+class FrameworkEvidence:
+    """Keep manager and framework observations within one manager lifetime."""
+
+    checkpoint = re.compile(r'exec [1-9]\d* \(/system/bin/vdc checkpoint markBootAttempt\)')
+
+    def __init__(self, pinned_sdk):
+        self.pinned_sdk = pinned_sdk
+        self.entered = self.ambiguous = self.clock_reset = False
+        self.last_time = None
+        self.reset()
+
+    def reset(self, pid=None):
+        self.manager = pid
+        self.driver = self.acknowledged = self.roundtrip = False
+        self.pending = None
+        self.zygote = self.completed = False
+
+    def observe(self, message, timestamp):
+        if message == 'init: init second stage started!':
+            self.ambiguous |= self.entered
+            self.entered = True
+        elif message == 'init: init first stage started!' or message.startswith('Booting Linux on physical CPU '):
+            self.ambiguous = True
+        if timestamp:
+            now = float(timestamp)
+            self.clock_reset |= self.last_time is not None and now < self.last_time
+            self.last_time = now
+
+        start = SDKProgress.start.fullmatch(message)
+        exit_record = SDKProgress.exit.fullmatch(message)
+        event = start or exit_record
+        if start and start[1] == 'servicemanager':
+            self.reset(start[2])
+        elif (message.startswith(("init: Service 'servicemanager' ",
+                                  "init: starting service 'servicemanager'...",
+                                  "init: ... started service 'servicemanager' ",
+                                  'servicemanager: Failed to set servicemanager ready property',
+                                  'servicemanager: Could not become context manager'))
+              or re.match(r"init: Sending signal \d+ to service 'servicemanager' ", message)
+              or property_observed(message, 'servicemanager.ready', 'false')
+              or (event and event[2] == self.manager)):
+            self.reset()
+        elif message == 'servicemanager: Starting sm instance on /dev/binder':
+            if self.driver:  # A second banner without an intervening PID has unknown identity.
+                self.reset()
+            self.driver = self.manager is not None
+        elif self.pinned_sdk and self.driver and event:
+            # Android 16 vdc needs a non-null checkService("vold") reply and a
+            # successful synchronous IVold call. Init's exec wrapper only starts it.
+            identity = event[1], event[2]
+            if self.pending and (event[1] == self.pending[0] or event[2] == self.pending[1]):
+                if (exit_record and identity == self.pending and exit_record.group(3, 4) == ('exited with status', '0')
+                        and re.search(r' waiting took \d+\.\d+ seconds$', message)):
+                    self.roundtrip = True
+                self.pending = None
+            elif start and self.checkpoint.fullmatch(start[1]):
+                self.pending = identity
+        elif self.pending and message.startswith((f"init: Service '{self.pending[0]}' ",
+                                                  'vdc: Failed to obtain vold Binder',
+                                                  'vdc: Command: checkpoint markBootAttempt Failed:')):
+            self.pending = None
+
+        self.acknowledged |= property_observed(message, 'servicemanager.ready', 'true')
+        self.zygote |= bool(start and start[1] == 'zygote')
+        self.completed |= property_observed(message, 'sys.boot_completed', '1')
+
+    @property
+    def confirmed(self):
+        return self.pinned_sdk and self.entered and not self.ambiguous and not self.clock_reset and self.roundtrip
+
+    @property
+    def ready(self):
+        return not self.ambiguous and (self.acknowledged or self.confirmed)
+
+
 class UserdataMount:
     """Correlate Ranchu's read-only probe with the final writable ext4 mount."""
 
@@ -320,7 +396,7 @@ class UserdataMount:
             self.phase = 'complete'
 
 
-def judge(lines, physical=False, require="entry"):
+def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
     """Report independent observations, then require the requested boot milestone."""
     devices, mounted = {}, set()
     required = {"system", "vendor"} if physical else PARTITIONS
@@ -329,7 +405,8 @@ def judge(lines, physical=False, require="entry"):
     first_denial = None
     enforcing = None
     coldboot_denied = coldboot_done = coldboot_wait = False
-    policy_loaded = enforcement_lost = service_ready = zygote = completed = False
+    policy_loaded = enforcement_lost = False
+    framework = FrameworkEvidence(not physical and sdk_sha256 == SDK_SYSTEM_SHA256)
     first_avc = None
     metadata = data_mapper = post_data = direct_mount = vendor_policy = False
     userdata = UserdataMount()
@@ -373,7 +450,10 @@ def judge(lines, physical=False, require="entry"):
             if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
                 coldboot_denied = True
         if entered:
-            message = CONSOLE_PREFIX.sub('', line.strip(), count=1)
+            text = line.strip()
+            prefix = CONSOLE_PREFIX.match(text)
+            message = text[prefix.end():]
+            framework.observe(message, prefix[1])
             if not physical:
                 progress.observe(message)
             data = re.match(r'(?:init|vold): \[libfs_mgr\] __mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', message)
@@ -409,13 +489,9 @@ def judge(lines, physical=False, require="entry"):
             # A start request or a wait action is not positive evidence of readiness.
             coldboot_wait |= "init: processing action (wait_for_coldboot_done)" in line
             coldboot_done |= property_observed(message, 'ro.cold_boot_done', 'true')
-            service_ready |= property_observed(message, 'servicemanager.ready', 'true')
             binder_activity |= bool(re.fullmatch(
                 r'servicemanager: Caller\(pid=[1-9]\d*,uid=\d+,sid=u:r:\w+:s0\) Found \S+ in (?:framework|device) VINTF manifest\.', message))
             apex_activated |= property_observed(message, 'apexd.status', 'activated')
-            completed |= property_observed(message, 'sys.boot_completed', '1')
-            if re.fullmatch(r"init: \.\.\. started service 'zygote' has pid [1-9]\d*", message):
-                zygote = True
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
         if not diagnostic and (early_failure or init_failure):
@@ -457,13 +533,15 @@ def judge(lines, physical=False, require="entry"):
         "ORDERED_USER0_COMMANDS_PASSED": user0,
         "APEX_ACTIVATION_ACKNOWLEDGED": apex_activated,
         "SERVICE_MANAGER_BINDER_ACTIVITY": binder_activity,
-        "SERVICE_MANAGER_READY": service_ready,
-        "ZYGOTE_STARTED": zygote,
-        "SYS_BOOT_COMPLETED": completed,
+        "SERVICE_MANAGER_READY": framework.ready,
+        "ZYGOTE_STARTED": framework.zygote,
+        "SYS_BOOT_COMPLETED": framework.completed,
     }
     for name, observed in milestones.items():
         detail += f"\n{name}={int(observed)}"
     if not physical:
+        detail += f'\nSERVICE_MANAGER_PROPERTY_ACKNOWLEDGED={int(framework.acknowledged)}'
+        detail += f'\nSERVICE_MANAGER_ROUNDTRIP_CONFIRMED={int(framework.confirmed)}'
         observations, service_exits = progress.report()
         for name, observed in observations.items():
             detail += f'\n{name}={int(observed)}'
@@ -474,7 +552,7 @@ def judge(lines, physical=False, require="entry"):
     passed = {"entry": entry, "enforcing": clean,
               "storage": clean and data_mapper and post_data,
               "user0": clean and user0,
-              "framework": clean and not storage_failure and service_ready and zygote and completed}[require]
+              "framework": clean and not storage_failure and framework.ready and framework.zygote and framework.completed}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
@@ -513,6 +591,7 @@ def main():
         initrd = work / "ramdisk.gz"
         phone_args = extract_ramdisk(args.boot_img, initrd)
         vendor_checks = [("/etc/selinux/vendor_sepolicy.cil", "/etc/selinux/precompiled_sepolicy")]
+        sdk_sha256 = None
         if args.tulip_physical:
             boot_uuid, areas = physical_layout(args.disk_img)
             android_args = [a for a in phone_args if a.startswith("androidboot.") and not a.startswith(
@@ -523,6 +602,12 @@ def main():
                               ("/etc/init/hw/init.tulip.usb.rc",)]
         else:
             boot_uuid, areas = sdk_layout(args.disk_img)
+            digest = hashlib.sha256()
+            with args.disk_img.open('rb') as disk:
+                for chunk in iter(lambda: disk.read(MIB), b''):
+                    digest.update(chunk)
+            sdk_sha256 = digest.hexdigest()
+            print('SDK system.img SHA-256:', sdk_sha256, flush=True)
         print(f"Boot partition UUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)
         check_files(args.disk_img, areas["system"], work, [("/system/bin/init",),
                     ("/system/bin/bootstrap/linker64", "/system/bin/linker64"),
@@ -561,7 +646,7 @@ def main():
                 rc = None
         print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")
     with log.open(errors="replace") as console:
-        passed, detail = judge(console, physical=args.tulip_physical, require=args.require)
+        passed, detail = judge(console, physical=args.tulip_physical, require=args.require, sdk_sha256=sdk_sha256)
     print(detail)
     if passed and rc in (0, None):
         print(f"Guest reached the requested {args.require} milestone.")

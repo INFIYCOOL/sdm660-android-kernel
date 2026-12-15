@@ -369,6 +369,98 @@ class ConsoleEvidence(unittest.TestCase):
                     [*lines, *proof, "Kernel panic"], *([*lines, *proof[:i], *proof[i+1:]] for i in range(3))):
             self.assertFalse(runner["judge"](log, require="framework")[0])
 
+    manager = "init: ... started service 'servicemanager' has pid 227"
+    banner = 'servicemanager: Starting sm instance on /dev/binder'
+    checkpoint = 'exec 2 (/system/bin/vdc checkpoint markBootAttempt)'
+    child = f"init: ... started service '{checkpoint}' has pid 244"
+    reply = f"init: Service '{checkpoint}' (pid 244) exited with status 0 waiting took 16.224001 seconds"
+    lookup = [manager, banner, child, reply]
+    boot = ["init: ... started service 'zygote' has pid 301",
+            'init: processing action (sys.boot_completed=1) from (/system/etc/init/hw/init.rc:1227)']
+
+    def framework(self, records, sha=runner['SDK_SYSTEM_SHA256'], physical=False):
+        base = self.enforcing_lines()
+        if physical:
+            base = [line.replace('/dev/block/dm-3', '/dev/block/by-name/system')
+                    .replace('/dev/block/dm-4', '/dev/block/by-name/vendor') for line in base]
+        return runner['judge']([*base, *records, *self.boot], physical=physical,
+                               require='framework', sdk_sha256=sha)
+
+    def test_sdk_framework_requires_known_image_and_successful_lookup(self):
+        records = [f'<6>[ {i}.01][ T1] {line}' for i, line in enumerate(self.lookup, 100)]
+        passed, detail = self.framework(records)
+        self.assertTrue(passed, detail)
+        for marker in ('SERVICE_MANAGER_READY=1', 'SERVICE_MANAGER_PROPERTY_ACKNOWLEDGED=0',
+                       'SERVICE_MANAGER_ROUNDTRIP_CONFIRMED=1', 'SERVICE_MANAGER_BINDER_ACTIVITY=0'):
+            self.assertIn(marker, detail)
+        for sha in (None, '0' * 64):
+            self.assertFalse(self.framework(records, sha)[0])
+        passed, detail = self.framework(records, physical=True)
+        self.assertFalse(passed)
+        self.assertIn('FIRST_STAGE_MOUNTS_PASS=1', detail)
+        self.assertNotIn('SERVICE_MANAGER_ROUNDTRIP_CONFIRMED', detail)
+        self.assertTrue(self.framework(["init: Wait for property 'servicemanager.ready=true' took 1ms"],
+                                       physical=True)[0])
+        base = [*self.enforcing_lines(), *records]
+        for lines in (base + self.boot[1:], base + self.boot[:1], [*records, *self.enforcing_lines(), *self.boot],
+                      [*base, *self.boot, 'Kernel panic'], [*base, *self.boot, 'avc: denied { read }'],
+                      [*base, *self.boot, 'audit: enforcing=0 old_enforcing=1'],
+                      [*base, *self.boot, "init: Service 'keystore2' (pid 248) received signal 6"]):
+            self.assertFalse(runner['judge'](lines, require='framework', sdk_sha256=runner['SDK_SYSTEM_SHA256'])[0])
+
+    def test_framework_rejects_starts_requests_and_mismatched_replies(self):
+        missing = [self.lookup[:i] + self.lookup[i+1:] for i in range(len(self.lookup))]
+        requests = ["init: starting service 'servicemanager'...",
+                    "init: Command 'start servicemanager' action=init took 1ms and succeeded",
+                    self.manager, self.banner,
+                    'servicemanager: Caller(pid=243,uid=0,sid=u:r:vold:s0) Found '
+                    'android.system.vold.IVold/default in framework VINTF manifest.',
+                    'servicemanager: Trying to start a lazy AIDL service vold',
+                    'ServiceManager: Waiting for service vold...', self.child,
+                    f"init: SVC_EXEC service '{self.checkpoint}' pid 244 (uid 1000 gid 1000+0 context default) started; waiting...",
+                    "init: Command 'exec - system system -- /system/bin/vdc checkpoint markBootAttempt' "
+                    'action=post-fs (/system/etc/init/hw/init.rc:540) took 3380ms and succeeded']
+        invalid = [self.reply.replace('244', '245'), self.reply.replace('exec 2', 'exec 3'),
+                   self.reply.replace('status 0', 'status 25'), self.reply.replace('exited with status 0', 'received signal 9'),
+                   self.reply.split(' waiting')[0], self.reply + ' failed', 'other: ' + self.reply]
+        cases = [*missing, requests, [self.manager, self.banner, self.reply, self.child],
+                 *[[*self.lookup[:-1], record] for record in invalid],
+                 *[[line.replace(old, new) for line in self.lookup] for old, new in (
+                     ('servicemanager', 'hwservicemanager'), ('servicemanager', 'vndservicemanager'),
+                     ('/dev/binder', '/dev/vndbinder'), ('checkpoint markBootAttempt', 'keymaster earlyBootEnded'),
+                     ('244', '227'), ('244', '0'))]]
+        for records in cases:
+            with self.subTest(records=records):
+                passed, detail = self.framework(records)
+                self.assertFalse(passed, detail)
+                self.assertIn('SERVICE_MANAGER_READY=0', detail)
+
+    def test_framework_discards_stale_manager_and_child_evidence(self):
+        ack = 'init: start_waiting_for_property("servicemanager.ready", "true"): already set'
+        restart = self.manager.replace('227', '290')
+        for boundary in (restart, self.banner, "init: starting service 'servicemanager'...",
+                         "init: Service 'servicemanager' (pid 227) received signal 9",
+                         "init: Service 'servicemanager' (pid 227) exited with status 0",
+                         "init: ... started service 'other' has pid 227",
+                         'servicemanager: Failed to set servicemanager ready property',
+                         'init: processing action (servicemanager.ready=false)', self.entry,
+                         'init: init first stage started!'):
+            with self.subTest(boundary=boundary):
+                self.assertFalse(self.framework([*self.lookup, boundary])[0])
+                self.assertFalse(self.framework([*self.lookup[:-1], boundary, self.reply])[0])
+                self.assertFalse(self.framework([self.manager, self.banner, ack, boundary])[0])
+        for event in (self.child, self.reply.replace('status 0', 'status 1'),
+                      self.reply.replace('exec 2', 'exec 3'), self.reply.replace('244', '245'),
+                      'vdc: Failed to obtain vold Binder', 'vdc: Command: checkpoint markBootAttempt Failed: error',
+                      "init: ... started service 'other' has pid 244", "init: Service 'other' (pid 244) received signal 6",
+                      '[ 1.0] timestamp discontinuity'):
+            with self.subTest(event=event):
+                self.assertFalse(self.framework([*self.lookup[:-1], event, self.reply])[0])
+        new = [restart, self.banner, self.child.replace('244', '299'), self.reply.replace('244', '299')]
+        self.assertTrue(self.framework([*self.lookup, *new])[0])
+        self.assertFalse(runner['judge']([*self.enforcing_lines(), *self.lookup, *self.boot, *new],
+                                        require='framework', sdk_sha256=runner['SDK_SYSTEM_SHA256'])[0])
+
     def test_wrong_mapper_cannot_satisfy_a_mount(self):
         log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]
         self.assertFalse(runner["judge"]([*log, self.entry])[0])
