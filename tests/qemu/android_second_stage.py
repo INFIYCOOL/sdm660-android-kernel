@@ -182,6 +182,48 @@ def property_observed(message, key, value):
         message) is not None
 
 
+class UserdataMount:
+    """Correlate Ranchu's read-only probe with the final writable ext4 mount."""
+
+    def __init__(self):
+        self.uuid = self.mapper = None
+        self.phase = 'probe'
+
+    def observe(self, message, devices):
+        # Vold logs its final mount to logd. The kernel logs both the temporary
+        # check_fs mount and the persistent mount to the serial console.
+        probe = re.fullmatch(r'EXT4-fs \(vdc\): mounted filesystem ([a-f0-9-]{36}) ro .*', message)
+        if probe:
+            try:
+                value = UUID(probe[1])
+            except ValueError:
+                return
+            if value.int and str(value) == probe[1]:
+                self.uuid, self.phase = str(value), 'raw'
+            return
+        if not self.uuid:
+            return
+        if self.phase == 'raw' and message == 'init: [libfs_mgr] __mount(source=/dev/block/vdc,target=/data,type=ext4)=0: Success':
+            self.phase = 'bound'
+        elif self.phase == 'bound' and message == f'EXT4-fs (vdc): unmounting filesystem {self.uuid}.':
+            self.phase = 'unmounted'
+        elif self.phase == 'unmounted' and message == 'init: Calling: /system/bin/vdc cryptfs encryptFstab /dev/block/vdc /data false ext4 false 0':
+            self.phase = 'encrypt'
+        elif self.phase in ('encrypt', 'checked'):
+            mount = re.fullmatch(r'EXT4-fs \((dm-\d+)\): mounted filesystem (\S+) r/w .*', message)
+            if mount and mount[2] == self.uuid and '/dev/block/' + mount[1] not in devices:
+                if self.phase == 'encrypt':
+                    self.mapper, self.phase = mount[1], 'check'
+                elif mount[1] == self.mapper:
+                    self.phase = 'mounted'
+        elif message == f'EXT4-fs ({self.mapper}): unmounting filesystem {self.uuid}.':
+            self.phase = 'checked' if self.phase == 'check' else 'invalid'
+        elif self.phase == 'mounted' and re.fullmatch(
+                r"init: Command 'mount_all /vendor/etc/fstab.ranchu --late' action=late-fs "
+                r"\(/vendor/etc/init/hw/init.ranchu.rc:\d+\) took \d+ms and succeeded", message):
+            self.phase = 'complete'
+
+
 def judge(lines, physical=False, require="entry"):
     """Report independent observations, then require the requested boot milestone."""
     devices, mounted = {}, set()
@@ -193,7 +235,8 @@ def judge(lines, physical=False, require="entry"):
     coldboot_denied = coldboot_done = coldboot_wait = False
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
-    metadata = data_mapper = post_data = False
+    metadata = data_mapper = post_data = direct_mount = vendor_policy = False
+    userdata = UserdataMount()
     exits = {name: [] for name in VDC_COMMANDS}
     storage_failure = None
     early_error = keystore_died = binder_activity = apex_activated = False
@@ -234,11 +277,16 @@ def judge(lines, physical=False, require="entry"):
                 coldboot_denied = True
         if entered:
             message = CONSOLE_PREFIX.sub('', line.strip(), count=1)
-            data = re.search(r'__mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', line)
+            data = re.match(r'(?:init|vold): \[libfs_mgr\] __mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', message)
             if data and data[1] not in devices and metadata:
-                data_mapper = True
+                direct_mount = True
+            if metadata and not physical:
+                userdata.observe(message, devices)
+            data_mapper = direct_mount or userdata.phase == 'complete'
             if data_mapper and message.startswith('init: processing action (post-fs-data)'):
                 post_data = True
+            if post_data and re.fullmatch(r'init: Encryption policy of /data/vendor set to [0-9a-f]{32} v2 modes 1/4 flags 0x[0-9a-f]+', message):
+                vendor_policy = True
             # A successful init exec action only confirms launch. Even a zero
             # vdc exit can coincide with a vold error and a Keystore abort.
             child = VDC_EXIT.fullmatch(message)
@@ -286,7 +334,7 @@ def judge(lines, physical=False, require="entry"):
     for operation, statuses in exits.items():
         if statuses:
             detail += f"\nVDC_CHILD_EXIT[{operation}]={','.join(statuses)}"
-    user0 = ordered_exits == list(VDC_COMMANDS) and not storage_failure
+    user0 = data_mapper and ordered_exits == list(VDC_COMMANDS) and not storage_failure
     policy = policy_loaded and enforcing is True and not enforcement_lost
     milestones = {
         "FIRST_STAGE_MOUNTS_PASS": mounts_before_entry,
@@ -299,6 +347,8 @@ def judge(lines, physical=False, require="entry"):
         "COLDBOOT_ACKNOWLEDGED": coldboot_done,
         "METADATA_MOUNTED_FIRST_STAGE": metadata,
         "USERDATA_MOUNTED_VIA_DM": data_mapper,
+        "USERDATA_RW_UUID_CORRELATED": userdata.phase == 'complete',
+        "VENDOR_FSCRYPT_POLICY_SET": vendor_policy,
         "POST_FS_DATA_AFTER_DM_MOUNT": post_data,
         **{f'{label}_EXITED_ZERO': exits[cmd] == ['0'] for cmd, label in VDC_COMMANDS.items()},
         "EARLY_BOOT_ENDED_ERROR": early_error,
@@ -315,7 +365,7 @@ def judge(lines, physical=False, require="entry"):
     entry = mounts_before_entry and not fatal
     clean = entry and policy and coldboot_done and not first_avc and not first_denial
     passed = {"entry": entry, "enforcing": clean,
-              "storage": clean and post_data,
+              "storage": clean and data_mapper and post_data,
               "user0": clean and user0,
               "framework": clean and not storage_failure and service_ready and zygote and completed}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
@@ -399,7 +449,7 @@ def main():
         with log.open("xb") as console:
             try:
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,
-                                    stderr=subprocess.STDOUT, timeout=1800 if args.sdk_storage else 600).returncode
+                                    stderr=subprocess.STDOUT, timeout=3600 if args.sdk_storage else 600).returncode
             except subprocess.TimeoutExpired:
                 rc = None
         print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")

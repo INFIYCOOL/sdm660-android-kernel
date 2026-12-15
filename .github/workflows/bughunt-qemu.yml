@@ -161,7 +161,7 @@ jobs:
   qemu:
     if: ${{ !inputs.default_key_only && !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 210
     env:
       SDK_STORAGE: ${{ inputs.sdk_storage }}
     steps:
@@ -309,7 +309,7 @@ jobs:
             python3 -I -B tests/qemu/test_sdk_storage.py
             cat "$TULIP_FSTAB" tests/qemu/fstab.sdk-metadata > "$images/fstab.sdk"
             export TULIP_FSTAB="$images/fstab.sdk"
-            options=(--sdk-storage --require storage)
+            options=(--sdk-storage --require user0)
           fi
           bash scripts/make-tulip-android-image.sh \
             out-qemu/sdk-kernel out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super

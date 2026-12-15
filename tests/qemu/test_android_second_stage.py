@@ -87,6 +87,31 @@ class ConsoleEvidence(unittest.TestCase):
                       [*good, 'avc: denied { write }']):
             self.assertFalse(runner['judge'](lines, require='storage')[0])
 
+    def test_userdata_kernel_evidence_requires_final_mount_of_same_filesystem(self):
+        base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
+                *self.enforcing_lines()]
+        uuid = '8791fdf5-c6c2-4b37-810e-aa5531b7798b'
+        mapped = f'EXT4-fs (dm-52): mounted filesystem {uuid} r/w with ordered data mode. Quota mode: journalled.'
+        unmount = f'EXT4-fs (dm-52): unmounting filesystem {uuid}.'
+        sequence = [f'EXT4-fs (vdc): mounted filesystem {uuid} ro with ordered data mode. Quota mode: journalled.',
+                    'init: [libfs_mgr] __mount(source=/dev/block/vdc,target=/data,type=ext4)=0: Success',
+                    f'EXT4-fs (vdc): unmounting filesystem {uuid}.',
+                    'init: Calling: /system/bin/vdc cryptfs encryptFstab /dev/block/vdc /data false ext4 false 0',
+                    mapped, unmount, mapped,
+                    "init: Command 'mount_all /vendor/etc/fstab.ranchu --late' action=late-fs "
+                    '(/vendor/etc/init/hw/init.ranchu.rc:9) took 143943ms and succeeded',
+                    'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)']
+        passed, detail = runner['judge']([*base, *sequence], require='storage')
+        self.assertTrue(passed, detail)
+        self.assertIn('USERDATA_RW_UUID_CORRELATED=1', detail)
+        for i in range(len(sequence)):
+            self.assertFalse(runner['judge']([*base, *sequence[:i], *sequence[i+1:]], require='storage')[0])
+        for changed in (mapped.replace('8791', '7791'), mapped.replace('dm-52', 'dm-51'),
+                        mapped.replace('r/w', 'ro'), 'other: ' + mapped):
+            self.assertFalse(runner['judge']([*base, *sequence[:6], changed, *sequence[7:]], require='storage')[0])
+        self.assertFalse(runner['judge']([*base, *sequence, unmount], require='storage')[0])
+        self.assertFalse(runner['judge']([*base, *(line.replace('dm-52', 'dm-3') for line in sequence)], require='storage')[0])
+
     def test_vdc_storage_commands_require_child_exit_status(self):
         base = self.enforcing_lines()
         def command(name, status):
