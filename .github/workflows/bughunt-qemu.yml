@@ -95,6 +95,7 @@ jobs:
         run: |
           python3 -I -B tests/test-tulip-product.py
           python3 -I -B tests/test-tulip-init.py
+          python3 -I -B tests/test-tulip-retrofit-boot.py
           python3 -I -B tests/test-tulip-vendor-services.py
           bash tests/test-tulip-rmtfs.sh
           bash tests/test-stage-firmware.sh
@@ -217,6 +218,14 @@ jobs:
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-mixed.img out-qemu/mixed mixed
           sha256sum out-qemu/sdk-ramdisk.img out-qemu/tulip-*.img >> out-qemu/guest-inputs.txt
 
+      - name: Build SDK-only kernel with Android-managed device nodes
+        if: inputs.android_second_stage
+        run: |
+          set -euo pipefail
+          bash tests/qemu/build-sdk-image.sh linux out-qemu/sdk-kernel
+          sed -i 's@  linux/arch/arm64/boot/Image$@  out-qemu/sdk-kernel/Image.debug@;s@  linux/\.config$@  out-qemu/sdk-kernel/config.debug@' out-qemu/guest-inputs.txt
+          sha256sum --check --strict out-qemu/guest-inputs.txt
+
       - name: Require second-stage SDK init and enforcing SELinux without denials
         if: inputs.android_second_stage
         run: |
@@ -234,10 +243,13 @@ jobs:
           cp "$images/source.properties" out-qemu/second-stage-source.properties
           sha256sum "$images/system.img" | tee out-qemu/second-stage-inputs.txt
           printf '%s  %s\n' 70f9e5d0091d5d5e1c8b013d2d3e108d0229c568f13393376cd14834f8084d2e "$images/system.img" | sha256sum -c -
+          (cd out-qemu/sdk-kernel && sha256sum --check --strict SHA256SUMS)
+          gzip -n -9 < out-qemu/sdk-kernel/Image > out-qemu/sdk-kernel/Image.gz
+          cp out-qemu/current/sdm636-xiaomi-tulip-shenchao.dtb out-qemu/sdk-kernel/
           TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
-            out-qemu/current out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
+            out-qemu/sdk-kernel out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
           sha256sum "$images/emulator-only.img" >> out-qemu/guest-inputs.txt
-          python3 -I -B tests/qemu/android_second_stage.py --require enforcing linux/arch/arm64/boot/Image "$images/emulator-only.img" \
+          python3 -I -B tests/qemu/android_second_stage.py --require enforcing out-qemu/sdk-kernel/Image "$images/emulator-only.img" \
             "$images/system.img" out-qemu/second-stage 2>&1 | tee out-qemu/second-stage-result.txt
 
       - uses: actions/upload-artifact@v4
@@ -252,6 +264,9 @@ jobs:
             out-qemu/physical/android-first-stage.log
             out-qemu/logical-system/android-first-stage.log
             out-qemu/mixed/android-first-stage.log
+            out-qemu/sdk-kernel/config.debug
+            out-qemu/sdk-kernel/config
+            out-qemu/sdk-kernel/SHA256SUMS
             out-qemu/second-stage/console.log
             out-qemu/second-stage-result.txt
             out-qemu/second-stage-inputs.txt
