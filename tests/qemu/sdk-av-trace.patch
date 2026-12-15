@@ -1,3 +1,71 @@
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1415,7 +1415,15 @@
+ 		return err;
+ 
+ 	CLASS(filename_flags, name)(filename, op.lookup_flags);
+-	return FD_ADD(how->flags, do_file_open(dfd, name, &op));
++	err = FD_ADD(how->flags, do_file_open(dfd, name, &op));
++	if (current->tgid == 1 && !IS_ERR_OR_NULL(name) &&
++	    !strcmp(name->name, "/sys/fs/selinux/access")) {
++		if (err < 0)
++			pr_warn_ratelimited("SDK_AV open error=%d\n", err);
++		else
++			pr_warn_once("SDK_AV first open ok\n");
++	}
++	return err;
+ }
+ 
+ int do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -20,6 +20,7 @@
+ #include <linux/compat.h>
+ #include <linux/mount.h>
+ #include <linux/fs.h>
++#include <linux/magic.h>
+ #include <linux/filelock.h>
+ #include "internal.h"
+ 
+@@ -704,6 +705,12 @@
+ 	return file->f_mode & FMODE_STREAM ? NULL : &file->f_pos;
+ }
+ 
++static bool sdk_av_file(struct file *file)
++{
++	return current->tgid == 1 && file_inode(file)->i_sb->s_magic == SELINUX_MAGIC &&
++	       !strcmp((const char *)file_dentry(file)->d_name.name, "access");
++}
++
+ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+ {
+ 	CLASS(fd_pos, f)(fd);
+@@ -716,6 +723,12 @@
+ 			ppos = &pos;
+ 		}
+ 		ret = vfs_read(fd_file(f), buf, count, ppos);
++		if (sdk_av_file(fd_file(f))) {
++			if (ret <= 0)
++				pr_warn_ratelimited("SDK_AV read error=%zd\n", ret);
++			else
++				pr_warn_once("SDK_AV first read bytes=%zd\n", ret);
++		}
+ 		if (ret >= 0 && ppos)
+ 			fd_file(f)->f_pos = pos;
+ 	}
+@@ -739,6 +752,12 @@
+ 			ppos = &pos;
+ 		}
+ 		ret = vfs_write(fd_file(f), buf, count, ppos);
++		if (sdk_av_file(fd_file(f))) {
++			if (ret != (ssize_t)count)
++				pr_warn_ratelimited("SDK_AV write size=%zu rc=%zd\n", count, ret);
++			else
++				pr_warn_once("SDK_AV first write bytes=%zd\n", ret);
++		}
+ 		if (ret >= 0 && ppos)
+ 			fd_file(f)->f_pos = pos;
+ 	}
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -27,6 +27,7 @@
@@ -22,26 +90,86 @@
  	length = count;
  	audit_log(audit_context(), GFP_KERNEL, AUDIT_MAC_POLICY_LOAD,
  		"auid=%u ses=%u lsm=selinux res=1",
-@@ -822,6 +830,18 @@
+@@ -761,9 +769,14 @@
+ 	if (ino >= ARRAY_SIZE(write_op) || !write_op[ino])
+ 		return -EINVAL;
+ 
++	if (ino == SEL_ACCESS && current->tgid == 1)
++		pr_warn_once("SDK_AV first transaction size=%zu\n", size);
+ 	data = simple_transaction_get(file, buf, size);
+-	if (IS_ERR(data))
++	if (IS_ERR(data)) {
++		if (ino == SEL_ACCESS && current->tgid == 1)
++			pr_warn_ratelimited("SDK_AV transaction error=%ld\n", PTR_ERR(data));
+ 		return PTR_ERR(data);
++	}
+ 
+ 	rv = write_op[ino](file, data, size);
+ 	if (rv > 0) {
+@@ -793,12 +806,14 @@
+ 	u16 tclass;
+ 	struct av_decision avd;
+ 	ssize_t length;
++	const char *stage = "compute_perm", *pair = "other";
+ 
+ 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
+ 			      SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
+ 	if (length)
+ 		goto out;
+ 
++	stage = "alloc";
+ 	length = -ENOMEM;
+ 	scon = kzalloc(size + 1, GFP_KERNEL);
+ 	if (!scon)
+@@ -809,19 +824,37 @@
+ 	if (!tcon)
+ 		goto out;
+ 
++	stage = "parse";
+ 	length = -EINVAL;
+ 	if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)
+ 		goto out;
+ 
++	if (!strcmp(scon, "u:r:init:s0") && !strcmp(tcon, "u:object_r:gsid_prop:s0"))
++		pair = "gsid";
++	else if (!strcmp(scon, "u:r:ueventd:s0") &&
++		 !strcmp(tcon, "u:object_r:cold_boot_done_prop:s0"))
++		pair = "coldboot";
++	stage = "source_sid";
+ 	length = security_context_str_to_sid(scon, &ssid, GFP_KERNEL);
+ 	if (length)
+ 		goto out;
+ 
++	stage = "target_sid";
+ 	length = security_context_str_to_sid(tcon, &tsid, GFP_KERNEL);
+ 	if (length)
  		goto out;
  
  	security_compute_av_user(ssid, tsid, tclass, &avd);
-+	if ((!strcmp(scon, "u:r:init:s0") &&
-+	     !strcmp(tcon, "u:object_r:gsid_prop:s0")) ||
-+	    (!strcmp(scon, "u:r:ueventd:s0") &&
-+	     !strcmp(tcon, "u:object_r:cold_boot_done_prop:s0"))) {
++	if (strcmp(pair, "other")) {
 +		u32 mask = 0;
 +		int fields = sscanf(buf, "%*s %*s %*u %x", &mask);
 +
-+		pr_info_ratelimited("SDK_AV pair=%s class=%u mask_valid=%d requested=%x allowed=%x seq=%u flags=%x\n",
-+				    !strcmp(scon, "u:r:init:s0") ? "gsid" : "coldboot",
-+				    tclass, fields == 1, mask, avd.allowed,
++		pr_warn_ratelimited("SDK_AV pair=%s class=%u mask_valid=%d requested=%x allowed=%x seq=%u flags=%x\n",
++				    pair, tclass, fields == 1, mask, avd.allowed,
 +				    avd.seqno, avd.flags);
++	} else if (current->tgid == 1 && tclass == 99) {
++		pr_warn_once("SDK_AV first other class=99 allowed=%x\n", avd.allowed);
 +	}
  
  	length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT,
  			  "%x %x %x %x %u %x",
-@@ -1594,6 +1614,8 @@
+@@ -829,6 +862,9 @@
+ 			  avd.auditallow, avd.auditdeny,
+ 			  avd.seqno, avd.flags);
+ out:
++	if (length < 0 && current->tgid == 1)
++		pr_warn_ratelimited("SDK_AV stage=%s pair=%s size=%zu error=%zd\n",
++				    stage, pair, size, length);
+ 	kfree(tcon);
+ 	kfree(scon);
+ 	return length;
+@@ -1594,6 +1630,8 @@
  	unsigned long ino = file_inode(file)->i_ino;
  	char res[TMPBUFLEN];
  	ssize_t len = scnprintf(res, sizeof(res), "%d", sel_ino_to_class(ino));
@@ -50,7 +178,7 @@
  	return simple_read_from_buffer(buf, count, ppos, res, len);
  }
  
-@@ -1608,5 +1630,8 @@
+@@ -1608,6 +1646,9 @@
  	unsigned long ino = file_inode(file)->i_ino;
  	char res[TMPBUFLEN];
  	ssize_t len = scnprintf(res, sizeof(res), "%d", sel_ino_to_perm(ino));
@@ -59,3 +187,4 @@
 +		pr_info_ratelimited("SDK_AV property_service set_index=%s\n", res);
  	return simple_read_from_buffer(buf, count, ppos, res, len);
  }
+ 
