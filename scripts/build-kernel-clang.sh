@@ -21,7 +21,15 @@ make sdm660_android_defconfig
 bash "$ROOT/scripts/check-tulip-storage.sh" .config
 # The point of this build: the compiler must really be clang.
 grep -q '^CONFIG_CC_IS_CLANG=y' .config || { echo "ERROR: .config says the compiler is not clang"; exit 1; }
-grep -E '^CONFIG_(CC_IS_CLANG|LD_IS_LLD|AS_IS_LLVM|LTO_NONE|SHADOW_CALL_STACK)=' .config | tee "$ROOT/$OUT/toolchain-config.txt"
+{
+  # Linux 7.3 writes CONFIG_CFI in place of the transitional CFI_CLANG symbol.
+  for option in ARM64_SW_TTBR0_PAN COMPAT ARMV8_DEPRECATED SWP_EMULATION CP15_BARRIER_EMULATION \
+                SETEND_EMULATION SHADOW_CALL_STACK CFI KFENCE; do
+    grep -Fx "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y" >&2; exit 1; }
+  done
+  grep -Fx '# CONFIG_CFI_PERMISSIVE is not set' .config
+  grep -E '^CONFIG_(CC_IS_CLANG|LD_IS_LLD|AS_IS_LLVM|LTO_NONE)=' .config
+} | tee "$ROOT/$OUT/toolchain-config.txt"
 
 log="$ROOT/$OUT/build-clang.log"
 {
