@@ -211,10 +211,28 @@ cmp "$bt/crnv22.bin" "$VF/qca/crnv21.bin"
 mv "$bt/crnv22.bin" "$raw/crnv21.bin"
 cp "$raw/crnv21.bin" "$bt/crnv21.bin"
 bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
-[[ ! -f "$VF/qca/crnv21u.bin" ]] || bad "staged WCN3991 variant"
+cmp "$bt/crnv21u.bin" "$VF/qca/crnv21u.bin"
 printf 'conflict' > "$raw/crnv21.bin"
 if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "conflicting Bluetooth files"; fi
-rm "$raw/crnv21.bin" "$bt/crnv21u.bin"
+rm "$raw/crnv21.bin"
+echo "run: optional Bluetooth NVM uses the controller SoC ID and matching ROM"
+mk "$bt/crbtfw32.tlv" patch32
+mk "$bt/crnv32.bin" plain32
+mk "$bt/crnv32u.bin" variant32
+mk "$bt/crnv33u.bin" unmatched
+bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null
+for name in crbtfw32.tlv crnv32.bin crnv32u.bin; do
+  cmp "$bt/$name" "$VF/qca/$name"
+  grep -Fq ":\$(TARGET_COPY_OUT_VENDOR)/firmware/qca/$name " "$MK"
+done
+[[ ! -e "$VF/qca/crnv33u.bin" ]] || bad "staged unmatched NVM variant"
+mk "$raw/crnv32u.bin" conflict
+if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "accepted conflicting NVM variants"; fi
+rm "$raw/crnv32u.bin"
+: > "$bt/crnv32u.bin"
+if bash "$STAGE" "$STOCK" tulip "$ADIR" >/dev/null 2>&1; then bad "accepted empty NVM variant"; fi
+grep -qx 'fake variant32' "$VF/qca/crnv32u.bin"
+rm "$bt"/{crnv21u.bin,crbtfw32.tlv,crnv32.bin,crnv32u.bin,crnv33u.bin}
 
 echo "run: Tulip combined ELF is staged under the DT name"
 mv "$STOCK/vendor/firmware/a512_zap.mbn" "$STOCK/vendor/firmware/a512_zap.elf"

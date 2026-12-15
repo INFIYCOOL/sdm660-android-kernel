@@ -97,12 +97,13 @@ def stage(paths, out):
     patches, nv = set(), set()
     for p in paths:
         if p.name.startswith(('crbtfw', 'crnv')):
-            # WCN3990 uses the same two ROM digits in both filenames.
-            # The "u" NVM variant belongs to WCN3991.
+            # Tulip needs the plain NVM. btqca can additionally select the
+            # same ROM's 'u' NVM by controller SoC ID at runtime.
             if match := re.fullmatch(r'crbtfw([0-9a-f]{2})\.tlv', p.name):
                 patches.add(match[1])
-            elif match := re.fullmatch(r'crnv([0-9a-f]{2})\.bin', p.name):
-                nv.add(match[1])
+            elif match := re.fullmatch(r'crnv([0-9a-f]{2})(u?)\.bin', p.name):
+                if not match[2]:
+                    nv.add(match[1])
             else:
                 continue
             if not p.stat().st_size:
@@ -134,6 +135,9 @@ def stage(paths, out):
         for rom in sorted(patches & nv):
             for name in (f'crbtfw{rom}.tlv', f'crnv{rom}.bin'):
                 shutil.copyfile(sources[name], out / 'qca' / name)
+            variant = f'crnv{rom}u.bin'
+            if variant in sources:
+                shutil.copyfile(sources[variant], out / 'qca' / variant)
     else:
         print('MISSING  WCN3990 Bluetooth firmware')
         missing += 1
