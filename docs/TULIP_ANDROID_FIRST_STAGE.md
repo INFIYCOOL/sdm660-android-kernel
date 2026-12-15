@@ -38,12 +38,12 @@ The current single-file super image producer supports one backing device and one
 
 Multiple backing devices need split image packaging. The physical system and vendor image limits and the synthetic fixture sizes cannot establish target geometry.
 
-For a matching target-files archive and the [v17 prebuilt](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/download/v17-testing/tulip-7.3.8-v17-prebuilt.zip), select the actual panel (`tianma` or `shenchao`) and run both checks.
+For a matching target-files archive and the [v18 prebuilt](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/download/v18-testing/tulip-7.3.8-v18-prebuilt.zip), select the actual panel (`tianma` or `shenchao`) and run both checks.
 
 ```bash
 python3 -I -B scripts/verify-tulip-retrofit-boot.py "$TARGET_FILES" "$PREBUILT" --panel "$PANEL"
 python3 -I -B scripts/check-tulip-staged-modules.py "$TARGET_FILES" "$PREBUILT" \
-  --prebuilt-sha256 2234d04f58b1f246faa3e39ee7bd81f4f455be96831ad7809b2150ade24784a4
+  --prebuilt-sha256 7d6f6d2584c51a1c649e45250ceeb9074a43699db9044e4da10e05f66f2c7d43
 ```
 
 These checks cover the packed boot image, declared image budgets, staged module bytes and Android module indexes. They do not attest the flashed partition layout, bootloader trust or live module loading.

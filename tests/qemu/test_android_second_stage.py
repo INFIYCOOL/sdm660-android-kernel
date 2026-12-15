@@ -326,6 +326,22 @@ class ConsoleEvidence(unittest.TestCase):
                        'APEX_SNAPSHOTDE_EXITED_ZERO=0', 'ODSIGN_EXIT_FAILURE=1', 'ODSIGN_UNMATCHED_EXIT=1'):
             self.assertIn(marker, detail)
 
+    def test_graphics_restarts_need_matching_service_and_pid(self):
+        records = ["init: ... started service 'surfaceflinger' has pid 539",
+                   "init: Service 'vendor.sensors-hal-multihal' (pid 539) received signal 6",
+                   "init: Service 'surfaceflinger' (pid 539) received signal 6",
+                   "init: Service 'surfaceflinger' (pid 539) received signal 6",
+                   "init: ... started service 'surfaceflinger' has pid 602",
+                   "init: Service 'surfaceflinger' (pid 602) received signal 6",
+                   "init: ... started service 'zygote' has pid 644",
+                   "init: Service 'zygote' (pid 644) received signal 9"]
+        passed, detail = runner['judge']([*self.enforcing_lines(), *records], require='framework')
+        self.assertFalse(passed)
+        for marker in ('SURFACEFLINGER_SIGABRT_COUNT=2', 'SURFACEFLINGER_UNMATCHED_EXIT=1',
+                       'SENSORS_MULTIHAL_SIGABRT_COUNT=0', 'PRIMARY_ZYGOTE_START_COUNT=1',
+                       'PRIMARY_ZYGOTE_SIGABRT_COUNT=0', 'ZYGOTE_PID_CURRENT=0'):
+            self.assertIn(marker, detail)
+
     def test_sdk_logcat_hvc_order_and_output(self):
         with tempfile.TemporaryDirectory(dir=HERE, prefix='hvc,') as temp:
             path = Path(temp) / 'logcat.txt'

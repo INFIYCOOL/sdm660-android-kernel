@@ -1,6 +1,12 @@
 # Tulip kernel status · 15 December 2026
 
-Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `tulip-driver-5b`. The [v17 testing beta](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v17-testing) uses Neutron Clang at `ed6a229`. **Android framework startup and encrypted unlock on Tulip remain unverified.** The three beta boot images contain a minimal ARM64 test init.
+Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `tulip-driver-5b`. The [v18 testing beta](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v18-testing) uses Neutron Clang at `83ce757`. **Android framework startup and encrypted unlock on Tulip remain unverified.** The three beta boot images contain a minimal ARM64 test init.
+
+The [v18 build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49635205707) enabled strict kCFI, software PAN, KFENCE and ARM compatibility instructions. All 11 payload checks and 96 [prebuilt ZIP](docs/RELEASE-NOTES-v18-testing.md) hashes passed. The 18 GitHub assets matched their local hashes and sizes. [ARM64 QEMU](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49640531047) reported zero feature failures.
+
+The [90-minute Android 16 SDK guest](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49613486936) used a separate debug kernel at `ce693f2`. PL031 registered as `rtc0`. Android mounted encrypted userdata, completed the four ordered storage commands and activated 47 APEX packages. The clean user 0 check failed because SELinux denied one directory write on tracefs at 2681.659 seconds. Init reported success writing the existing `error_report_end/enable` file immediately afterward.
+
+The same run recorded 13 SurfaceFlinger aborts, 16 sensor service aborts and 17 primary Zygote starts. Logcat shows the emulator graphics connection failing in PID 539, followed by `EGL_NOT_INITIALIZED` and a fatal RenderEngine configuration error. The sensors HAL reported that its transport was unavailable. Android never reported `sys.boot_completed`. These failures involve Ranchu services on QEMU virt. Console SHA-256 `ce6394a8f22cc15ecbdf23f3c9dceafc8daf63bee9dbc0555efbab9b664b9976`, logcat SHA-256 `bb313f9b2ef27ea7945d88dc25f3094bd991aba9c3c2853dfcfe1ed816d85a6d`.
 
 The [v17 build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49614883905) passed all 11 payload checks. The [standard kernel in ARM64 QEMU](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49618986211) passed USB class and FunctionFS checks and reported zero feature failures. All 18 published asset hashes matched. The [release notes](docs/RELEASE-NOTES-v17-testing.md) include the prebuilt ZIP digest.
 

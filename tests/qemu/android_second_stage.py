@@ -199,6 +199,10 @@ class SDKProgress:
         'apexd-snapshotde': 'APEX_SNAPSHOTDE',
         'odsign': 'ODSIGN',
         'vendor.dlkm_loader': 'VENDOR_DLKM_LOADER',
+        'surfaceflinger': 'SURFACEFLINGER',
+        'vendor.sensors-hal-multihal': 'SENSORS_MULTIHAL',
+        'goldfish-logcat': 'GOLDFISH_LOGCAT',
+        'zygote': 'PRIMARY_ZYGOTE',
     }
     properties = {
         ('keystore.module_hash.sent', 'true'): 'KEYSTORE_MODULE_HASH_ACKNOWLEDGED',
@@ -281,6 +285,8 @@ class SDKProgress:
                 f'{label}_STARTED': bool(starts),
                 f'{label}_START_COUNT': len(starts),
                 f'{label}_EXIT_COUNT': len(exits),
+                f'{label}_SIGABRT_COUNT': sum(status == 'signal-6' and matched
+                                              for _, _, status, matched in exits),
                 f'{label}_EXITED_ZERO': bool(starts) and len(starts) == len(exits)
                     and all(status == '0' and matched for _, _, status, matched in exits),
                 f'{label}_EXIT_FAILURE': any(status != '0' for _, _, status, _ in exits),

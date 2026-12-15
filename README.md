@@ -16,7 +16,7 @@ The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com
 
 [Current validation, audit findings and next checks](CURRENT_STATUS.md)
 
-A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, the Android 16 SDK completed encrypted user 0 setup and started Zygote with SELinux enforcing. Boot completion, hardware-backed unlock, display and touch on the handset still require evidence. [v17 testing notes](docs/RELEASE-NOTES-v17-testing.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
+A Tulip serial capture shows Linux 7.3.6 running diagnostic PID 1 and enumerating internal eMMC. In QEMU, the Android 16 SDK completed encrypted user 0 setup and started Zygote with SELinux enforcing. SurfaceFlinger repeatedly aborted when the emulator graphics connection failed. Boot completion, hardware-backed unlock, display and touch on the handset still require evidence. [v18 testing notes](docs/RELEASE-NOTES-v18-testing.md) · [Hardware feature matrix](FEATURE_MATRIX.md)
 
 ## Historical Linux 7.2.3 build
 
