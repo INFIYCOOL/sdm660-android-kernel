@@ -1,5 +1,17 @@
 # Isolated default-key and fscrypt guest
 
+The F2FS case also checks project quota accounting. It requires active
+project accounting in VFS v1 format, reads the baseline for synthetic project
+4242, then assigns only the newly created encrypted regular file to that ID
+with FSGETXATTR/FSSETXATTR. After the write and syncfs, both accounted bytes
+and inodes must exceed baseline. Following mapper recreation, remount, key
+restoration and full data readback, the file must retain project 4242 and both
+usage counters must still exceed baseline. Every recorded hard/soft limit
+must retain its baseline value. No quota-on/off, limit-setting or project
+inheritance changes are made. The test compares growth rather than assuming
+a specific filesystem-dependent byte charge or identical totals across
+remount. CI requires the project accounting marker and the overall F2FS PASS.
+
 The same guest also runs the policy/key lifecycle on a separate 128 MiB
 F2FS seed after ext4 completes. Both use the synthetic v2 AES-256-XTS/CTS
 `IV_INO_LBLK_32` policy, fixed public UUID and distinct public fscrypt and

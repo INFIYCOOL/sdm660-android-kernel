@@ -46,6 +46,9 @@
 #define MOUNTPOINT "/tmp/default-key-mnt"
 
 #include "default-key-raw.h"
+#ifdef TULIP_F2FS_TEST
+#include "default-key-project.h"
+#endif
 
 struct fscrypt_mapping {
 	struct dm_ioctl header;
@@ -205,6 +208,9 @@ bool test_default_key_fscrypt(void)
 	int root = -1, dir = -1, file = -1;
 	bool attached = false, created = false, node = false, mounted = false, ok = false;
 	const char *stage = FS_TYPE " seed";
+#ifdef TULIP_F2FS_TEST
+	struct project_usage project = {0};
+#endif
 
 	seed = open(SEED_PATH, O_RDONLY | O_NOFOLLOW);
 	if (seed < 0 || fstat(seed, &st) || !S_ISREG(st.st_mode) || st.st_size != IMAGE_SIZE)
@@ -270,6 +276,11 @@ bool test_default_key_fscrypt(void)
 		goto out;
 	mounted = true;
 	root = open(MOUNTPOINT, O_RDONLY | O_DIRECTORY);
+#ifdef TULIP_F2FS_TEST
+	stage = "project quota support and baseline";
+	if (root < 0 || !project_read_usage(&project.baseline))
+		goto out;
+#endif
 	stage = "fscrypt policy";
 	if (root < 0 || !add_key(root, &policy, true) || mkdirat(root, "encrypted", 0700))
 		goto out;
@@ -291,6 +302,12 @@ bool test_default_key_fscrypt(void)
 	for (size_t i = 0; i < sizeof(plain); i++)
 		plain[i] = (unsigned char)(i * 17 + (i >> 8) + (i >> 12));
 	file = openat(dir, SAMPLE_NAME, O_CREAT | O_EXCL | O_WRONLY, 0600);
+#ifdef TULIP_F2FS_TEST
+	stage = "assign synthetic file project";
+	if (file < 0 || !project_assign(file))
+		goto out;
+	stage = "encrypted project file write";
+#endif
 	if (file < 0 || write(file, plain, sizeof(plain)) != sizeof(plain) ||
 	    fsync(file) || fsync(dir) || fsync(root))
 		goto out;
@@ -302,6 +319,11 @@ bool test_default_key_fscrypt(void)
 	close(file);
 	close(dir);
 	file = dir = -1;
+#ifdef TULIP_F2FS_TEST
+	stage = "project quota accounting after write";
+	if (!project_record_write(root, &project))
+		goto out;
+#endif
 	stage = "fscrypt key eviction";
 	/* No encrypted inode may remain open when requiring complete removal. */
 	if (!key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
@@ -359,6 +381,9 @@ bool test_default_key_fscrypt(void)
 	    !read_sample(root, plain, sizeof(plain)))
 		goto out;
 #ifdef TULIP_F2FS_TEST
+	stage = "project quota accounting after remount";
+	if (!project_check_remount(root, &project))
+		goto out;
 	puts("DEFAULT-KEY-F2FS: 0x1499 encrypted Unicode lookup after remount");
 #endif
 	ok = true;
