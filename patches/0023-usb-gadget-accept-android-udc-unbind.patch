@@ -1,0 +1,22 @@
+Subject: [PATCH] usb: gadget: support Android configfs UDC disconnect requests
+
+Android 16 init.usb.configfs.rc writes "none" to UDC before removing
+functions. Without this alias a bound gadget returns -EBUSY and the
+first function unlink must force the disconnect. Follow Android common
+android16-6.12 for the Android gadget configuration only. Keep the
+ordinary newline unbind and other controller names intact.
+
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -390,7 +390,9 @@
+ 
+ 	mutex_lock(&gi->lock);
+ 
+-	if (!strlen(name)) {
++	/* Android init.usb.configfs.rc writes "none" before changing functions. */
++	if (!*name || (IS_ENABLED(CONFIG_ANDROID_USB_CONFIGFS_UEVENT) &&
++		       !strcmp(name, "none"))) {
+ 		ret = unregister_gadget(gi);
+ 		if (ret)
+ 			goto err;

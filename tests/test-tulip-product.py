@@ -204,6 +204,38 @@ all:
         for stage in ('--early', '--late'):
             self.assertIn('mount_all /vendor/etc/fstab.tulip ' + stage, rc)
 
+    def test_usb_gadget(self):
+        _, paths = self.config()
+        rc = paths['vendor/etc/init/hw/init.tulip.rc'].read_text()
+        usb = paths['vendor/etc/init/hw/init.tulip.usb.rc'].read_text()
+        root = ANDROID.parent
+        tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']
+        for panel in ('', '-shenchao'):
+            dt = tree((root / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
+            controllers = []
+            for path, node in dt.items():
+                if b'snps,dwc3' not in node.get('compatible', b'').split(b'\0'):
+                    continue
+                parent = dt[path.rsplit('/', 1)[0]]
+                if any(n.get('status', b'okay\0') not in (b'okay\0', b'ok\0') for n in (node, parent)):
+                    continue
+                self.assertEqual(parent['ranges'], b'')
+                self.assertEqual(node['dr_mode'], b'peripheral\0')
+                self.assertEqual(node['phys'], dt['/soc@0/phy@c012000']['phandle'])
+                self.assertEqual(dt['/soc@0/phy@c012000']['status'], b'okay\0')
+                addr = int.from_bytes(node['reg'][:4], 'big')
+                controllers.append(f'{addr:x}.' + path.rsplit('/', 1)[1].split('@')[0])
+            self.assertEqual(controllers, [line.split()[2] for line in rc.splitlines()
+                                           if line.strip().startswith('setprop sys.usb.controller ')])
+        self.assertNotIn('mount configfs ', usb)
+        setup = usb.split('on post-fs\n', 1)[1].split('\non ', 1)[0].strip().splitlines()
+        self.assertEqual(setup[-1].strip(), 'setprop sys.usb.configfs 1')
+        commands = [line.split() for line in setup]
+        for function in ('adb', 'mtp', 'ptp'):
+            create = ['mkdir', '/config/usb_gadget/g1/functions/ffs.' + function]
+            mount = ['mount', 'functionfs', function, '/dev/usb-ffs/' + function]
+            self.assertLess(commands.index(create), [c[:4] for c in commands].index(mount))
+
     def test_transfer_directory(self):
         d = ANDROID / DEVICE
         rc = (d / 'init.tulip.rc').read_text()

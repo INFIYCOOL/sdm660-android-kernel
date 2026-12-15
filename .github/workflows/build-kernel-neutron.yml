@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/prepare-kernel.sh linux
       - name: Check PMIC haptics worker and close with simulated I/O
         run: python3 -I -B tests/test-tulip-haptics.py linux/drivers/input/misc/qcom-pmi8998-haptics.c
+      - name: Check USB gadget controller matching and Android disconnect
+        run: python3 -I -B tests/test-tulip-usb-udc.py linux
       - name: Check Android quota2 revision 3 accounting
         run: python3 tests/test-quota2-accounting.py linux/net/netfilter/xt_quota2.c
 
