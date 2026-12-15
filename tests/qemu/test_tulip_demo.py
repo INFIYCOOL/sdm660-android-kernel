@@ -72,6 +72,53 @@ class TargetFiles(unittest.TestCase):
             DEMO["check_boot"](LOGICAL, PREBUILTS, "shenchao", entries)
 
 
+class ModuleIndexes(unittest.TestCase):
+    def setUp(self):
+        self.names = ["base", "aux", "bus", "driver"]
+        self.deps = {"base": set(), "aux": set(), "bus": {"base"}, "driver": {"bus", "aux", "base"}}
+        self.files = {"modules.load": b"base.ko\naux.ko\nbus.ko\ndriver.ko\n",
+                      "modules.dep": (b"driver.ko: bus.ko aux.ko base.ko\n"
+                                      b"bus.ko: base.ko\nbase.ko:\naux.ko:\n"),
+                      "modules.alias": b"", "modules.softdep": b""}
+
+    def check(self, changes, mount=""):
+        DEMO["check_module_index"]({**self.files, **changes}.get, self.names, mount, self.deps)
+
+    def test_android_paths_and_independent_dependencies(self):
+        self.check({})
+        for mount in ("", "/vendor"):
+            prefix = (mount + "/lib/modules/").encode()
+            dep = self.files["modules.dep"].replace(b"bus.ko aux.ko", b"aux.ko bus.ko")
+            absolute = b"".join(b" ".join(prefix + token for token in row.split()) + b"\n"
+                                for row in dep.splitlines())
+            with self.subTest(mount=mount):
+                self.check({"modules.dep": absolute}, mount)
+
+    def test_one_load_basename_per_line(self):
+        load = self.files["modules.load"]
+        for bad in (load.replace(b"\n", b" "), load.replace(b"\n", b"\t", 1),
+                    load.replace(b"\n", b"\r\n"), load.replace(b"\n", b"\n\n", 1),
+                    load.replace(b"base.ko\naux.ko", b"aux.ko\nbase.ko"), load.rstrip(b"\n")):
+            with self.subTest(load=bad), self.assertRaisesRegex(ValueError, "modules.load"):
+                self.check({"modules.load": bad})
+
+    def test_duplicate_and_malformed_dependencies(self):
+        dep = self.files["modules.dep"]
+        for bad in (dep + b"/lib/modules/base.ko:\n", dep.removesuffix(b"aux.ko:\n"),
+                    dep.replace(b"bus.ko: base.ko", b"bus.ko: base.ko /lib/modules/base.ko"),
+                    dep.replace(b"base.ko:", b"base.ko: base.ko"),
+                    dep.replace(b": ", b":", 1), dep.replace(b": ", b":\t", 1),
+                    dep.replace(b": ", b":  ", 1), dep.replace(b"\n", b"\r\n")):
+            with self.subTest(dep=bad), self.assertRaises(ValueError):
+                self.check({"modules.dep": bad})
+
+    def test_reverse_load_requires_prerequisites_first(self):
+        # Android would visit bus before its prerequisite base with this order.
+        bad = self.files["modules.dep"].replace(b"bus.ko aux.ko base.ko", b"base.ko aux.ko bus.ko")
+        with self.assertRaisesRegex(ValueError, "dependency order"):
+            self.check({"modules.dep": bad})
+
+
 class ProductAssembly(unittest.TestCase):
     def setUp(self):
         out = ROOT / "out"

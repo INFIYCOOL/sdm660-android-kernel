@@ -164,26 +164,42 @@ def check_modprobe(system):
 def check_module_index(read, names, mount, dependencies):
     expected = {n + ".ko" for n in names}
     load = read("modules.load")
-    if not load or load.decode().split() != [n + ".ko" for n in names]:
+    # AOSP writes one basename per line. Android only reads the first token.
+    if not load or load != "".join(f"{n}.ko\n" for n in names).encode("ascii"):
         raise ValueError(f"{mount} modules.load does not match Tulip manifest")
     dep = read("modules.dep")
     if not dep or read("modules.alias") is None or read("modules.softdep") is None:
         raise ValueError(f"{mount} missing Android module indexes")
+
+    def resolve(path):
+        name = path.removeprefix(mount + "/lib/modules/")
+        if name not in expected:
+            raise ValueError(f"Unresolvable dependency {path}")
+        return name.removesuffix(".ko")
+
     indexed = set()
-    for line in dep.decode().splitlines():
-        path, deps = line.split(":", 1)
-        for entry in [path, *deps.split()]:
-            name = entry.removeprefix(mount + "/lib/modules/")
-            if name not in expected:
-                raise ValueError(f"Unresolvable dependency {entry}")
-        driver = Path(path).name.removesuffix(".ko")
-        needed = {Path(d).name.removesuffix(".ko") for d in deps.split()}
-        if needed != dependencies[driver]:
+    for line in dep.decode("ascii").removesuffix("\n").split("\n"):
+        # libmodprobe splits on literal spaces, and depmod emits one space per entry.
+        tokens = line.split(" ")
+        if not tokens[0].endswith(":") or not all(tokens):
+            raise ValueError(f"{mount} malformed modules.dep row")
+        driver = resolve(tokens[0][:-1])
+        if driver in indexed:
+            raise ValueError(f"Duplicate index entry for {driver}")
+        # Android traverses this list in reverse. Depmod may order unrelated
+        # entries differently in the kernel archive and the flattened AOSP tree.
+        loaded = set()
+        for path in reversed(tokens[1:]):
+            prerequisite = resolve(path)
+            if prerequisite == driver or prerequisite in loaded:
+                raise ValueError(f"Invalid repeated or self dependency for {driver}")
+            if not dependencies[prerequisite] <= loaded:
+                raise ValueError(f"Wrong dependency order for {driver}")
+            loaded.add(prerequisite)
+        if loaded != dependencies[driver]:
             raise ValueError(f"Wrong dependency list for {driver}")
-        if path in indexed:
-            raise ValueError(f"Duplicate index entry {path}")
-        indexed.add(path)
-    if {Path(p).name for p in indexed} != expected or len(indexed) != len(expected):
+        indexed.add(driver)
+    if indexed != set(names):
         raise ValueError(f"{mount} modules.dep does not cover the required drivers")
 
 
