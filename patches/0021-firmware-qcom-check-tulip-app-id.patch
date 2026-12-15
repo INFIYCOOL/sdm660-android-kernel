@@ -1,0 +1,17 @@
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2248,6 +2248,13 @@ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id)
+ 	if (res.resp_type != QSEECOM_SCM_RES_APP_ID)
+ 		return -EINVAL;
+ 
++	/* Tulip indexes resident clients by this ID. Never alias a malformed
++	 * full-width reply to an existing client or to the zero miss sentinel.
++	 */
++	if (IS_ENABLED(CONFIG_TULIP_QSEECOM) && res.data > U32_MAX)
++		return -EOVERFLOW;
++	if (IS_ENABLED(CONFIG_TULIP_QSEECOM) && !res.data)
++		return -ENOENT;
+ 	*app_id = res.data;
+ 	return 0;
+ }

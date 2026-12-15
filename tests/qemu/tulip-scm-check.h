@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Compile-only, included after qcom_scm.c in a disposable translation unit.
- * The caller must retain all backing storage for an unresolved transaction.
+ * Single submissions still rely on the caller to retain unresolved storage.
  * No production entry point, listener worker or continuation is installed.
  */
 enum tulip_trial_op {
@@ -26,9 +26,24 @@ struct tulip_trial_result {
 	u32 app_id;
 };
 
+/* The staging allocator supplies the synthetic address and the actual size
+ * of bytes[]. Each image is a distinct, exclusively owned allocation.
+ */
+struct tulip_trial_image {
+	u64 address;
+	u32 capacity;
+	unsigned char bytes[];
+};
+
+struct tulip_trial_images {
+	struct tulip_trial_image *library;
+	struct tulip_trial_image *app;
+};
+
 static struct {
 	struct tulip_trial_request request;
 	struct tulip_trial_result result;
+	struct tulip_trial_images images;
 } tulip_trial_pending;
 
 static bool tulip_trial_span(u64 addr, u64 len, u64 capacity)
@@ -107,6 +122,7 @@ static int tulip_trial_build(const struct tulip_trial_request *r,
 }
 
 static int tulip_trial_locked(const struct tulip_trial_request *r,
+			      struct tulip_trial_images *images,
 			      struct tulip_trial_result *out)
 {
 	struct tulip_trial_result result = { .state = TRIAL_UNCERTAIN };
@@ -155,6 +171,13 @@ static int tulip_trial_locked(const struct tulip_trial_request *r,
 		break;
 	}
 hold:
+	/* Move the entire cold pair only for this call's unresolved result.
+	 * A refused submission must never replace a previous owner's storage.
+	 */
+	if (images) {
+		tulip_trial_pending.images = *images;
+		*images = (struct tulip_trial_images){};
+	}
 	tulip_trial_pending.request = *r;
 	tulip_trial_pending.result = result;
 publish:
@@ -168,23 +191,30 @@ static int __used tulip_trial_submit(const struct tulip_trial_request *r,
 	int ret;
 
 	mutex_lock(&qcom_scm_qseecom_call_lock);
-	ret = tulip_trial_locked(r, out);
+	ret = tulip_trial_locked(r, NULL, out);
 	mutex_unlock(&qcom_scm_qseecom_call_lock);
 	return ret;
 }
 
-/* Synthetic cold miss with both images already staged. Validate both spans
- * before dispatch. This object has no allocator or production callers.
+/* The caller wipes and frees the images left in its pair after return.
+ * An unresolved step transfers both to pending until proven quiescence.
+ * This compile-only trial provides no reset or transport recovery path.
  */
 static int __used tulip_trial_cold(const struct tulip_trial_request *library,
 				   const struct tulip_trial_request *app,
 				   u32 library_class, u32 app_class,
+				   struct tulip_trial_images *images,
 				   struct tulip_trial_result *out)
 {
 	struct qcom_scm_desc scratch;
 	int ret;
 
-	if (!library || !app || !out || library->op != TRIAL_LIBRARY ||
+	if (!library || !app || !out || !images || !images->library || !images->app ||
+	    images->library == images->app ||
+	    library->address != images->library->address ||
+	    library->capacity != images->library->capacity ||
+	    app->address != images->app->address || app->capacity != images->app->capacity ||
+	    library->op != TRIAL_LIBRARY ||
 	    app->op != TRIAL_START || library_class != app_class ||
 	    (app_class != ELFCLASS32 && app_class != ELFCLASS64) ||
 	    tulip_trial_build(library, &scratch) || tulip_trial_build(app, &scratch) ||
@@ -192,9 +222,9 @@ static int __used tulip_trial_cold(const struct tulip_trial_request *library,
 	     library->address < app->address + app->length))
 		return -EINVAL;
 	mutex_lock(&qcom_scm_qseecom_call_lock);
-	ret = tulip_trial_locked(library, out);
+	ret = tulip_trial_locked(library, images, out);
 	if (!ret)
-		ret = tulip_trial_locked(app, out);
+		ret = tulip_trial_locked(app, images, out);
 	mutex_unlock(&qcom_scm_qseecom_call_lock);
 	return ret;
 }
