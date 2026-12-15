@@ -1,0 +1,136 @@
+Subject: [PATCH] block: preserve file encryption through Android default-key mappings
+
+Adapt the Android common android16-6.12 bio, fscrypt and F2FS hooks to
+sdm660-mainline/linux 7932d6f404dee758d47fd428c8ea7867b3202fb6.
+The pinned tree uses fs/crypto/block.c and already provides the encrypted
+regular-file predicate as fscrypt_needs_contents_encryption(). Preserve
+the marker on software fallback writes, bio clones and raw F2FS moves.
+Source: https://android.googlesource.com/kernel/common/+/refs/heads/android16-6.12/
+
+diff --git a/block/bio.c b/block/bio.c
+--- a/block/bio.c
++++ b/block/bio.c
+@@ -226,6 +226,9 @@
+ 	bio->bi_write_stream = 0;
+ 	bio->bi_status = 0;
+ 	bio->bi_bvec_gap_bit = 0;
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	bio->bi_skip_dm_default_key = false;
++#endif
+ 	bio->bi_iter.bi_sector = 0;
+ 	bio->bi_iter.bi_size = 0;
+ 	bio->bi_iter.bi_idx = 0;
+diff --git a/block/blk-crypto-fallback.c b/block/blk-crypto-fallback.c
+--- a/block/blk-crypto-fallback.c
++++ b/block/blk-crypto-fallback.c
+@@ -188,6 +188,7 @@
+ 	bio->bi_write_stream	= bio_src->bi_write_stream;
+ 	bio->bi_iter.bi_sector	= bio_src->bi_iter.bi_sector;
+ 	bio_clone_blkg_association(bio, bio_src);
++	bio_clone_skip_dm_default_key(bio, bio_src);
+ 
+ 	/*
+ 	 * Move page array up in the allocated memory for the bio vecs as far as
+diff --git a/include/linux/blk_types.h b/include/linux/blk_types.h
+--- a/include/linux/blk_types.h
++++ b/include/linux/blk_types.h
+@@ -229,6 +229,9 @@
+ 	 * bit is sufficient to know if any segment gap collides with the mask.
+ 	 */
+ 	u8			bi_bvec_gap_bit;
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	bool			bi_skip_dm_default_key;
++#endif
+ 
+ 	atomic_t		__bi_remaining;
+ 
+diff --git a/include/linux/blk-crypto.h b/include/linux/blk-crypto.h
+--- a/include/linux/blk-crypto.h
++++ b/include/linux/blk-crypto.h
+@@ -212,6 +212,33 @@
+ 		submit_bio(bio);
+ }
+ 
++/* A software-encrypted bounce bio no longer has a crypto context. Keep
++ * the file-contents decision independent of the presence of that context.
++ */
++static inline void bio_set_skip_dm_default_key(struct bio *bio)
++{
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	bio->bi_skip_dm_default_key = true;
++#endif
++}
++
++static inline bool bio_should_skip_dm_default_key(const struct bio *bio)
++{
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	return bio->bi_skip_dm_default_key;
++#else
++	return false;
++#endif
++}
++
++static inline void bio_clone_skip_dm_default_key(struct bio *dst,
++						const struct bio *src)
++{
++#if IS_ENABLED(CONFIG_DM_DEFAULT_KEY)
++	dst->bi_skip_dm_default_key = src->bi_skip_dm_default_key;
++#endif
++}
++
+ int __bio_crypt_clone(struct bio *dst, struct bio *src, gfp_t gfp_mask);
+ /**
+  * bio_crypt_clone - clone bio encryption context
+@@ -227,6 +254,7 @@
+ static inline int bio_crypt_clone(struct bio *dst, struct bio *src,
+ 				  gfp_t gfp_mask)
+ {
++	bio_clone_skip_dm_default_key(dst, src);
+ 	if (bio_has_crypt_ctx(src))
+ 		return __bio_crypt_clone(dst, src, gfp_mask);
+ 	return 0;
+diff --git a/fs/crypto/block.c b/fs/crypto/block.c
+--- a/fs/crypto/block.c
++++ b/fs/crypto/block.c
+@@ -232,6 +232,7 @@
+ 
+ 	if (!fscrypt_needs_contents_encryption(inode))
+ 		return;
++	bio_set_skip_dm_default_key(bio);
+ 	ci = fscrypt_get_inode_info_raw(inode);
+ 
+ 	fscrypt_generate_dun(ci, pos, dun);
+@@ -268,6 +269,9 @@
+ 	u64 next_dun[BLK_CRYPTO_DUN_ARRAY_SIZE];
+ 
+ 	if (!!bc != fscrypt_needs_contents_encryption(inode))
++		return false;
++	if (IS_ENABLED(CONFIG_DM_DEFAULT_KEY) &&
++	    bio_should_skip_dm_default_key(bio) != !!bc)
+ 		return false;
+ 	if (!bc)
+ 		return true;
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -542,6 +542,8 @@
+ 		fscrypt_set_bio_crypt_ctx(bio, inode,
+ 				(loff_t)first_idx << inode->i_blkbits,
+ 				gfp_mask);
++	else if (fscrypt_needs_contents_encryption(inode))
++		bio_set_skip_dm_default_key(bio);
+ }
+ 
+ static bool f2fs_crypt_mergeable_bio(struct bio *bio, const struct inode *inode,
+@@ -553,7 +555,10 @@
+ 	 * read/write raw data without encryption.
+ 	 */
+ 	if (fio && fio->encrypted_page)
+-		return !bio_has_crypt_ctx(bio);
++		return !bio_has_crypt_ctx(bio) &&
++		       (!IS_ENABLED(CONFIG_DM_DEFAULT_KEY) ||
++			bio_should_skip_dm_default_key(bio) ==
++			fscrypt_needs_contents_encryption(inode));
+ 
+ 	return fscrypt_mergeable_bio(bio, inode,
+ 			(loff_t)next_idx << inode->i_blkbits);

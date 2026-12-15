@@ -70,6 +70,19 @@ class ConsoleEvidence(unittest.TestCase):
                 "audit: enforcing=1 old_enforcing=0", self.entry,
                 'init: start_waiting_for_property("ro.cold_boot_done", "true"): already set']
 
+    def test_sdk_storage_requires_ordered_mounts_and_clean_enforcing(self):
+        meta = 'init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success'
+        data = 'init: [libfs_mgr] __mount(source=/dev/block/dm-8,target=/data,type=ext4)=0: Success'
+        action = 'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)'
+        base = self.enforcing_lines()
+        good = [meta, *base, data, action]
+        self.assertTrue(runner['judge'](good, require='storage')[0])
+        for lines in (good[1:], good[:-1], [*base, meta, data, action], [meta, *base, action, data],
+                      [meta, *base, data.replace('dm-8', 'vdc'), action],
+                      [meta, *base, data.replace('dm-8', 'dm-3'), action],
+                      [*good, 'avc: denied { write }']):
+            self.assertFalse(runner['judge'](lines, require='storage')[0])
+
     def test_sdk_uses_present_vendor_hardware_with_first_stage_suffix(self):
         selected = runner["sdk_boot_args"]({"/etc/init/hw/init.ranchu.rc"})
         self.assertIn("androidboot.hardware=ranchu", selected)

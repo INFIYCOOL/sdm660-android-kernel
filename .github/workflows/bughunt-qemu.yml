@@ -25,12 +25,16 @@ on:
         description: "Run mounts and require enforcing SELinux without denials on the Android SDK guest"
         type: boolean
         default: false
+      sdk_storage:
+        description: "Also exercise Android metadata encryption on disposable SDK disks (requires second stage)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: bughunt-qemu-${{ github.ref }}-${{ inputs.qseecom_experiments && 'experiments' || inputs.neutron_run || 'debug' }}
+  group: bughunt-qemu-${{ github.ref }}-${{ inputs.qseecom_experiments && 'experiments' || inputs.sdk_storage && 'sdk-storage' || inputs.neutron_run || 'debug' }}
   cancel-in-progress: false
 
 jobs:
@@ -130,7 +134,9 @@ jobs:
   qemu:
     if: ${{ !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
+    env:
+      SDK_STORAGE: ${{ inputs.sdk_storage }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,6 +150,14 @@ jobs:
 
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
+
+      - name: Stage Android default-key only in the disposable storage guest
+        if: inputs.sdk_storage
+        run: |
+          set -euo pipefail
+          test '${{ inputs.android_second_stage }}' = true
+          git -C linux apply --whitespace=error-all ../tests/qemu/sdk-{fscrypt,default-key}.patch
+          sha256sum tests/qemu/sdk-{fscrypt,default-key}.patch
 
       - name: Trace policy identity and two SDK property decisions in the debug guest
         if: inputs.android_second_stage
@@ -160,10 +174,18 @@ jobs:
           cd linux
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
+          if [[ "$SDK_STORAGE" == true ]]; then
+            scripts/config --enable DM_DEFAULT_KEY --enable BLK_INLINE_ENCRYPTION_FALLBACK
+          fi
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD --enable HW_RANDOM --enable HW_RANDOM_VIRTIO
           fi
           make olddefconfig
+          if [[ "$SDK_STORAGE" == true ]]; then
+            for option in DM_DEFAULT_KEY BLK_INLINE_ENCRYPTION_FALLBACK FS_ENCRYPTION_INLINE_CRYPT FS_VERITY QUOTA; do
+              grep -Fx "CONFIG_$option=y" .config
+            done
+          fi
           if [[ "${{ inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_CRYPTO_LIB_SHA256=y .config
           fi
@@ -246,10 +268,18 @@ jobs:
           (cd out-qemu/sdk-kernel && sha256sum --check --strict SHA256SUMS)
           gzip -n -9 < out-qemu/sdk-kernel/Image > out-qemu/sdk-kernel/Image.gz
           cp out-qemu/current/sdm636-xiaomi-tulip-shenchao.dtb out-qemu/sdk-kernel/
-          TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
+          export TULIP_FSTAB=tests/qemu/fstab.sdk-super
+          options=(--require enforcing)
+          if [[ "$SDK_STORAGE" == true ]]; then
+            python3 -I -B tests/qemu/test_sdk_storage.py
+            cat "$TULIP_FSTAB" tests/qemu/fstab.sdk-metadata > "$images/fstab.sdk"
+            export TULIP_FSTAB="$images/fstab.sdk"
+            options=(--sdk-storage --require storage)
+          fi
+          bash scripts/make-tulip-android-image.sh \
             out-qemu/sdk-kernel out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
           sha256sum "$images/emulator-only.img" >> out-qemu/guest-inputs.txt
-          python3 -I -B tests/qemu/android_second_stage.py --require enforcing out-qemu/sdk-kernel/Image "$images/emulator-only.img" \
+          python3 -I -B tests/qemu/android_second_stage.py "${options[@]}" out-qemu/sdk-kernel/Image "$images/emulator-only.img" \
             "$images/system.img" out-qemu/second-stage 2>&1 | tee out-qemu/second-stage-result.txt
 
       - uses: actions/upload-artifact@v4

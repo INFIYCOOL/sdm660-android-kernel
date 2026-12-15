@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import struct
 import subprocess
 import sys
@@ -188,8 +189,11 @@ def judge(lines, physical=False, require="entry"):
     coldboot_denied = coldboot_done = coldboot_wait = False
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
+    metadata = data_mapper = post_data = False
 
     for line in lines:
+        if not entered and re.search(r'__mount\(source=/dev/block/by-name/metadata,target=/metadata,type=ext4\)=0:', line):
+            metadata = True
         if physical:
             mount = re.search(r"__mount\(source=/dev/block/by-name/(system|vendor),target=/(\w+),type=(?:ext4|erofs)\)=0:", line)
             if mount and mount[1] == mount[2]:
@@ -221,6 +225,11 @@ def judge(lines, physical=False, require="entry"):
             if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
                 coldboot_denied = True
         if entered:
+            data = re.search(r'__mount\(source=(/dev/block/dm-\d+),target=/data,type=ext4\)=0:', line)
+            if data and data[1] not in devices and metadata:
+                data_mapper = True
+            if data_mapper and 'init: processing action (post-fs-data)' in line:
+                post_data = True
             # A start request or a wait action is not positive evidence of readiness.
             coldboot_wait |= "init: processing action (wait_for_coldboot_done)" in line
             coldboot_done |= coldboot_acknowledged(line)
@@ -251,6 +260,9 @@ def judge(lines, physical=False, require="entry"):
         "COLDBOOT_SET_DENIED": coldboot_denied,
         "COLDBOOT_WAIT_ACTION": coldboot_wait,
         "COLDBOOT_ACKNOWLEDGED": coldboot_done,
+        "METADATA_MOUNTED_FIRST_STAGE": metadata,
+        "USERDATA_MOUNTED_VIA_DM": data_mapper,
+        "POST_FS_DATA_AFTER_DM_MOUNT": post_data,
         "SERVICE_MANAGER_READY": service_ready,
         "ZYGOTE_STARTED": zygote,
         "SYS_BOOT_COMPLETED": completed,
@@ -260,17 +272,23 @@ def judge(lines, physical=False, require="entry"):
     entry = mounts_before_entry and not fatal
     clean = entry and policy and coldboot_done and not first_avc and not first_denial
     passed = {"entry": entry, "enforcing": clean,
+              "storage": clean and post_data,
               "framework": clean and service_ready and zygote and completed}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--require", choices=("entry", "enforcing", "framework"), default="enforcing")
+    parser.add_argument("--require", choices=("entry", "enforcing", "storage", "framework"), default="enforcing")
+    parser.add_argument("--sdk-storage", action="store_true", help="attach disposable SDK metadata and userdata disks")
     parser.add_argument("--tulip-physical", action="store_true", help="physical disk prepared from a checked Tulip product")
     for arg in ("kernel", "boot_img", "disk_img", "new_output_dir"):
         parser.add_argument(arg, type=Path)
     args = parser.parse_args()
+    if args.sdk_storage and args.tulip_physical:
+        parser.error("SDK disks require the SDK guest")
+    if args.require == 'storage' and not args.sdk_storage:
+        parser.error("storage evidence requires --sdk-storage")
     for p in (args.kernel, args.boot_img, args.disk_img):
         if not p.is_file():
             raise ValueError(f"Expected a regular input file: {p}")
@@ -292,7 +310,7 @@ def main():
                               ("/etc/init/hw/init.tulip.usb.rc",)]
         else:
             boot_uuid, areas = sdk_layout(args.disk_img)
-        print(f"Boot disk selected by PARTUUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)
+        print(f"Boot partition UUID={boot_uuid}; partitions: {', '.join(sorted(areas))}", flush=True)
         check_files(args.disk_img, areas["system"], work, [("/system/bin/init",),
                     ("/system/bin/bootstrap/linker64", "/system/bin/linker64"),
                     ("/system/lib64/bootstrap/libc.so", "/system/lib64/libc.so"), ("/system/etc/selinux/plat_sepolicy.cil",)])
@@ -301,7 +319,16 @@ def main():
         if not args.tulip_physical:
             android_args = sdk_boot_args(present)
             print("SDK boot options:", *android_args, flush=True)
-        android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
+        extra_disks = []
+        if args.sdk_storage:
+            if not set(optional) <= present:
+                raise ValueError('SDK storage requires the installed ranchu init and fstab')
+            # Select both targets on the same SCSI controller. A UUID would
+            # restrict Android's global by-name links to the first disk.
+            android_args.append('androidboot.boot_devices=a003c00.virtio_mmio')
+            extra_disks = runpy.run_path(str(Path(__file__).with_name('sdk_storage.py')))['create_disks'](work)
+        else:
+            android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
         overlay = work / "guest.qcow2"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", args.disk_img.resolve(), overlay], check=True)
         cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "2", "-m", "3G",
@@ -309,12 +336,12 @@ def main():
                "-initrd", initrd, "-object", "rng-random,id=rng0,filename=/dev/urandom",
                "-device", "virtio-rng-device,rng=rng0", "-device", "virtio-scsi-device,id=scsi0",
                "-drive", f"file={str(overlay).replace(',', ',,')},format=qcow2,if=none,id=android",
-               "-device", "scsi-hd,drive=android,bus=scsi0.0", "-append",
+                "-device", "scsi-hd,drive=android,bus=scsi0.0", *extra_disks, "-append",
                "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 printk.devkmsg=on " + " ".join(android_args)]
         with log.open("xb") as console:
             try:
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,
-                                    stderr=subprocess.STDOUT, timeout=600).returncode
+                                    stderr=subprocess.STDOUT, timeout=1800 if args.sdk_storage else 600).returncode
             except subprocess.TimeoutExpired:
                 rc = None
         print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")
