@@ -87,6 +87,67 @@ class ConsoleEvidence(unittest.TestCase):
                       [*good, 'avc: denied { write }']):
             self.assertFalse(runner['judge'](lines, require='storage')[0])
 
+    def test_vdc_storage_commands_require_child_exit_status(self):
+        base = self.enforcing_lines()
+        def command(name, status):
+            return (f"init: Service 'exec 4 (/system/bin/vdc {name})' "
+                    f"(pid 260) exited with status {status} waiting took 1.123000 seconds")
+        good = [*base, command("checkpoint prepareCheckpoint", 0),
+                command("keymaster earlyBootEnded", 0), command("--wait cryptfs init_user0", 0)]
+        passed, detail = runner['judge'](good, require='enforcing')
+        self.assertTrue(passed)
+        for marker in ("PREPARE_CHECKPOINT_EXITED_ZERO=1", "EARLY_BOOT_ENDED_EXITED_ZERO=1",
+                       "INIT_USER0_EXITED_ZERO=1"):
+            self.assertIn(marker, detail)
+        for name, marker in (("checkpoint prepareCheckpoint", "PREPARE_CHECKPOINT_EXITED_ZERO=0"),
+                             ("keymaster earlyBootEnded", "EARLY_BOOT_ENDED_EXITED_ZERO=0"),
+                             ("--wait cryptfs init_user0", "INIT_USER0_EXITED_ZERO=0")):
+            lines = [*base, command(name, 25 if name.endswith("init_user0") else 1)]
+            passed, detail = runner['judge'](lines, require='enforcing')
+            self.assertTrue(passed)
+            self.assertIn(marker, detail)
+            self.assertIn(f"VDC_CHILD_EXIT[{name}]={25 if name.endswith('init_user0') else 1}", detail)
+
+    def test_user0_requires_ordered_children_and_no_service_failures(self):
+        base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
+                *self.enforcing_lines(),
+                'init: [libfs_mgr] __mount(source=/dev/block/mapper/userdata,target=/data,type=ext4)=0: Success',
+                'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)']
+        exits = [f"[  401.303824] init: Service 'exec {i} (/system/bin/vdc {cmd})' "
+                 f"(pid {260+i}) exited with status 0 waiting took 5.323000 seconds"
+                 for i, cmd in enumerate(('checkpoint prepareCheckpoint', '--wait cryptfs enablefilecrypto',
+                                          'keymaster earlyBootEnded', '--wait cryptfs init_user0'), 4)]
+        self.assertTrue(runner['judge']([*base, *exits], require='user0')[0])
+        for log in ([*base, *reversed(exits)], [*exits, *base], [*base, *exits[1:]],
+                    [*base, *exits[:-1], "init: Command 'init_user0' action=post-fs-data took 1555ms and succeeded"],
+                    [*base, *exits[:-1], 'other: ' + exits[-1]], [*base, *exits, 'avc: denied { open }']):
+            self.assertFalse(runner['judge'](log, require='user0')[0])
+        for failure in ('vold: keystore2 Communication with Keystore earlyBootEnded failed error: -129',
+                        "init: Service 'keystore2' (pid 248) received signal 6",
+                        'init: Failure (reboot suppressed): init_user0_failed',
+                        'vdc: Command: cryptfs enablefilecrypto Failed: Status(-8, EX_SERVICE_SPECIFIC)',
+                        exits[-1].replace('exited with status 0', 'received signal 6'),
+                        exits[-1].replace('status 0', 'status 25')):
+            log = [*base, *exits[:2], failure, *exits[2:]]
+            passed, detail = runner['judge'](log, require='user0')
+            self.assertFalse(passed, detail)
+            self.assertIn('First storage service failure: ' + failure, detail)
+            self.assertTrue(runner['judge'](log, require='storage')[0])
+
+    def test_binder_and_apex_activity_do_not_imply_framework_ready(self):
+        log = [*self.enforcing_lines(),
+               '[ 317.269377] servicemanager: Caller(pid=239,uid=0,sid=u:r:vold:s0) Found '
+               'android.system.vold.IVold/default in framework VINTF manifest.',
+               'init: start_waiting_for_property("apexd.status", "activated"): already set',
+               "init: Wait for property 'servicemanager.ready=true' took ",
+               "other: init: ... started service 'zygote' has pid 161",
+               'init: processing action (sys.boot_completed=1) failed']
+        passed, detail = runner['judge'](log, require='framework')
+        self.assertFalse(passed)
+        for marker in ('SERVICE_MANAGER_BINDER_ACTIVITY=1', 'APEX_ACTIVATION_ACKNOWLEDGED=1',
+                       'SERVICE_MANAGER_READY=0', 'ZYGOTE_STARTED=0', 'SYS_BOOT_COMPLETED=0'):
+            self.assertIn(marker, detail)
+
     def test_sdk_uses_present_vendor_hardware_with_first_stage_suffix(self):
         selected = runner["sdk_boot_args"]({"/etc/init/hw/init.ranchu.rc"})
         self.assertIn("androidboot.hardware=ranchu", selected)

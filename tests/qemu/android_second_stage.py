@@ -160,22 +160,26 @@ def sdk_boot_args(vendor_files):
     return ["androidboot.hardware=tulip", "androidboot.super_partition=super"]
 
 
-def property_observed(line, key, value):
-    return any(marker in line for marker in (
-        f"init: processing action ({key}={value})",
-        f"init: Wait for property '{key}={value}' took ",
-        f'init: start_waiting_for_property("{key}", "{value}"): already set',
-    ))
+CONSOLE_PREFIX = re.compile(r"^(?:<\d+>)?\s*(?:\[\s*\d+\.\d+\]\s*)?(?:\[\s*T\s*\d+\]\s*)?")
+VDC_COMMANDS = {
+    'checkpoint prepareCheckpoint': 'PREPARE_CHECKPOINT',
+    '--wait cryptfs enablefilecrypto': 'ENABLE_FILE_CRYPTO',
+    'keymaster earlyBootEnded': 'EARLY_BOOT_ENDED',
+    '--wait cryptfs init_user0': 'INIT_USER0',
+}
+VDC_EXIT = re.compile(
+    r"init: Service 'exec \d+ \(/system/bin/vdc ([^)]*)\)' \(pid [1-9]\d*\) "
+    r"(exited with status|received signal) (\d+)(?: waiting took \d+(?:\.\d+)? seconds)?")
 
 
-def coldboot_acknowledged(line):
+def property_observed(message, key, value):
     # Require a complete init message. A quoted or truncated wait is insufficient.
+    prop = re.escape(f'{key}={value}')
     return re.fullmatch(
-        r"(?:<\d+>)?\s*(?:\[\s*\d+\.\d+\]\s*)?(?:\[\s*T\s*\d+\]\s*)?init: (?:"
-        r"processing action \(ro\.cold_boot_done=true\)(?: from \([^()]+\))?"
-        r"|Wait for property 'ro\.cold_boot_done=true' took \d+(?:\.\d+)?ms"
-        r'|start_waiting_for_property\("ro\.cold_boot_done", "true"\): already set)',
-        line.strip()) is not None
+        rf"init: (?:processing action \({prop}\)(?: from \([^()]+\))?"
+        rf"|Wait for property '{prop}' took \d+(?:\.\d+)?ms"
+        rf'|start_waiting_for_property\("{re.escape(key)}", "{re.escape(value)}"\): already set)',
+        message) is not None
 
 
 def judge(lines, physical=False, require="entry"):
@@ -190,6 +194,10 @@ def judge(lines, physical=False, require="entry"):
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
     metadata = data_mapper = post_data = False
+    exits = {name: [] for name in VDC_COMMANDS}
+    storage_failure = None
+    early_error = keystore_died = binder_activity = apex_activated = False
+    ordered_exits = []
 
     for line in lines:
         if not entered and not devices and re.search(r'__mount\(source=/dev/block/by-name/metadata,target=/metadata,type=ext4\)=0:', line):
@@ -225,17 +233,37 @@ def judge(lines, physical=False, require="entry"):
             if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
                 coldboot_denied = True
         if entered:
+            message = CONSOLE_PREFIX.sub('', line.strip(), count=1)
             data = re.search(r'__mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', line)
             if data and data[1] not in devices and metadata:
                 data_mapper = True
-            if data_mapper and 'init: processing action (post-fs-data)' in line:
+            if data_mapper and message.startswith('init: processing action (post-fs-data)'):
                 post_data = True
+            # A successful init exec action only confirms launch. Even a zero
+            # vdc exit can coincide with a vold error and a Keystore abort.
+            child = VDC_EXIT.fullmatch(message)
+            if child and child[1] in exits:
+                status = child[3] if child[2] == 'exited with status' else 'signal-' + child[3]
+                exits[child[1]].append(status)
+                if post_data and status == '0':
+                    ordered_exits.append(child[1])
+                if status != '0' and not storage_failure:
+                    storage_failure = line.strip()
+            early_error |= message.startswith('vold: keystore2 Communication with Keystore earlyBootEnded failed')
+            keystore_died |= bool(re.match(r"init: Service 'keystore2' \(pid \d+\) (?:received signal|exited with status) \d+\b", message))
+            if not storage_failure and (early_error or keystore_died or re.match(
+                    r"init: (?:Failure .*?: (?:enablefilecrypto|init_user0)_failed|Command '(?:installkey /data|init_user0)' .* failed:)"
+                    r"|vdc: Command: cryptfs (?:init_user0|enablefilecrypto) Failed:", message)):
+                storage_failure = line.strip()
             # A start request or a wait action is not positive evidence of readiness.
             coldboot_wait |= "init: processing action (wait_for_coldboot_done)" in line
-            coldboot_done |= coldboot_acknowledged(line)
-            service_ready |= property_observed(line, "servicemanager.ready", "true")
-            completed |= property_observed(line, "sys.boot_completed", "1")
-            if re.search(r"\binit: .*\bservice 'zygote' has pid \d+\b", line, re.I):
+            coldboot_done |= property_observed(message, 'ro.cold_boot_done', 'true')
+            service_ready |= property_observed(message, 'servicemanager.ready', 'true')
+            binder_activity |= bool(re.fullmatch(
+                r'servicemanager: Caller\(pid=[1-9]\d*,uid=\d+,sid=u:r:\w+:s0\) Found \S+ in (?:framework|device) VINTF manifest\.', message))
+            apex_activated |= property_observed(message, 'apexd.status', 'activated')
+            completed |= property_observed(message, 'sys.boot_completed', '1')
+            if re.fullmatch(r"init: \.\.\. started service 'zygote' has pid [1-9]\d*", message):
                 zygote = True
         early_failure = re.search(r"Could not (?:read logical partition metadata|locate logical partition tables)|Failed to mount required partitions early", line)
         init_failure = switched and re.search(r"(?:init:|SELinux:|linker:).*?(?:failed|cannot|unable|could not|not found|error:)", line, re.I)
@@ -250,6 +278,12 @@ def judge(lines, physical=False, require="entry"):
         detail += f"\nFirst property denial after second stage: {first_denial}"
     if first_avc:
         detail += f"\nFirst AVC denial: {first_avc}"
+    if storage_failure:
+        detail += f"\nFirst storage service failure: {storage_failure}"
+    for operation, statuses in exits.items():
+        if statuses:
+            detail += f"\nVDC_CHILD_EXIT[{operation}]={','.join(statuses)}"
+    user0 = ordered_exits == list(VDC_COMMANDS) and not storage_failure
     policy = policy_loaded and enforcing is True and not enforcement_lost
     milestones = {
         "FIRST_STAGE_MOUNTS_PASS": mounts_before_entry,
@@ -263,6 +297,12 @@ def judge(lines, physical=False, require="entry"):
         "METADATA_MOUNTED_FIRST_STAGE": metadata,
         "USERDATA_MOUNTED_VIA_DM": data_mapper,
         "POST_FS_DATA_AFTER_DM_MOUNT": post_data,
+        **{f'{label}_EXITED_ZERO': exits[cmd] == ['0'] for cmd, label in VDC_COMMANDS.items()},
+        "EARLY_BOOT_ENDED_ERROR": early_error,
+        "KEYSTORE_TERMINATED": keystore_died,
+        "ORDERED_USER0_COMMANDS_PASSED": user0,
+        "APEX_ACTIVATION_ACKNOWLEDGED": apex_activated,
+        "SERVICE_MANAGER_BINDER_ACTIVITY": binder_activity,
         "SERVICE_MANAGER_READY": service_ready,
         "ZYGOTE_STARTED": zygote,
         "SYS_BOOT_COMPLETED": completed,
@@ -273,13 +313,14 @@ def judge(lines, physical=False, require="entry"):
     clean = entry and policy and coldboot_done and not first_avc and not first_denial
     passed = {"entry": entry, "enforcing": clean,
               "storage": clean and post_data,
-              "framework": clean and service_ready and zygote and completed}[require]
+              "user0": clean and user0,
+              "framework": clean and not storage_failure and service_ready and zygote and completed}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--require", choices=("entry", "enforcing", "storage", "framework"), default="enforcing")
+    parser.add_argument("--require", choices=("entry", "enforcing", "storage", "user0", "framework"), default="enforcing")
     parser.add_argument("--sdk-storage", action="store_true", help="attach disposable SDK metadata and userdata disks")
     parser.add_argument("--tulip-physical", action="store_true", help="physical disk prepared from a checked Tulip product")
     for arg in ("kernel", "boot_img", "disk_img", "new_output_dir"):
@@ -287,7 +328,7 @@ def main():
     args = parser.parse_args()
     if args.sdk_storage and args.tulip_physical:
         parser.error("SDK disks require the SDK guest")
-    if args.require == 'storage' and not args.sdk_storage:
+    if args.require in ('storage', 'user0') and not args.sdk_storage:
         parser.error("storage evidence requires --sdk-storage")
     for p in (args.kernel, args.boot_img, args.disk_img):
         if not p.is_file():

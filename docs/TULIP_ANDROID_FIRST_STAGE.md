@@ -81,7 +81,10 @@ CI saves the original debug kernel and configuration before disabling `DEVTMPFS`
 | `--require entry` | All expected mounts before second-stage init, a system root switch and no fatal reboot or panic. Diagnostic only. |
 | `--require enforcing` (default) | Entry, successful SELinux policy load, observed enforcing mode, no transition back to permissive, positive coldboot acknowledgement and no observed property or AVC denials. |
 | `--sdk-storage --require storage` | Enforcing plus a first-stage metadata mount followed by a separate device-mapper userdata mount and `post-fs-data`. |
-| `--require framework` | Enforcing plus service manager readiness, a zygote PID and the boot-completed property. |
+| `--sdk-storage --require user0` | Storage plus ordered zero exits from `prepareCheckpoint`, `enablefilecrypto`, `earlyBootEnded` and `init_user0` after the mapped mount and `post-fs-data`. A storage command failure, reported Keystore communication error or Keystore termination fails this level. |
+| `--require framework` | Enforcing plus service manager readiness, a zygote PID, the boot-completed property and no detected storage service failure. |
+
+`VDC_CHILD_EXIT` reports the process exit status or signal, including retries. Init can log a successful launch while the child is still running. In [the read-only control](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49560993954), `earlyBootEnded` exited zero despite a vold communication error. The `user0` check covers command completion only. It cannot establish hardware-backed key operations or credential unlock. A Binder caller lookup and the APEX activation property are reported separately from `servicemanager.ready` and Zygote startup.
 
 The log checker reports individual observations even when a later requirement fails. A silent or truncated log cannot establish an unobserved milestone. Missing markers may reflect console logging limits. The SDK control covers virtual hardware only.
 
