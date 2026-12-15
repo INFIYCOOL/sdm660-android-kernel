@@ -114,7 +114,8 @@ static void dma_buf_vunmap_unlocked(struct dma_buf *b, struct iosys_map *m)
 
 static struct mutex qcom_scm_qseecom_call_lock;
 static int lookup_status, feature_error, send_error, sends, ta_status, allocations;
-static u32 app_id = 17, feature_result, result;
+static u32 app_id = 17, feature_result;
+static uint64_t result;
 static phys_addr_t pa_fixture = 0x100000;
 static u32 tz[0xa000/4];
 static bool unwritten;
@@ -181,7 +182,7 @@ static int copy_out(void *d, const void *s, size_t n)
 }
 
 #define call(cmd,p) tulip_ioctl(&file,cmd,(unsigned long)(p))
-static void exercise(bool arm, u32 pending)
+static void exercise(bool arm, uint64_t pending, int transport, bool write_version)
 {
     struct cred cred = {1000};
     struct tulip_qsee_device dev = { .refs = {1}, .ops = tulip_ops };
@@ -280,9 +281,11 @@ static void exercise(bool arm, u32 pending)
     assert(!call(cmd,&get) && sends == 1 && !allocations);
     data[1] = 99;
     pa_fixture = 0x100000;
+#ifndef TEST_PENDING_TRANSPORT
     send_error = -EAGAIN;
     assert(call(cmd,&get) == -EAGAIN && data[1] == 99);
     send_error = 0;
+#endif
     result = UINT32_MAX;
     assert(call(cmd,&get) == -EIO && data[1] == 99);
     result = 0;
@@ -360,28 +363,57 @@ static void exercise(bool arm, u32 pending)
     assert(!call(cmd,&set) && !data[6]);
     assert(call(cmd,&set) == -EPERM);
     data[0] = 0x200;
-    data[1] = 99;
+    if (write_version) {
+        assert(!call(cmd,&get));
+        memcpy(data,record,sizeof(record));
+    }
+    u32 *out = data + (write_version ? 6 : 1);
+    *out = 99;
+    sent = sends;
+    send_error = transport;
     result = pending;
-    unwritten = !pending;
-    assert(call(cmd,&get) == -EPROTO && data[1] == 99);
+    unwritten = !pending && !transport;
+    assert(call(cmd,write_version ? &set : &get) == (transport ? -ESHUTDOWN : -EPROTO));
+    assert(*out == 99 && !qcom_scm_qseecom_call_lock.locked);
     assert(call(cmd,&get) == -ENODEV && dev.offline);
+    assert(sends == sent + 1);
     assert(call(TULIP_QSEE_UNLOAD,NULL) == -ENODEV);
     assert(!tulip_release(NULL,&file) && dev.refs.refs == 1);
     assert(!dev.apps[0].clients && !dev.apps[1].clients);
     assert(!dev.apps[0].id && !dev.apps[1].id);
     assert(!cpu && !vmapped && !attached && !mapped && !buffers[0].refs && !buffers[1].refs);
-    assert(allocations == !!pending && !!tulip_pending == !!pending);
+    assert(allocations == !!(pending || transport));
+    assert(tulip_pending == (allocations ? tz : NULL));
+    if (allocations) {
+        assert(tz[0] == (write_version ? 0x207 : 0x200));
+        const u32 retry = 0x200;
+        assert(tulip_ops.version(app_id, &retry, sizeof(retry), out) == -ESHUTDOWN);
+        assert(sends == sent + 1 && !qcom_scm_qseecom_call_lock.locked);
+    }
     /* Simulated reset only in the fixture. */
+    send_error = 0;
     allocations = 0;
     tulip_pending = NULL;
     unwritten = false;
-    printf("PASS host %s dispatch, rollback, DMA, SCM framing, failure/reset case %u\n",
-           arm ? "compat" : "native", pending);
+    printf("PASS %s %s status=%d result=%llx offline, copyout and ownership\n",
+           arm ? "compat" : "native", write_version ? "SET" : "GET",
+           transport, (unsigned long long)pending);
 }
 int main(void)
 {
-    exercise(false,1);
-    exercise(true,2);
-    exercise(false,0);
+    exercise(false,1,0,false);
+    exercise(true,2,0,false);
+    exercise(false,0,0,false);
+#ifdef TEST_PENDING_TRANSPORT
+    const int errors[] = {-EAGAIN, -EIO, -EBUSY, -ETIMEDOUT, 1};
+    for (int mode = 0; mode < 4; mode++) {
+        exercise(mode & 1, 1ULL << 32, 0, mode & 2);
+        exercise(mode & 1, UINT64_MAX, 0, mode & 2);
+        for (size_t i = 0; i < ARRAY_SIZE(errors); i++) {
+            exercise(mode & 1, 0, errors[i], mode & 2);
+            exercise(mode & 1, UINT32_MAX, errors[i], mode & 2);
+        }
+    }
+#endif
     return 0;
 }

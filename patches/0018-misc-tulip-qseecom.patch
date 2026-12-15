@@ -87,15 +87,15 @@ diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
 +	dma_wmb();
 +	ret = __qcom_scm_qseecom_call(&send, &res);
 +	dma_rmb();
-+	if (ret)
-+		goto free;
-+	if (res.result == QSEECOM_RESULT_FAILURE) {
++	/* A transport error gives no completion guarantee. Ignore all
++	 * response words and retain the window until reset in that case. */
++	if (!ret && res.result == QSEECOM_RESULT_FAILURE) {
 +		ret = -EIO;
 +		goto free;
 +	}
-+	if (res.result != QSEECOM_RESULT_SUCCESS) {
++	if (ret || res.result != QSEECOM_RESULT_SUCCESS) {
 +		tulip_pending = buf;
-+		ret = -EPROTO;
++		ret = ret ? -ESHUTDOWN : -EPROTO;
 +		goto out;
 +	}
 +	if (!memchr_inv(buf + size, 0xff, len - size)) {

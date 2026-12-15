@@ -62,6 +62,7 @@ jobs:
             command -v "$tool"
           done
           bash tests/test-tulip-qseecom.sh --arm
+          python3 -I -B handoff/tulip-7.3.8/driver-5b/driver-5/sprint/rowan/shared-refs/check-host.py --live "$PWD"
 
       - name: Prepare pinned source and verify staged driver
         run: |
