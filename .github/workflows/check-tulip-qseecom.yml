@@ -133,9 +133,10 @@ jobs:
           done
           sha256sum vmlinux
 
-      - name: Compare shared references and compile isolated cold staging and listener helpers
+      - name: Check SCM results and compile isolated SCM, cold and listener helpers
         if: inputs.experiments
         run: |
           set -euo pipefail
+          bash tests/test-tulip-scm.sh
           export PATH="$RUNNER_TEMP/neutron-clang/bin:$PATH" ARCH=arm64 LLVM=1
           bash tests/test-tulip-qseecom-variants.sh linux-clang
