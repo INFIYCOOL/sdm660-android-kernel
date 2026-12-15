@@ -37,6 +37,7 @@ all:
 \t@echo '$(PRODUCT_PACKAGES)'
 \t@echo '$(PRODUCT_PROPERTY_OVERRIDES)'
 \t@echo '$(DEVICE_MANIFEST_FILE)'
+\t@echo '$(PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS)'
 '''
         drm = 'android.hardware.composer.hwc3-service.drm'
         legacy = ['hwcomposer.drm', 'android.hardware.graphics.composer@2.3-impl',
@@ -46,7 +47,8 @@ all:
                 output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
                                         input=src, cwd=ANDROID, text=True, capture_output=True,
                                         check=True).stdout.splitlines()
-                packages, properties, manifests = [line.split() for line in output]
+                packages, properties, manifests, kernel_checks = [line.split() for line in output]
+                self.assertEqual(kernel_checks, ['false' if product == 'whyred' else 'true'])
                 self.assertCountEqual([p for p in packages if 'composer' in p],
                                       legacy if product == 'whyred' else [drm])
                 self.assertEqual([p for p in properties if p.startswith('ro.hardware.hwcomposer=')],
@@ -60,7 +62,15 @@ all:
                     'android.hardware.graphics.composer', 'android.hardware.graphics.composer3')]
                 motors = [hal for hal in hals if hal.findtext('name') == 'android.hardware.vibrator']
                 motor_packages = [p for p in packages if p.startswith('android.hardware.vibrator')]
+                media = [hal for hal in hals if hal.findtext('name') == 'android.hardware.drm']
+                media_packages = [p for p in packages if p.startswith('android.hardware.drm')]
                 if product == 'whyred':
+                    self.assertCountEqual(media_packages, ['android.hardware.drm@1.0-impl',
+                                                           'android.hardware.drm@1.0-service'])
+                    factory, = media
+                    self.assertEqual((factory.get('format'), factory.findtext('version')), ('hidl', '1.0'))
+                    self.assertCountEqual([i.text for i in factory.findall('interface/name')],
+                                          ['ICryptoFactory', 'IDrmFactory'])
                     self.assertEqual(motor_packages, ['android.hardware.vibrator@1.1-service.ff'])
                     motor, = motors
                     self.assertEqual((motor.get('format'), motor.findtext('version')), ('hidl', '1.1'))
@@ -72,7 +82,9 @@ all:
                     self.assertEqual(composer.findtext('interface/name'), 'IComposer')
                     self.assertEqual(composer.findtext('interface/instance'), 'default')
                 else:
-                    # Both services install their own VINTF fragments.
+                    # These services install their own VINTF fragments.
+                    self.assertEqual(media, [])
+                    self.assertEqual(media_packages, ['android.hardware.drm-service.clearkey'])
                     self.assertEqual(composers, [])
                     self.assertEqual(motors, [])
                     self.assertEqual(motor_packages, ['android.hardware.vibrator-service.tulip'])

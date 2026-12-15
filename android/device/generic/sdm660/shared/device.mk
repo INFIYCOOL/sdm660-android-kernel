@@ -28,7 +28,11 @@ DEVICE_PACKAGE_OVERLAYS := $(LOCAL_PATH)/overlay
 PRODUCT_RUNTIMES := runtime_libart_default
 
 PRODUCT_SHIPPING_API_LEVEL := 29
+ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := true
+else
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
+endif
 
 # Enable Scoped Storage related
 $(call inherit-product, $(SRC_TARGET_DIR)/product/emulated_storage.mk)
@@ -41,11 +45,18 @@ PRODUCT_PRODUCT_PROPERTIES := \
     persist.adb.nonblocking_ffs=0 \
     ro.adb.nonblocking_ffs=0
 
-# Display
+# Media DRM
+ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+# The AOSP service installs its own IDrmFactory/clearkey fragment and init RC.
+PRODUCT_PACKAGES += android.hardware.drm-service.clearkey
+else
 PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
-    android.hardware.drm@1.0-service \
-    libGLES_mesa
+    android.hardware.drm@1.0-service
+endif
+
+# Display
+PRODUCT_PACKAGES += libGLES_mesa
 
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.hardware.gralloc=minigbm_msm \
