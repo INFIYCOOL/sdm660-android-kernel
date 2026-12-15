@@ -19,8 +19,11 @@ jobs:
       - name: Deps
         # gcc-aarch64-linux-gnu is only for the userspace test init; the KERNEL is built by clang.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
+          # All build dependencies come from the runner's signed Ubuntu archives.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
             device-tree-compiler zstd kmod cpio mkbootimg libarchive-tools curl xz-utils git python3
 
       - name: Check Tulip framebuffer and reserved memory
