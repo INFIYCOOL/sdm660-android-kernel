@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Disposable ARM64 initramfs only; all keys and data are synthetic. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/dm-ioctl.h>
+#include <linux/fscrypt.h>
+#include <linux/loop.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define IMAGE_SIZE (32 * 1024 * 1024)
+#define MAPPER "/dev/tulip-fscrypt-key"
+#define MOUNTPOINT "/tmp/default-key-mnt"
+
+struct fscrypt_mapping {
+	struct dm_ioctl header;
+	struct dm_target_spec target;
+	char params[512];
+};
+
+static void mapping_reset(struct fscrypt_mapping *table)
+{
+	memset(table, 0, sizeof(*table));
+	table->header.version[0] = DM_VERSION_MAJOR;
+	table->header.version[1] = DM_VERSION_MINOR;
+	table->header.version[2] = DM_VERSION_PATCHLEVEL;
+	table->header.data_size = sizeof(*table);
+	table->header.data_start = sizeof(table->header);
+	strcpy(table->header.name, "tulip-fscrypt-key-test");
+}
+
+static bool mapping_create(int dm, bool *created, bool *node)
+{
+	struct fscrypt_mapping table;
+	dev_t dev;
+
+	mapping_reset(&table);
+	if (ioctl(dm, DM_DEV_CREATE, &table))
+		return false;
+	*created = true;
+	dev = table.header.dev;
+	mapping_reset(&table);
+	table.header.target_count = 1;
+	table.target.length = IMAGE_SIZE / 512;
+	strcpy(table.target.target_type, "default-key");
+	/* Public fixture key, distinct from the fscrypt master key below. */
+	strcpy(table.params, "aes-xts-plain64 "
+	       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	       "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+	       " 0 7:1 0 2 sector_size:4096 iv_large_sectors");
+	table.target.next = (sizeof(table.target) + strlen(table.params) + 8) & ~7U;
+	if (ioctl(dm, DM_TABLE_LOAD, &table))
+		return false;
+	mapping_reset(&table);
+	if (ioctl(dm, DM_DEV_SUSPEND, &table) || mknod(MAPPER, S_IFBLK | 0600, dev))
+		return false;
+	*node = true;
+	return true;
+}
+
+static bool mapping_remove(int dm, bool *created, bool *node)
+{
+	struct fscrypt_mapping table;
+
+	if (*created) {
+		mapping_reset(&table);
+		if (ioctl(dm, DM_DEV_REMOVE, &table))
+			return false;
+		*created = false;
+	}
+	if (*node) {
+		if (unlink(MAPPER))
+			return false;
+		*node = false;
+	}
+	return true;
+}
+
+static bool add_key(int root, struct fscrypt_policy_v2 *policy, bool first)
+{
+	struct fscrypt_add_key_arg *arg = calloc(1, sizeof(*arg) + 64);
+	bool ok;
+
+	if (!arg)
+		return false;
+	arg->key_spec.type = FSCRYPT_KEY_SPEC_TYPE_IDENTIFIER;
+	arg->raw_size = 64;
+	for (unsigned int i = 0; i < arg->raw_size; i++)
+		arg->raw[i] = 0x80 + i;
+	ok = !ioctl(root, FS_IOC_ADD_ENCRYPTION_KEY, arg);
+	if (ok && first)
+		memcpy(policy->master_key_identifier, arg->key_spec.u.identifier,
+		       FSCRYPT_KEY_IDENTIFIER_SIZE);
+	if (ok && memcmp(policy->master_key_identifier, arg->key_spec.u.identifier,
+			 FSCRYPT_KEY_IDENTIFIER_SIZE)) {
+		errno = EILSEQ;
+		ok = false;
+	}
+	explicit_bzero(arg, sizeof(*arg) + 64);
+	free(arg);
+	return ok;
+}
+
+static bool key_status(int root, const struct fscrypt_key_specifier *key, unsigned expected)
+{
+	struct fscrypt_get_key_status_arg arg = { .key_spec = *key };
+
+	if (ioctl(root, FS_IOC_GET_ENCRYPTION_KEY_STATUS, &arg))
+		return false;
+	if (arg.status != expected) {
+		errno = EILSEQ;
+		return false;
+	}
+	return true;
+}
+
+static bool keyless_lookup(int root)
+{
+	int dir = openat(root, "encrypted", O_RDONLY | O_DIRECTORY);
+	int file, saved;
+	bool ok;
+
+	if (dir < 0)
+		return false;
+	file = openat(dir, "sample", O_RDONLY);
+	saved = errno;
+	ok = file < 0 && (saved == ENOKEY || saved == ENOENT);
+	if (file >= 0)
+		close(file);
+	close(dir);
+	errno = ok ? saved : EILSEQ;
+	return ok;
+}
+
+static bool read_sample(int root, const unsigned char *plain, size_t size)
+{
+	unsigned char data[65536];
+	struct stat st;
+	int file = openat(root, "encrypted/sample", O_RDONLY);
+	bool ok = false;
+
+	if (file < 0)
+		return false;
+	if (fstat(file, &st) || pread(file, data, size, 0) != (ssize_t)size)
+		goto out;
+	ok = st.st_size == (off_t)size && !memcmp(data, plain, size);
+	if (!ok)
+		errno = EILSEQ;
+out:
+	close(file);
+	return ok;
+}
+
+bool test_default_key_fscrypt(void)
+{
+	struct fscrypt_policy_v2 policy = {
+		.version = FSCRYPT_POLICY_V2,
+		.contents_encryption_mode = FSCRYPT_MODE_AES_256_XTS,
+		.filenames_encryption_mode = FSCRYPT_MODE_AES_256_CTS,
+		.flags = FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32 | FSCRYPT_POLICY_FLAGS_PAD_16,
+	};
+	struct fscrypt_remove_key_arg remove = {
+		.key_spec.type = FSCRYPT_KEY_SPEC_TYPE_IDENTIFIER,
+	};
+	static unsigned char plain[65536];
+	static unsigned char block[65536] __attribute__((aligned(4096)));
+	unsigned char raw_super[2], mapped_super[2];
+	struct stat st;
+	int seed = -1, backing = -1, loop = -1, dm = -1, mapped = -1;
+	int root = -1, dir = -1, file = -1;
+	bool attached = false, created = false, node = false, mounted = false, ok = false;
+	const char *stage = "ext4 seed";
+
+	seed = open("/ext4.img", O_RDONLY | O_NOFOLLOW);
+	if (seed < 0 || fstat(seed, &st) || !S_ISREG(st.st_mode) || st.st_size != IMAGE_SIZE)
+		goto out;
+	stage = "RAM backing";
+	backing = open("/tmp/fscrypt-key.img", O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (backing < 0)
+		goto out;
+	if (unlink("/tmp/fscrypt-key.img") || ftruncate(backing, IMAGE_SIZE))
+		goto out;
+	stage = "loop setup";
+	loop = open("/dev/loop1", O_RDWR);
+	if (loop < 0 || ioctl(loop, LOOP_SET_FD, backing))
+		goto out;
+	attached = true;
+	stage = "mapper setup";
+	dm = open("/dev/mapper/control", O_RDWR);
+	if (dm < 0 || !mapping_create(dm, &created, &node))
+		goto out;
+	stage = "encrypt ext4 seed";
+	mapped = open(MAPPER, O_RDWR | O_DIRECT);
+	if (mapped < 0)
+		goto out;
+	/* Every image block, including zero blocks, passes through the metadata key. */
+	for (off_t offset = 0; offset < IMAGE_SIZE; offset += sizeof(block)) {
+		if (pread(seed, block, sizeof(block), offset) != sizeof(block) ||
+		    pwrite(mapped, block, sizeof(block), offset) != sizeof(block))
+			goto out;
+	}
+	if (fsync(mapped))
+		goto out;
+	close(mapped);
+	mapped = open(MAPPER, O_RDONLY);
+	stage = "encrypted superblock";
+	if (mapped < 0 || pread(mapped, mapped_super, 2, 1080) != 2 ||
+	    pread(backing, raw_super, 2, 1080) != 2)
+		goto out;
+	if (memcmp(mapped_super, "\x53\xef", 2) || !memcmp(raw_super, mapped_super, 2)) {
+		errno = EILSEQ;
+		goto out;
+	}
+	close(mapped);
+	mapped = -1;
+	stage = "ext4 mount";
+	if (mkdir(MOUNTPOINT, 0700) ||
+	    mount(MAPPER, MOUNTPOINT, "ext4", MS_NODEV | MS_NOSUID, "inlinecrypt"))
+		goto out;
+	mounted = true;
+	root = open(MOUNTPOINT, O_RDONLY | O_DIRECTORY);
+	stage = "fscrypt policy";
+	if (root < 0 || !add_key(root, &policy, true) || mkdirat(root, "encrypted", 0700))
+		goto out;
+	dir = openat(root, "encrypted", O_RDONLY | O_DIRECTORY);
+	if (dir < 0 || ioctl(dir, FS_IOC_SET_ENCRYPTION_POLICY, &policy))
+		goto out;
+	memcpy(remove.key_spec.u.identifier, policy.master_key_identifier,
+	       FSCRYPT_KEY_IDENTIFIER_SIZE);
+	stage = "encrypted file write";
+	for (size_t i = 0; i < sizeof(plain); i++)
+		plain[i] = (unsigned char)(i * 17 + (i >> 8) + (i >> 12));
+	file = openat(dir, "sample", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	if (file < 0 || write(file, plain, sizeof(plain)) != sizeof(plain) ||
+	    fsync(file) || fsync(dir) || fsync(root))
+		goto out;
+	close(file);
+	close(dir);
+	file = dir = -1;
+	stage = "fscrypt key eviction";
+	/* No encrypted inode may remain open when requiring complete removal. */
+	if (!key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
+	    ioctl(root, FS_IOC_REMOVE_ENCRYPTION_KEY, &remove))
+		goto out;
+	if (remove.removal_status_flags) {
+		errno = EBUSY;
+		goto out;
+	}
+	if (!key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_ABSENT) ||
+	    !keyless_lookup(root))
+		goto out;
+	stage = "read after key restoration";
+	if (!add_key(root, &policy, false) ||
+	    !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
+	    !read_sample(root, plain, sizeof(plain)))
+		goto out;
+	close(root);
+	root = -1;
+	stage = "unmount and metadata key eviction";
+	if (umount(MOUNTPOINT))
+		goto out;
+	mounted = false;
+	if (!mapping_remove(dm, &created, &node))
+		goto out;
+	stage = "mapper recreation and remount";
+	if (!mapping_create(dm, &created, &node) ||
+	    mount(MAPPER, MOUNTPOINT, "ext4", MS_NODEV | MS_NOSUID, "inlinecrypt"))
+		goto out;
+	mounted = true;
+	root = open(MOUNTPOINT, O_RDONLY | O_DIRECTORY);
+	stage = "keyless remount";
+	if (root < 0 || !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_ABSENT) ||
+	    !keyless_lookup(root))
+		goto out;
+	stage = "read after remount and key restoration";
+	if (!add_key(root, &policy, false) ||
+	    !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
+	    !read_sample(root, plain, sizeof(plain)))
+		goto out;
+	ok = true;
+out:
+	if (!ok)
+		fprintf(stderr, "default-key fscrypt %s failed (errno %d)\n", stage, errno);
+	if (file >= 0)
+		close(file);
+	if (dir >= 0)
+		close(dir);
+	if (root >= 0)
+		close(root);
+	if (mapped >= 0)
+		close(mapped);
+	if (mounted && umount(MOUNTPOINT)) {
+		perror("default-key fscrypt cleanup unmount");
+		ok = false;
+	}
+	if (!mapping_remove(dm, &created, &node)) {
+		perror("default-key fscrypt cleanup mapper");
+		ok = false;
+	}
+	if (attached && ioctl(loop, LOOP_CLR_FD, 0)) {
+		perror("default-key fscrypt cleanup loop");
+		ok = false;
+	}
+	if (dm >= 0)
+		close(dm);
+	if (loop >= 0)
+		close(loop);
+	if (backing >= 0)
+		close(backing);
+	if (seed >= 0)
+		close(seed);
+	return ok;
+}

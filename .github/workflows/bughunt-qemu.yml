@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       default_key_only:
-        description: "Run the ARM64 default-key known-answer test in a small guest"
+        description: "Run ARM64 default-key vectors and ext4 fscrypt key eviction/remount"
         type: boolean
         default: false
 
@@ -53,7 +53,7 @@ jobs:
       - name: Boot isolated ARM64 default-key test
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross flex bison bc libssl-dev libelf-dev cpio qemu-system-arm
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross flex bison bc libssl-dev libelf-dev cpio qemu-system-arm e2fsprogs
           bash tests/qemu/run-default-key.sh
       - uses: actions/upload-artifact@v4
         if: always()

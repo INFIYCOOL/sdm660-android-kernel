@@ -130,6 +130,8 @@ done:
 #include <sys/mount.h>
 #include <sys/reboot.h>
 
+bool test_default_key_fscrypt(void);
+
 int main(void)
 {
 	if (getpid() != 1)
@@ -145,6 +147,8 @@ int main(void)
 	dup2(fd, 2);
 	bool ok = !mount("tmpfs", "/tmp", "tmpfs", 0, NULL) && test_default_key();
 	dprintf(1, "DEFAULT-KEY: %s\n", ok ? "PASS" : "FAIL");
+	bool fscrypt_ok = ok && test_default_key_fscrypt();
+	dprintf(1, "DEFAULT-KEY-FSCRYPT: %s\n", fscrypt_ok ? "PASS" : "FAIL");
 	reboot(RB_POWER_OFF);
 	return 1;
 }

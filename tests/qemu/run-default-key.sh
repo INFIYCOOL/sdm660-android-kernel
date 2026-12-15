@@ -14,27 +14,36 @@ export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
         -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e SHMEM -e TMPFS \
         -e BLOCK -e BLK_DEV -e BLK_DEV_LOOP --set-val BLK_DEV_LOOP_MIN_COUNT 8 \
         -e MD -e BLK_DEV_DM -e FS_ENCRYPTION -e EXT4_FS -e F2FS_FS \
-        -e CRYPTO -e CRYPTO_AES -e CRYPTO_XTS -e DM_DEFAULT_KEY \
+        -e CRYPTO -e CRYPTO_AES -e CRYPTO_XTS -e CRYPTO_CTS -e KEYS -e DM_DEFAULT_KEY \
+        -e VIRTIO_MENU -e VIRTIO_MMIO -e HW_RANDOM -e HW_RANDOM_VIRTIO \
         -e FUTEX -e POSIX_TIMERS -e MULTIUSER -e PROC_FS -e SYSFS
     make -s olddefconfig
     cp .config ../out-key/kernel.config
     for opt in DM_DEFAULT_KEY FS_ENCRYPTION_INLINE_CRYPT BLK_INLINE_ENCRYPTION_FALLBACK \
         BLK_DEV_LOOP CRYPTO_XTS CRYPTO_AES DEVTMPFS TMPFS BINFMT_ELF RD_GZIP \
-        SERIAL_AMBA_PL011_CONSOLE ARM_PSCI_FW EXT4_FS F2FS_FS; do
+        SERIAL_AMBA_PL011_CONSOLE ARM_PSCI_FW EXT4_FS F2FS_FS FS_ENCRYPTION \
+        KEYS CRYPTO_CTS HW_RANDOM_VIRTIO VIRTIO_MMIO; do
         grep -Fx "CONFIG_$opt=y" .config || { echo "missing CONFIG_$opt"; exit 1; }
     done
     make -s -j"$(nproc)" drivers/md/dm-default-key.o fs/crypto/block.o fs/f2fs/data.o
     make -s -j"$(nproc)" Image
 )
 aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror -DTULIP_DEFAULT_KEY_INIT \
-    tests/qemu/default-key.c -o out-key/rd/init
-(cd out-key/rd && printf 'init\n' | cpio -o -H newc | gzip -n > ../initrd.gz)
+    tests/qemu/default-key.c tests/qemu/default-key-fscrypt.c -o out-key/rd/init
+# Empty public fixture only. The guest encrypts it through dm-default-key before mounting.
+truncate -s 32M out-key/rd/ext4.img
+mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes -E lazy_itable_init=0,lazy_journal_init=0 \
+    out-key/rd/ext4.img
+(cd out-key/rd && printf 'init\next4.img\n' | cpio -o -H newc | gzip -n > ../initrd.gz)
 sha256sum linux/arch/arm64/boot/Image out-key/{kernel.config,initrd.gz} \
-    tests/qemu/sdk-{fscrypt,default-key}.patch > out-key/inputs.txt
-timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 512M \
+    out-key/rd/ext4.img tests/qemu/default-key{,-fscrypt}.c \
+    tests/qemu/run-default-key.sh tests/qemu/sdk-{fscrypt,default-key}.patch > out-key/inputs.txt
+timeout 180 qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 512M \
+    -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-device,rng=rng0 \
     -nographic -no-reboot -nic none -kernel linux/arch/arm64/boot/Image \
     -initrd out-key/initrd.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1' \
     2>&1 | tee out-key/console.log
 grep -F 'DEFAULT-KEY: PASS' out-key/console.log
+grep -F 'DEFAULT-KEY-FSCRYPT: PASS' out-key/console.log
 grep -F 'Power down' out-key/console.log
-if grep -E 'DEFAULT-KEY: FAIL|BUG:|WARNING:|Kernel panic|Oops:' out-key/console.log; then exit 1; fi
+if grep -E 'DEFAULT-KEY(-FSCRYPT)?: FAIL|BUG:|WARNING:|Kernel panic|Oops:' out-key/console.log; then exit 1; fi
