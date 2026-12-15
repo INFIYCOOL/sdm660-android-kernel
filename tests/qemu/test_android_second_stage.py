@@ -110,6 +110,17 @@ class ConsoleEvidence(unittest.TestCase):
                         mapped.replace('r/w', 'ro'), 'other: ' + mapped):
             self.assertFalse(runner['judge']([*base, *sequence[:6], changed, *sequence[7:]], require='storage')[0])
         self.assertFalse(runner['judge']([*base, *sequence, unmount], require='storage')[0])
+        # A new complete mount must have its own post-fs-data and child exits.
+        remounted = [*base, *sequence, unmount, *sequence[:-1]]
+        passed, detail = runner['judge'](remounted, require='storage')
+        self.assertFalse(passed, detail)
+        self.assertIn('POST_FS_DATA_AFTER_DM_MOUNT=0', detail)
+        exits = [f"init: Service 'exec {i} (/system/bin/vdc {cmd})' "
+                 f"(pid {260+i}) exited with status 0 waiting took 1.000000 seconds"
+                 for i, cmd in enumerate(runner['VDC_COMMANDS'], 4)]
+        self.assertTrue(runner['judge']([*base, *sequence, *exits], require='user0')[0])
+        stale = [*base, *sequence, *exits, unmount, *sequence]
+        self.assertFalse(runner['judge'](stale, require='user0')[0])
         self.assertFalse(runner['judge']([*base, *(line.replace('dm-52', 'dm-3') for line in sequence)], require='storage')[0])
 
     def test_vdc_storage_commands_require_child_exit_status(self):
@@ -143,6 +154,10 @@ class ConsoleEvidence(unittest.TestCase):
                  for i, cmd in enumerate(('checkpoint prepareCheckpoint', '--wait cryptfs enablefilecrypto',
                                           'keymaster earlyBootEnded', '--wait cryptfs init_user0'), 4)]
         self.assertTrue(runner['judge']([*base, *exits], require='user0')[0])
+        for extra in exits:
+            # Extra successful exits before post-fs-data are still duplicates.
+            passed, detail = runner['judge']([*base[:-1], extra, base[-1], *exits], require='user0')
+            self.assertFalse(passed, detail)
         for log in ([*base, *reversed(exits)], [*exits, *base], [*base, *exits[1:]],
                     [*base, *exits[:-1], "init: Command 'init_user0' action=post-fs-data took 1555ms and succeeded"],
                     [*base, *exits[:-1], 'other: ' + exits[-1]], [*base, *exits, 'avc: denied { open }']):

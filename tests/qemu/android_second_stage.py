@@ -290,6 +290,10 @@ def judge(lines, physical=False, require="entry"):
             if metadata and not physical:
                 userdata.observe(message, devices)
             data_mapper = direct_mount or userdata.phase == 'complete'
+            if not data_mapper:
+                # Evidence from an earlier mount cannot complete a later one.
+                post_data = vendor_policy = False
+                ordered_exits.clear()
             if data_mapper and message.startswith('init: processing action (post-fs-data)'):
                 post_data = True
             if post_data and re.fullmatch(r'init: Encryption policy of /data/vendor set to [0-9a-f]{32} v2 modes 1/4 flags 0x[0-9a-f]+', message):
@@ -338,7 +342,8 @@ def judge(lines, physical=False, require="entry"):
     for operation, statuses in exits.items():
         if statuses:
             detail += f"\nVDC_CHILD_EXIT[{operation}]={','.join(statuses)}"
-    user0 = data_mapper and ordered_exits == list(VDC_COMMANDS) and not storage_failure
+    user0 = (data_mapper and ordered_exits == list(VDC_COMMANDS)
+             and all(statuses == ['0'] for statuses in exits.values()) and not storage_failure)
     policy = policy_loaded and enforcing is True and not enforcement_lost
     milestones = {
         "FIRST_STAGE_MOUNTS_PASS": mounts_before_entry,
