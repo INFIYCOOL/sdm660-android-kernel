@@ -56,6 +56,7 @@ sha256sum .config Module.symvers
 python3 -I -B "$scripts/check-tulip-modules.py" "$work/modules.tar"
 stage="$scripts/stage-tulip-early-modules.py"
 python3 -I -B "$stage" "$work" "$work/early"
+python3 -I -B "$root/tests/tulip-entropy/test_startup.py" --modules-dep "$work/early/lib/modules/$release/modules.dep"
 python3 -I -B "$stage" "$work" "$work/vendor" --qemu-vendor
 
 # Check the same decompressed bytes Android packaging uses. kmod only reads files.

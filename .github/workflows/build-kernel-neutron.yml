@@ -78,6 +78,7 @@ jobs:
           root=$(mktemp -d "$RUNNER_TEMP/tulip-modules.XXXXXXXX")
           python3 -I -B scripts/stage-tulip-early-modules.py out-neutron "$root"
           release=$(basename "$root"/lib/modules/*)
+          python3 -I -B tests/tulip-entropy/test_startup.py --modules-dep "$root/lib/modules/$release/modules.dep"
           modprobe -d "$root" -S "$release" --show-depends qcom-rng
           modprobe -d "$root" -S "$release" --show-depends novatek-nvt-ts
 

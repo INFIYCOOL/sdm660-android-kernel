@@ -1,0 +1,114 @@
+--- a/drivers/firmware/smccc/smccc.c
++++ b/drivers/firmware/smccc/smccc.c
+@@ -85,12 +85,17 @@ static int __init smccc_devices_init(void)
+ {
+ 	struct platform_device *pdev;
+ 
++	pr_info("TULIP_RNG smccc=%x conduit=%u trng=%u\n",
++		smccc_version, (unsigned int)arm_smccc_1_1_get_conduit(),
++		(unsigned int)smccc_trng_available);
+ 	if (smccc_trng_available) {
+ 		pdev = platform_device_register_simple("smccc_trng", -1,
+ 						       NULL, 0);
+ 		if (IS_ERR(pdev))
+ 			pr_err("smccc_trng: could not register device: %ld\n",
+ 			       PTR_ERR(pdev));
++		else
++			pr_info("TULIP_RNG platform=smccc_trng\n");
+ 	}
+ 
+ 	return 0;
+--- a/drivers/char/hw_random/arm_smccc_trng.c
++++ b/drivers/char/hw_random/arm_smccc_trng.c
+@@ -97,16 +97,21 @@
+ static int smccc_trng_probe(struct platform_device *pdev)
+ {
+ 	struct hwrng *trng;
++	int ret;
+ 
+ 	trng = devm_kzalloc(&pdev->dev, sizeof(*trng), GFP_KERNEL);
+-	if (!trng)
++	if (!trng) {
++		pr_info("TULIP_RNG smccc_alloc=%d\n", -ENOMEM);
+ 		return -ENOMEM;
++	}
+ 
+ 	trng->name = "smccc_trng";
+ 	trng->read = smccc_trng_read;
+ 
+-	return devm_hwrng_register(&pdev->dev, trng);
++	ret = devm_hwrng_register(&pdev->dev, trng);
++	pr_info("TULIP_RNG smccc_register=%d\n", ret);
++	return ret;
+ }
+ 
+ static struct platform_driver smccc_trng_driver = {
+ 	.driver = {
+--- a/drivers/char/hw_random/core.c
++++ b/drivers/char/hw_random/core.c
+@@ -243,14 +243,25 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 	int err = 0;
+ 	int bytes_read, len;
+ 	struct hwrng *rng;
++	char comm[TASK_COMM_LEN];
++	bool trace = size && !strcmp(get_task_comm(comm, current), "prng_seeder");
++	const char *selected = "none";
++	const char *step = "lookup";
+ 
+ 	while (size) {
+ 		rng = get_current_rng();
++		selected = "none";
++		step = "lookup";
+ 		if (!rng) {
+ 			err = -ENODEV;
+ 			goto out;
+ 		}
++		if (trace) {
++			selected = !strcmp(rng->name, "smccc_trng") ? "smccc_trng" :
++				   !strcmp(rng->name, "qcom_hwrng") ? "qcom_hwrng" : "other";
++			step = "lock";
++		}
+ 
+ 		if (mutex_lock_interruptible(&reading_mutex)) {
+ 			err = -ERESTARTSYS;
+ 			goto out_put;
+@@ -258,7 +269,10 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 		if (!data_avail) {
++			step = "refill";
+ 			bytes_read = rng_get_data(rng, rng_buffer,
+ 				rng_buffer_size(),
+ 				!(filp->f_flags & O_NONBLOCK));
++			if (trace && !bytes_read)
++				pr_info_once("TULIP_RNG empty=%s\n", selected);
+ 			if (bytes_read < 0) {
+ 				err = bytes_read;
+ 				goto out_unlock_reading;
+@@ -269,7 +283,9 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 			}
+ 
+ 			data_avail = bytes_read;
+-		}
++		} else {
++			step = "cached";
++		}
+ 
+ 		len = data_avail;
+ 		if (len) {
+@@ -304,6 +320,9 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 	}
+ out:
+ 	memzero_explicit(buffer, sizeof(buffer));
++	if (trace)
++		pr_info_ratelimited("TULIP_RNG selected=%s step=%s copied=%zd err=%d\n",
++				    selected, step, ret, err);
+ 	return ret ? : err;
+ 
+ out_unlock_reading:
+@@ -774,6 +793,7 @@ static int __init hwrng_modinit(void)
+ 	if (ret)
+ 		goto pm_err;
+ 
++	pr_info("TULIP_RNG core=ready\n");
+ 	return 0;
+ 
+ pm_err:
