@@ -50,6 +50,8 @@ These checks cover the packed boot image, declared image budgets, staged module 
 
 ## SDK control with real second-stage init in QEMU
 
+The console report distinguishes the bootstrap, normal and snapshot phases of APEX activation. `APEX_NORMAL_PACKAGE_MOUNTS` counts successful mount messages. `APEX_ACTIVATION_ACKNOWLEDGED` and `KEYSTORE_MODULE_HASH_ACKNOWLEDGED` require separate init observations. For odsign, snapshotde, the vendor module loader and zram modprobe, each `SDK_SERVICE_EXIT` includes the PID, status and whether init logged the matching start. An exit signal or a missing acknowledgement remains visible even when the guest passes the storage check.
+
 For the demo **ROM for the phone**, use the [Tulip Android product and same-image QEMU test](TULIP_DEMO_ROM.md). The SDK path below is only a control, not a ROM for Tulip.
 
 The optional `android_second_stage` input to `bughunt-qemu.yml` runs the three mount regressions first, then boots Android's **real system-side init** with its matching vendor and platform policy. This uses an emulator-only fstab, not a change to either handset image. SELinux is not set permissive.

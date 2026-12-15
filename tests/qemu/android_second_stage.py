@@ -189,6 +189,95 @@ def property_observed(message, key, value):
         message) is not None
 
 
+class SDKProgress:
+    """Independent serial observations, not storage or framework success gates."""
+
+    services = {
+        'apexd-bootstrap': 'APEX_BOOTSTRAP',
+        'apexd': 'APEX_NORMAL',
+        'apexd-snapshotde': 'APEX_SNAPSHOTDE',
+        'odsign': 'ODSIGN',
+        'vendor.dlkm_loader': 'VENDOR_DLKM_LOADER',
+    }
+    properties = {
+        ('keystore.module_hash.sent', 'true'): 'KEYSTORE_MODULE_HASH_ACKNOWLEDGED',
+        ('apexd.status', 'ready'): 'APEX_READY_ACKNOWLEDGED',
+        ('odsign.key.done', '1'): 'ODSIGN_KEY_DONE_ACKNOWLEDGED',
+        ('odsign.verification.done', '1'): 'ODSIGN_VERIFICATION_ACKNOWLEDGED',
+    }
+    start = re.compile(r"init: \.\.\. started service '([^']+)' has pid ([1-9]\d*)")
+    exit = re.compile(
+        r"init: Service '([^']+)' \(pid ([1-9]\d*)\) (exited with status|received signal) (\d+)"
+        r"(?: waiting took \d+(?:\.\d+)? seconds| oneshot service took \d+(?:\.\d+)? seconds in background)?")
+
+    def __init__(self):
+        labels = [*self.services.values(), 'ZRAM_MODPROBE']
+        self.starts = {label: [] for label in labels}
+        self.exits = {label: [] for label in labels}
+        self.pending = set()
+        self.acknowledged = {label: False for label in self.properties.values()}
+        self.mounts = self.decompressions = self.activation_errors = 0
+        self.activation_reported = self.onstart_done = self.marked_activated = False
+
+    def label(self, service):
+        if re.fullmatch(r'exec \d+ \(/system/bin/modprobe -a -d /system/lib/modules zram\.ko\)', service):
+            return 'ZRAM_MODPROBE'
+        return self.services.get(service)
+
+    def observe(self, message):
+        for (key, value), label in self.properties.items():
+            self.acknowledged[label] |= property_observed(message, key, value)
+        # The exact apexd tag excludes bootstrap and snapshotde. Counts are
+        # progress only: individual mounts and a package summary are not an
+        # init acknowledgement that apexd.status has reached activated.
+        self.mounts += bool(re.fullmatch(r'apexd: Successfully mounted package \S+ on \S+ duration=\d+', message))
+        self.decompressions += bool(re.fullmatch(r'apexd: Processing compressed APEX \S+', message))
+        self.activation_errors += message.startswith((
+            'apexd: Failed to process compressed APEX:', 'apexd: Failed to activate '))
+        self.activation_reported |= bool(re.fullmatch(r'apexd: Activated \d+ packages\.', message))
+        self.onstart_done |= bool(re.fullmatch(r'apexd: OnStart done, duration=\d+', message))
+        self.marked_activated |= message == 'apexd: Marking APEXd as activated'
+        started = self.start.fullmatch(message)
+        if started and (label := self.label(started[1])):
+            identity = (started[1], started[2])
+            self.starts[label].append(identity)
+            self.pending.add(identity)
+        exited = self.exit.fullmatch(message)
+        if exited and (label := self.label(exited[1])):
+            identity = (exited[1], exited[2])
+            matched = identity in self.pending
+            self.pending.discard(identity)
+            status = exited[4] if exited[3] == 'exited with status' else 'signal-' + exited[4]
+            self.exits[label].append((*identity, status, matched))
+
+    def report(self):
+        observations = {
+            'APEX_NORMAL_PACKAGE_MOUNTS': self.mounts,
+            'APEX_NORMAL_DECOMPRESSION_ATTEMPTS': self.decompressions,
+            'APEX_NORMAL_ACTIVATION_ERRORS': self.activation_errors,
+            'APEX_NORMAL_ACTIVATION_REPORTED': self.activation_reported,
+            'APEX_NORMAL_ONSTART_DONE': self.onstart_done,
+            'APEX_NORMAL_MARKED_ACTIVATED': self.marked_activated,
+            **self.acknowledged,
+        }
+        details = []
+        for label, exits in self.exits.items():
+            starts = self.starts[label]
+            observations.update({
+                f'{label}_STARTED': bool(starts),
+                f'{label}_START_COUNT': len(starts),
+                f'{label}_EXIT_COUNT': len(exits),
+                f'{label}_EXITED_ZERO': bool(starts) and len(starts) == len(exits)
+                    and all(status == '0' and matched for _, _, status, matched in exits),
+                f'{label}_EXIT_FAILURE': any(status != '0' for _, _, status, _ in exits),
+                f'{label}_UNMATCHED_EXIT': any(not matched for _, _, _, matched in exits),
+            })
+            for index, (service, pid, status, matched) in enumerate(exits, 1):
+                details.append(f'SDK_SERVICE_EXIT[{label}][{index}]=service={service};pid={pid};'
+                               f'status={status};matched_start={int(matched)}')
+        return observations, details
+
+
 class UserdataMount:
     """Correlate Ranchu's read-only probe with the final writable ext4 mount."""
 
@@ -244,6 +333,7 @@ def judge(lines, physical=False, require="entry"):
     first_avc = None
     metadata = data_mapper = post_data = direct_mount = vendor_policy = False
     userdata = UserdataMount()
+    progress = SDKProgress()
     exits = {name: [] for name in VDC_COMMANDS}
     storage_failure = None
     early_error = keystore_died = binder_activity = apex_activated = False
@@ -284,6 +374,8 @@ def judge(lines, physical=False, require="entry"):
                 coldboot_denied = True
         if entered:
             message = CONSOLE_PREFIX.sub('', line.strip(), count=1)
+            if not physical:
+                progress.observe(message)
             data = re.match(r'(?:init|vold): \[libfs_mgr\] __mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', message)
             if data and data[1] not in devices and metadata:
                 direct_mount = True
@@ -371,6 +463,12 @@ def judge(lines, physical=False, require="entry"):
     }
     for name, observed in milestones.items():
         detail += f"\n{name}={int(observed)}"
+    if not physical:
+        observations, service_exits = progress.report()
+        for name, observed in observations.items():
+            detail += f'\n{name}={int(observed)}'
+        for record in service_exits:
+            detail += '\n' + record
     entry = mounts_before_entry and not fatal
     clean = entry and policy and coldboot_done and not first_avc and not first_denial
     passed = {"entry": entry, "enforcing": clean,

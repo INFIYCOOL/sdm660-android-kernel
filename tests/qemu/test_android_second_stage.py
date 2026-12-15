@@ -196,6 +196,114 @@ class ConsoleEvidence(unittest.TestCase):
         self.assertIn("androidboot.fstab_suffix=tulip", selected)
         self.assertIn("androidboot.hardware=tulip", runner["sdk_boot_args"](set()))
 
+    def test_sdk_normal_apex_progress_is_not_bootstrap_or_completion(self):
+        records = ['apexd: Processing compressed APEX /system/apex/sample.capex',
+                   'apexd: Successfully mounted package /data/apex/sample.apex on /apex/sample@1 duration=23',
+                   'apexd: Activated 23 packages.', 'apexd: OnStart done, duration=99',
+                   'apexd: Marking APEXd as activated']
+        markers = ('APEX_NORMAL_DECOMPRESSION_ATTEMPTS', 'APEX_NORMAL_PACKAGE_MOUNTS',
+                   'APEX_NORMAL_ACTIVATION_REPORTED', 'APEX_NORMAL_ONSTART_DONE',
+                   'APEX_NORMAL_MARKED_ACTIVATED')
+        for i, record in enumerate(records):
+            _, detail = runner['judge']([*self.enforcing_lines(), record])
+            for j, marker in enumerate(markers):
+                self.assertIn(f'{marker}={int(i == j)}\n', detail)
+            self.assertIn('APEX_ACTIVATION_ACKNOWLEDGED=0', detail)
+            for changed in (record.replace('apexd:', 'apexd-bootstrap:'),
+                            record.replace('apexd:', 'apexd-snapshotde:'),
+                            'other: ' + record, record + ' failed'):
+                _, detail = runner['judge']([*self.enforcing_lines(), changed])
+                self.assertIn(f'{markers[i]}=0\n', detail)
+
+    def test_sdk_property_barriers_are_independent_and_complete(self):
+        properties = {('apexd.status', 'activated'): 'APEX_ACTIVATION_ACKNOWLEDGED',
+                      **runner['SDKProgress'].properties}
+        for (key, value), marker in properties.items():
+            record = f'init: start_waiting_for_property("{key}", "{value}"): already set'
+            for positive in (record, f"init: Wait for property '{key}={value}' took 0ms",
+                             f'init: processing action ({key}={value}) from (/init.rc:9)'):
+                _, detail = runner['judge']([*self.enforcing_lines(), positive])
+                for other in properties.values():
+                    self.assertIn(f'{other}={int(other == marker)}\n', detail)
+                self.assertIn('USERDATA_MOUNTED_VIA_DM=0', detail)
+            for negative in ('other: ' + record, record + ' failed',
+                             f"init: Wait for property '{key}={value}' took ",
+                             f"init: Command 'wait_for_prop {key} {value}' action=post-fs-data took 1ms and succeeded"):
+                _, detail = runner['judge']([*self.enforcing_lines(), negative])
+                self.assertIn(f'{marker}=0\n', detail)
+
+    def test_sdk_services_keep_individual_exit_identity_and_status(self):
+        tracker = runner['SDKProgress']()
+        services = {**tracker.services,
+                    'exec 1 (/system/bin/modprobe -a -d /system/lib/modules zram.ko)': 'ZRAM_MODPROBE'}
+        records = []
+        for i, (service, label) in enumerate(services.items(), 1):
+            records += [f"init: ... started service '{service}' has pid {100+i}",
+                        f"init: Service '{service}' (pid {100+i}) exited with status 0 waiting took 1.000000 seconds"]
+        _, detail = runner['judge']([*self.enforcing_lines(), *records])
+        for i, (service, label) in enumerate(services.items(), 1):
+            self.assertIn(f'{label}_EXITED_ZERO=1', detail)
+            self.assertIn(f'SDK_SERVICE_EXIT[{label}][1]=service={service};pid={100+i};status=0;matched_start=1', detail)
+        records += ["init: ... started service 'odsign' has pid 301",
+                    "init: Service 'odsign' (pid 301) received signal 9",
+                    "init: ... started service 'odsign' has pid 302",
+                    "init: Service 'odsign' (pid 302) exited with status 0"]
+        _, detail = runner['judge']([*self.enforcing_lines(), *records])
+        for marker in ('ODSIGN_START_COUNT=3', 'ODSIGN_EXIT_COUNT=3', 'ODSIGN_EXITED_ZERO=0',
+                       'ODSIGN_EXIT_FAILURE=1', 'ODSIGN_UNMATCHED_EXIT=0', 'APEX_SNAPSHOTDE_EXITED_ZERO=1'):
+            self.assertIn(marker, detail)
+        self.assertIn('SDK_SERVICE_EXIT[ODSIGN][2]=service=odsign;pid=301;status=signal-9;matched_start=1', detail)
+        self.assertIn('SDK_SERVICE_EXIT[ODSIGN][3]=service=odsign;pid=302;status=0;matched_start=1', detail)
+
+    def test_sdk_service_launch_is_not_exit_and_unpaired_exit_is_not_success(self):
+        start = "init: ... started service 'apexd-snapshotde' has pid 357"
+        exit = "init: Service 'apexd-snapshotde' (pid 357) exited with status 0 waiting took 14.262000 seconds"
+        for records in ([start], [exit], [exit, start], [start.replace('357', '358'), exit],
+                        [start, exit, exit], [start, exit, start.replace('357', '358')]):
+            _, detail = runner['judge']([*self.enforcing_lines(), *records])
+            self.assertIn('APEX_SNAPSHOTDE_EXITED_ZERO=0', detail)
+        for negative in (start.replace('apexd-snapshotde', 'apexd-snapshotde-other'),
+                         "init: starting service 'apexd-snapshotde'...", 'other: ' + start,
+                         exit + ' failed', 'other: ' + exit, exit.replace('357', '0')):
+            _, detail = runner['judge']([*self.enforcing_lines(), negative])
+            self.assertIn('APEX_SNAPSHOTDE_START_COUNT=0', detail)
+            self.assertIn('APEX_SNAPSHOTDE_EXIT_COUNT=0', detail)
+        _, detail = runner['judge']([start, exit, *self.enforcing_lines()])
+        self.assertIn('APEX_SNAPSHOTDE_START_COUNT=0', detail)
+        self.assertIn('APEX_SNAPSHOTDE_EXIT_COUNT=0', detail)
+
+    def test_sdk_zram_command_and_loader_failures_do_not_replace_storage_gate(self):
+        base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
+                *self.enforcing_lines(),
+                'init: [libfs_mgr] __mount(source=/dev/block/mapper/userdata,target=/data,type=ext4)=0: Success',
+                'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)']
+        zram = 'exec 1 (/system/bin/modprobe -a -d /system/lib/modules zram.ko)'
+        records = [f"init: ... started service '{zram}' has pid 216",
+                   f"init: Service '{zram}' (pid 216) exited with status 1 waiting took 10.972000 seconds",
+                   "init: ... started service 'vendor.dlkm_loader' has pid 215",
+                   "init: Service 'vendor.dlkm_loader' (pid 215) received signal 6 oneshot service took 39.566002 seconds in background",
+                   'apexd: Failed to process compressed APEX: synthetic error']
+        passed, detail = runner['judge']([*base, *records], require='storage')
+        self.assertTrue(passed, detail)
+        self.assertNotIn('First storage service failure:', detail)
+        for marker in ('ZRAM_MODPROBE_EXIT_FAILURE=1', 'VENDOR_DLKM_LOADER_EXIT_FAILURE=1',
+                       'APEX_NORMAL_ACTIVATION_ERRORS=1', 'APEX_NORMAL_EXIT_FAILURE=0'):
+            self.assertIn(marker, detail)
+        # Other modprobes and a vdc with the same exec number are not zram.
+        for changed in (zram.replace('zram.ko', 'loop.ko'), zram.replace(' -a', ''),
+                        'exec 1 (/system/bin/vdc checkpoint prepareCheckpoint)'):
+            _, detail = runner['judge']([*base, *(r.replace(zram, changed) for r in records[:2])])
+            self.assertIn('ZRAM_MODPROBE_EXIT_COUNT=0', detail)
+
+    def test_sdk_progress_does_not_attribute_other_services_exit(self):
+        records = ["init: ... started service 'apexd' has pid 100",
+                   "init: Service 'apexd-snapshotde' (pid 100) exited with status 0",
+                   "init: Service 'odsign' (pid 100) received signal 9"]
+        _, detail = runner['judge']([*self.enforcing_lines(), *records])
+        for marker in ('APEX_NORMAL_EXIT_COUNT=0', 'APEX_SNAPSHOTDE_UNMATCHED_EXIT=1',
+                       'APEX_SNAPSHOTDE_EXITED_ZERO=0', 'ODSIGN_EXIT_FAILURE=1', 'ODSIGN_UNMATCHED_EXIT=1'):
+            self.assertIn(marker, detail)
+
     def test_sdk_logcat_hvc_order_and_output(self):
         with tempfile.TemporaryDirectory(dir=HERE, prefix='hvc,') as temp:
             path = Path(temp) / 'logcat.txt'
