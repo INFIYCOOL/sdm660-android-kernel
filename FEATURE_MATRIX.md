@@ -1,7 +1,7 @@
 # Feature matrix (tulip) - status: works / partial / broken / missing / untested
 | Feature | Mainline status | Notes |
 |---|---|---|
-| Boot + USB gadget | partial | The 28632a1 handset log reached Android second-stage init with USB configured. QEMU mounted ADB, MTP and PTP FunctionFS endpoints. Real transfers and framework startup remain unverified. |
+| Boot + USB gadget | partial | The 28632a1 handset log reached Android second-stage init with USB configured. QEMU mounted ADB, MTP and PTP FunctionFS endpoints. Both panel DTBs select `a800000.usb`. Patch 0023 accepts Android's `none` disconnect request. The [SDK guest](CURRENT_STATUS.md) reached Zygote. Real transfers and framework startup on Tulip remain unverified. |
 | Android storage and keys | partial | The handset mounted five logical volumes and metadata. [Keymaster and Gatekeeper abort](docs/TULIP_SECURITY.md). The [SDK guest](CURRENT_STATUS.md) reached writable ext4 and set a v2 policy on `/data/vendor` under enforcing SELinux. [ARM64 QEMU](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49587690104) passed key eviction, restoration, remount and independent 64 KiB ciphertext checks on both ext4 and F2FS. Encrypted unlock, cache and persist still need handset evidence. |
 | QSEECom for vendor HALs | blocked | [Gated Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49451971183) linked the experimental driver. [ARM64 tests](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49454754256) cover concurrent client release, buffer ownership and listener lifecycle. The standard build keeps the driver off. Secure transport and trusted app execution still need implementation and handset evidence. |
 | Hardware entropy | blocked | The phone loaded both RNG drivers. The Qualcomm driver reported no TRNG support and Android's hardware read returned ENODEV. |
@@ -19,7 +19,7 @@
 | GPS | untested | |
 | Sensors | partial | [QEMU](handoff/tulip-7.3.8/be09c0d/qemu-results.txt) registered the sensor manager, five IIO drivers, registry and PD mapper. Staging handles the board registry. Physical discovery, Android sensor HAL integration and samples remain open. |
 | Backlight and notification LED | untested | Host fixtures exercised brightness scaling, white LED flashing and cancellation. Both sysfs paths require handset confirmation. |
-| Vibrator/haptics | partial | The handset registered spmi_haptics as input5. Patch 0017 selects ERM with a square waveform. Physical vibration remains untested. |
+| Vibrator/haptics | partial | The handset registered `spmi_haptics` as input5. Patch 0017 selects ERM with a square waveform. Patch 0022 defers register writes and stops the motor on close. The Tulip vibrator service selects the named rumble device. Timed playback and cancellation passed simulated I/O tests. Android service build and physical vibration remain unverified. |
 | Infrared | untested | Android AIDL service added for LIRC. Host tests exercised the transmitter with simulated I/O. Android build, policy and physical IR output remain unverified. |
 | Fingerprint | untested | |
 | Camera | untested | |
