@@ -14,6 +14,7 @@ SECURITY = re.compile(r'keymaster|keymint|gatekeeper|qseecom|qteeconnector', re.
 DEVICES = ('/dev/qseecom', '/dev/ion', '/dev/dma_heap/system', '/dev/tee0', '/dev/smcinvoke')
 FIRMWARE = ('/vendor/firmware_mnt/image', '/vendor/firmware', 'keymaster', 'keymaster64', 'gatekeeper')
 IMPORTS = re.compile(r'\bUND\s+((?:QSEECom_|ion_|DmabufHeap|AHardwareBuffer_)\w+)')
+ION_EXPORTS = re.compile(r'\bFUNC\s+(?:GLOBAL|WEAK)\s+(?:DEFAULT|PROTECTED)\s+\d+\s+(ion_\w+)(?=@@|\s|$)')
 
 
 def local_file(root, relative):
@@ -32,10 +33,12 @@ def elf_info(path):
                                      env={**os.environ, 'LC_ALL': 'C'})
     # Wide readelf prints the ID on the same line as NT_GNU_BUILD_ID.
     build_id = re.search(r'\bBuild ID: ([0-9a-fA-F]+)[ \t]*$', output, re.M)
-    return {'bits': data[4] * 32, 'sha256': hashlib.sha256(data).hexdigest(),
+    return {'bits': data[4] * 32, 'machine': int.from_bytes(data[18:20], 'little' if data[5] == 1 else 'big'),
+            'sha256': hashlib.sha256(data).hexdigest(),
             'build_id': build_id[1].lower() if build_id else None,
             'needed': sorted(set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', output))),
             'interface_imports': sorted(set(IMPORTS.findall(output))),
+            'ion_exports': sorted(set(ION_EXPORTS.findall(output))),
             'firmware_strings': [name for name in FIRMWARE if b'\0' + name.encode() + b'\0' in data],
             'device_strings': [name for name in DEVICES if name.encode() + b'\0' in data]}
 
@@ -58,6 +61,28 @@ def compare_frames(files, lines):
         status = 'unknown' if not expected else ('match' if observed == expected else 'mismatch')
         matches.append({'path': path, 'observed_build_id': observed, 'status': status})
     return matches
+
+
+def ion_dependencies(files):
+    """Compare the vendor-local candidate only. Runtime namespaces can differ."""
+    rows = []
+    for path, client in sorted(files.items()):
+        if 'libion.so' not in client['needed']:
+            continue
+        candidate = 'lib64/libion.so' if client['bits'] == 64 else 'lib/libion.so'
+        provider = files.get(candidate)
+        required = {symbol for symbol in client['interface_imports'] if symbol.startswith('ion_')}
+        missing = None
+        if not provider:
+            status = 'not_in_vendor'
+        elif (provider['bits'], provider['machine']) != (client['bits'], client['machine']):
+            status = 'architecture_mismatch'
+        else:
+            missing = sorted(required.difference(provider['ion_exports']))
+            status = 'missing_exports' if missing else 'no_direct_imports' if not required else 'symbol_names_match'
+        rows.append({'client': path, 'vendor_candidate': candidate, 'status': status,
+                     'required': sorted(required), 'missing': missing})
+    return rows
 
 
 def inventory(root):
@@ -104,6 +129,7 @@ def inventory(root):
                                                      ('gatekeeper', r'gatekeeper'))
                         if not re.search(pattern, names)]
     return {'services': services, 'files': files, 'missing_vendor_paths': sorted(missing),
+            'ion_dependencies': ion_dependencies(files),
             'missing_service_families': missing_services}
 
 

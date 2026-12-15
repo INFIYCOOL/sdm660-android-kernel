@@ -11,6 +11,31 @@ inventory = helpers['inventory']
 
 
 class Inventory(unittest.TestCase):
+    def test_ion_provider_by_abi_and_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / 'lib64'
+            lib.mkdir()
+            provider = lib / 'libion.so'
+            compiler = ['cc', '-shared', '-fPIC', '-nostdlib', '-x', 'c', '-']
+            subprocess.run([*compiler, '-o', provider], input=b'int ion_open(void){return 0;}', check=True)
+            subprocess.run([*compiler, '-o', lib / 'libQSEEComAPI.so', '-L', lib, '-lion'], check=True,
+                           input=b'extern int ion_open(void), ion_close(int); int use(void){return ion_close(ion_open());}')
+            row, = inventory(root)['ion_dependencies']
+            self.assertEqual((row['status'], row['missing']), ('missing_exports', ['ion_close']))
+            subprocess.run([*compiler, '-o', provider], check=True,
+                           input=b'int ion_open(void){return 0;} int ion_close(int fd){return fd;}')
+            files = inventory(root)['files']
+            row, = helpers['ion_dependencies'](files)
+            self.assertEqual(row['status'], 'symbol_names_match')
+            files['lib64/libion.so']['machine'] += 1
+            self.assertEqual(helpers['ion_dependencies'](files)[0]['status'], 'architecture_mismatch')
+            files['lib/libQSEEComAPI.so'] = dict(files['lib64/libQSEEComAPI.so'], bits=32)
+            row = helpers['ion_dependencies'](files)[0]
+            self.assertEqual((row['vendor_candidate'], row['status']), ('lib/libion.so', 'not_in_vendor'))
+            provider.unlink()
+            self.assertEqual(inventory(root)['ion_dependencies'][0]['status'], 'not_in_vendor')
+
     def test_tombstone_frames(self):
         files = {'lib64/libQSEEComAPI.so': {'build_id': 'a1bc'}, 'bin/qseecomd': {'build_id': None}}
         lines = ['#00 pc 0001 /vendor/lib64/libQSEEComAPI.so (func+4) (BuildId: A1BC)',

@@ -69,6 +69,8 @@ mkdir -p out
 python3 -I -B scripts/tulip-vendor-services.py out/extracted/vendor > out/tulip-services.json
 ```
 
+`ion_dependencies` lists each direct `libion.so` dependency and the corresponding `lib` or `lib64` candidate. The check compares ELF class, machine and the names of directly imported ION functions with visible exports. `not_in_vendor` leaves the provider unresolved because other partitions may supply the library. A name match still needs linker namespace, symbol version and [heap 27 backing](../handoff/tulip-7.3.8/driver-5b/allocator.md) evidence. The vendor inventory exit status covers the existing file and service checks.
+
 For a saved text tombstone or crash log, add `--tombstone out/crash.txt` before the output redirection. This compares GNU build IDs for exact vendor paths, including the library directory. The JSON includes the matched paths, observed IDs and comparison status, leaving raw crash messages out. A conflicting ID or no matching ID gives a nonzero exit status. A matching frame identifies that binary only. It cannot establish why the process aborted.
 
 The tool reads metadata without executing the binaries. It prints partial JSON and returns nonzero for missing early service families or expected vendor paths. Init rules in other partitions, VNDK libraries, dynamically constructed paths and late loads may require manual checks. A match establishes file identity only. Look for the first matching Android crash log or tombstone to distinguish loader, service registration, allocator, trusted app and SELinux failures. The public sample lacks the platform-built HIDL interface libraries, so its inventory is partial.
