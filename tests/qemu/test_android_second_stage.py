@@ -232,6 +232,22 @@ class ConsoleEvidence(unittest.TestCase):
                 _, detail = runner['judge']([*self.enforcing_lines(), negative])
                 self.assertIn(f'{marker}=0\n', detail)
 
+    def test_odsign_stop_request_requires_same_executable_pid_and_order(self):
+        start = "init: ... started service 'odsign' has pid 446"
+        stop = "init: Control message: Processed ctl.stop for 'odsign' from pid: 446 (/system/bin/odsign)"
+        signal = "init: Service 'odsign' (pid 446) received signal 9"
+        for records, expected in [([start, stop, signal], 1), ([start, signal, stop], 0),
+                                  ([start, stop.replace('446', '447'), signal], 0),
+                                  ([start, stop.replace('/odsign', '/other'), signal], 0),
+                                  ([start, stop, signal.replace('446', '447')], 0),
+                                  ([stop, signal], 0), ([start, stop, signal[:-1] + '6'], 0)]:
+            _, detail = runner['judge']([*self.enforcing_lines(), *records,
+                                         'apexd-snapshotde: Marking APEXd as ready'])
+            self.assertIn(f'ODSIGN_SELF_STOP_SIGNAL_9={expected}\n', detail)
+            self.assertIn('ODSIGN_EXITED_ZERO=0', detail)
+            self.assertIn('APEX_SNAPSHOTDE_MARKED_READY=1', detail)
+            self.assertIn('APEX_READY_ACKNOWLEDGED=0', detail)
+
     def test_sdk_services_keep_individual_exit_identity_and_status(self):
         tracker = runner['SDKProgress']()
         services = {**tracker.services,
@@ -460,6 +476,34 @@ class ConsoleEvidence(unittest.TestCase):
         self.assertTrue(self.framework([*self.lookup, *new])[0])
         self.assertFalse(runner['judge']([*self.enforcing_lines(), *self.lookup, *self.boot, *new],
                                         require='framework', sdk_sha256=runner['SDK_SYSTEM_SHA256'])[0])
+
+    def test_framework_requires_completion_with_current_zygote(self):
+        start, done = self.boot
+        died = "init: Service 'zygote' (pid 301) received signal 6"
+        restart = start.replace('301', '315')
+        request = "init: starting service 'zygote'..."
+        base = [*self.enforcing_lines(), *self.lookup]
+
+        def check(tail):
+            return runner['judge']([*base, *tail], require='framework',
+                                   sdk_sha256=runner['SDK_SYSTEM_SHA256'])
+
+        for tail in ([done, start], [start, died, done], [start, done, died],
+                     [start, done, restart], [start, done, died, restart],
+                     [start, done, request], [start, done, done.replace('=1)', '=0)')],
+                     [start, done, "init: Sending signal 9 to service 'zygote' (pid 301) process group..."],
+                     [start, done, "init: ... started service 'other' has pid 301"],
+                     [start, died.replace('received signal 6', 'exited with status 0'), done]):
+            with self.subTest(tail=tail):
+                passed, detail = check(tail)
+                self.assertFalse(passed, detail)
+                self.assertIn('SYS_BOOT_COMPLETED=1', detail)
+                self.assertIn('ZYGOTE_STARTED=1', detail)
+        for tail in ([start, died, restart, done], [start, request, restart, done],
+                     [start, restart, died, done], [start, done, died.replace('301', '303')]):
+            self.assertTrue(check(tail)[0], tail)
+        ack = 'init: processing action (servicemanager.ready=true)'
+        self.assertFalse(runner['judge']([*self.enforcing_lines(), start, done, ack], require='framework')[0])
 
     def test_wrong_mapper_cannot_satisfy_a_mount(self):
         log = [l.replace("source=/dev/block/dm-4,target=/vendor", "source=/dev/block/dm-3,target=/vendor") for l in self.mounts()]

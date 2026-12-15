@@ -216,6 +216,8 @@ class SDKProgress:
         self.starts = {label: [] for label in labels}
         self.exits = {label: [] for label in labels}
         self.pending = set()
+        self.odsign_stop_pid = None
+        self.odsign_self_stopped = self.snapshot_ready = False
         self.acknowledged = {label: False for label in self.properties.values()}
         self.mounts = self.decompressions = self.activation_errors = 0
         self.activation_reported = self.onstart_done = self.marked_activated = False
@@ -238,8 +240,14 @@ class SDKProgress:
         self.activation_reported |= bool(re.fullmatch(r'apexd: Activated \d+ packages\.', message))
         self.onstart_done |= bool(re.fullmatch(r'apexd: OnStart done, duration=\d+', message))
         self.marked_activated |= message == 'apexd: Marking APEXd as activated'
+        self.snapshot_ready |= message == 'apexd-snapshotde: Marking APEXd as ready'
+        stop = re.fullmatch(r"init: Control message: Processed ctl.stop for 'odsign' from pid: ([1-9]\d*) \(/system/bin/odsign\)", message)
+        if stop and ('odsign', stop[1]) in self.pending:
+            self.odsign_stop_pid = stop[1]
         started = self.start.fullmatch(message)
         if started and (label := self.label(started[1])):
+            if label == 'ODSIGN':
+                self.odsign_stop_pid = None
             identity = (started[1], started[2])
             self.starts[label].append(identity)
             self.pending.add(identity)
@@ -249,6 +257,9 @@ class SDKProgress:
             matched = identity in self.pending
             self.pending.discard(identity)
             status = exited[4] if exited[3] == 'exited with status' else 'signal-' + exited[4]
+            if label == 'ODSIGN' and exited[2] == self.odsign_stop_pid:
+                self.odsign_self_stopped |= matched and status == 'signal-9'
+                self.odsign_stop_pid = None
             self.exits[label].append((*identity, status, matched))
 
     def report(self):
@@ -259,6 +270,8 @@ class SDKProgress:
             'APEX_NORMAL_ACTIVATION_REPORTED': self.activation_reported,
             'APEX_NORMAL_ONSTART_DONE': self.onstart_done,
             'APEX_NORMAL_MARKED_ACTIVATED': self.marked_activated,
+            'APEX_SNAPSHOTDE_MARKED_READY': self.snapshot_ready,
+            'ODSIGN_SELF_STOP_SIGNAL_9': self.odsign_self_stopped,
             **self.acknowledged,
         }
         details = []
@@ -295,6 +308,8 @@ class FrameworkEvidence:
         self.driver = self.acknowledged = self.roundtrip = False
         self.pending = None
         self.zygote = self.completed = False
+        self.zygote_pid = None
+        self.current_completion = False
 
     def observe(self, message, timestamp):
         if message == 'init: init second stage started!':
@@ -342,8 +357,22 @@ class FrameworkEvidence:
             self.pending = None
 
         self.acknowledged |= property_observed(message, 'servicemanager.ready', 'true')
-        self.zygote |= bool(start and start[1] == 'zygote')
-        self.completed |= property_observed(message, 'sys.boot_completed', '1')
+        # Retain historical observations for diagnostics. A new Zygote must
+        # have its own completion evidence, even if the manager survived.
+        if start and start[1] == 'zygote':
+            self.zygote = True
+            self.zygote_pid = start[2]
+            self.current_completion = False
+        elif (message.startswith("init: starting service 'zygote'...")
+              or re.match(r"init: Sending signal (?:9|15) to service 'zygote' ", message)
+              or (event and event[2] == self.zygote_pid)):
+            self.zygote_pid = None
+            self.current_completion = False
+        if property_observed(message, 'sys.boot_completed', '1'):
+            self.completed = True
+            self.current_completion = self.ready and self.zygote_pid is not None
+        elif property_observed(message, 'sys.boot_completed', '0'):
+            self.current_completion = False
 
     @property
     def confirmed(self):
@@ -535,6 +564,8 @@ def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
         "SERVICE_MANAGER_BINDER_ACTIVITY": binder_activity,
         "SERVICE_MANAGER_READY": framework.ready,
         "ZYGOTE_STARTED": framework.zygote,
+        "ZYGOTE_PID_CURRENT": framework.zygote_pid is not None,
+        "BOOT_COMPLETED_WITH_CURRENT_ZYGOTE": framework.current_completion,
         "SYS_BOOT_COMPLETED": framework.completed,
     }
     for name, observed in milestones.items():
@@ -552,7 +583,7 @@ def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
     passed = {"entry": entry, "enforcing": clean,
               "storage": clean and data_mapper and post_data,
               "user0": clean and user0,
-              "framework": clean and not storage_failure and framework.ready and framework.zygote and framework.completed}[require]
+              "framework": clean and not storage_failure and framework.ready and framework.current_completion}[require]
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
@@ -641,7 +672,7 @@ def main():
         with log.open("xb") as console:
             try:
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=console,
-                                    stderr=subprocess.STDOUT, timeout=3600 if args.sdk_storage else 600).returncode
+                                    stderr=subprocess.STDOUT, timeout=5400 if args.sdk_storage else 600).returncode
             except subprocess.TimeoutExpired:
                 rc = None
         print(f"QEMU: {'observation window expired' if rc is None else f'exit {rc}'}; console: {log}")

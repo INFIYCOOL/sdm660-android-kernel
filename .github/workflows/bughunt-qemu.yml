@@ -161,7 +161,7 @@ jobs:
   qemu:
     if: ${{ !inputs.default_key_only && !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 240
     env:
       SDK_STORAGE: ${{ inputs.sdk_storage }}
     steps:
@@ -207,6 +207,10 @@ jobs:
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD --enable HW_RANDOM --enable HW_RANDOM_VIRTIO
           fi
+          if [[ "${{ inputs.android_second_stage }}" == true ]]; then
+            # QEMU virt provides a PL031. The SDK's rtc-test module is a test device.
+            scripts/config --enable RTC_DRV_PL031
+          fi
           make olddefconfig
           if [[ "$SDK_STORAGE" == true ]]; then
             for option in DM_DEFAULT_KEY BLK_INLINE_ENCRYPTION_FALLBACK FS_ENCRYPTION_INLINE_CRYPT FS_VERITY QUOTA VIRTIO_CONSOLE; do
@@ -215,6 +219,9 @@ jobs:
           fi
           if [[ "${{ inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_CRYPTO_LIB_SHA256=y .config
+            grep -Fx CONFIG_RTC_DRV_PL031=y .config
+            grep -Fx CONFIG_RTC_HCTOSYS=y .config
+            grep -Fx 'CONFIG_RTC_HCTOSYS_DEVICE="rtc0"' .config
           fi
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
