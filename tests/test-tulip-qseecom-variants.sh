@@ -14,9 +14,9 @@ cd "$work"
 mkdir compat scripts
 cp -r "$root/compat/tulip" compat/
 cp "$root/scripts/prepare-kernel.sh" scripts/
-git apply --whitespace=error-all "$experiments/shared-refs-after-5b.patch"
+# The normal gated build already compiled the reviewed shared-client driver.
 cmp compat/tulip/tulip-qseecom.c "$experiments/shared-refs/work/compat/tulip/tulip-qseecom.c"
-cp compat/tulip/tulip-qseecom.c tulip-refs.c
+test -s "$misc/tulip-qseecom.o"
 git apply --whitespace=error-all "$experiments/cold/stage-after-shared-refs.patch"
 for file in tulip-qseecom.c qseecom-image.h; do
     cmp "compat/tulip/$file" "$experiments/cold/work/compat/tulip/$file"
@@ -39,7 +39,7 @@ CHECK_FN(tulip_map_complete);
 CHECK_FN(tulip_map_stop);
 CHECK_FN(tulip_map_deregistered);
 EOF
-objects=(drivers/misc/tulip-{refs,cold,listener-check}.o)
+objects=(drivers/misc/tulip-{cold,listener-check}.o)
 for file in *.h *.c; do
     test ! -e "$misc/$file"
     cp "$file" "$misc/$file"

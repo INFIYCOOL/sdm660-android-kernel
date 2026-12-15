@@ -69,9 +69,14 @@ def execute(args, root):
     # Match tests/test-tulip-qseecom.sh without running its host or ARM64 builds.
     driver = git('show', commit + ':compat/tulip/tulip-qseecom.c').decode()
     sections = []
-    for start in (r'struct tulip_qsee_file \{', r'static void tulip_drop_client\(',
-                  r'static bool tulip_keymaster\(', r'static int tulip_dispatch\(',
-                  r'static long tulip_ioctl\('):
+    starts = [r'struct tulip_qsee_file \{', r'static void tulip_drop_client\(',
+              r'static bool tulip_keymaster\(', r'static int tulip_dispatch\(',
+              r'static long tulip_ioctl\(']
+    if 'struct tulip_resident {' in driver:
+        starts[1:1] = [r'static struct tulip_resident \*tulip_resident_get\(',
+                       r'static void tulip_resident_put\(']
+        starts[:0] = [r'struct tulip_resident \{', r'struct tulip_qsee_device \{']
+    for start in starts:
         matches = re.findall('^' + start + r'.*?^\};?$', driver, re.M | re.S)
         if len(matches) != 1:
             raise SystemExit(f'Review the dispatch extraction boundary for {start}')

@@ -17,7 +17,11 @@ echo "203c76d43129154049e207bd5a81d0871460a7b67ec1e64a3b31fc44ffc27f91  $work/qs
 # Compile the driver's actual local release path against userspace stand-ins.
 # Missing or renamed definitions must fail compilation, never skip the test.
 sed -n '
+    /^struct tulip_resident {$/,/^};$/p
+    /^struct tulip_qsee_device {$/,/^};$/p
     /^struct tulip_qsee_file {$/,/^};$/p
+    /^static struct tulip_resident \*tulip_resident_get(/,/^}$/p
+    /^static void tulip_resident_put(/,/^}$/p
     /^static void tulip_drop_client(/,/^}$/p
     /^static bool tulip_keymaster(/,/^}$/p
     /^static int tulip_dispatch(/,/^}$/p

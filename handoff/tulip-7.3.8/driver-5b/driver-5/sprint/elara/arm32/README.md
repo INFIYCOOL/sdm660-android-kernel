@@ -25,7 +25,7 @@ main/armv7/compiler-rt-20.1.8-r0.apk
 community/x86_64/qemu-arm-10.0.0-r1.apk
 ```
 
-The runner reads committed files from the local Git object store. It extracts the same five driver definitions as `tests/test-tulip-qseecom.sh` and enables `TULIP_TEST_DISPATCH`. All compilation and extraction take place in a temporary directory beside the script. It runs only the ARMv7 userspace executable under QEMU 10.0.0 with a Cortex-A15 CPU model. No system installation or binfmt registration is required. The five required output lines were
+The runner reads committed files from the local Git object store. It extracts the same driver definitions as `tests/test-tulip-qseecom.sh`, including the shared client helpers when present, and enables `TULIP_TEST_DISPATCH`. All compilation and extraction take place in a temporary directory beside the script. It runs only the ARMv7 userspace executable under QEMU 10.0.0 with a Cortex-A15 CPU model. No system installation or binfmt registration is required. The five required output lines were
 
 ```text
 PASS Xiaomi 32-bit modified-fd command and reply layouts and offsets
