@@ -123,6 +123,8 @@ class ConsoleEvidence(unittest.TestCase):
                     [*base, *exits[:-1], 'other: ' + exits[-1]], [*base, *exits, 'avc: denied { open }']):
             self.assertFalse(runner['judge'](log, require='user0')[0])
         for failure in ('vold: keystore2 Communication with Keystore earlyBootEnded failed error: -129',
+                        'vold: keystore2 Keystore earlyBootEnded returned service specific error: 4',
+                        'vold: Unable to connect to keystore2 maintenance service for earlyBootEnded',
                         "init: Service 'keystore2' (pid 248) received signal 6",
                         'init: Failure (reboot suppressed): init_user0_failed',
                         'vdc: Command: cryptfs enablefilecrypto Failed: Status(-8, EX_SERVICE_SPECIFIC)',
@@ -153,6 +155,18 @@ class ConsoleEvidence(unittest.TestCase):
         self.assertIn("androidboot.hardware=ranchu", selected)
         self.assertIn("androidboot.fstab_suffix=tulip", selected)
         self.assertIn("androidboot.hardware=tulip", runner["sdk_boot_args"](set()))
+
+    def test_sdk_logcat_hvc_order_and_output(self):
+        with tempfile.TemporaryDirectory(dir=HERE, prefix='hvc,') as temp:
+            path = Path(temp) / 'logcat.txt'
+            args = runner['sdk_logcat_args'](path)
+            ports = [arg for arg in args if arg.startswith('virtconsole,')]
+            self.assertEqual(ports, ['virtconsole,bus=logserial.0,nr=0,chardev=hvc0sink',
+                                     'virtconsole,bus=logserial.0,nr=1,chardev=sdklog'])
+            self.assertIn(f"file,id=sdklog,path={str(path).replace(',', ',,')},append=off", args)
+            path.symlink_to('absent')
+            with self.assertRaisesRegex(ValueError, 'Refusing to overwrite'):
+                runner['sdk_logcat_args'](path)
 
     def test_enforcing_requires_policy_mode_and_clean_console(self):
         lines = self.enforcing_lines()

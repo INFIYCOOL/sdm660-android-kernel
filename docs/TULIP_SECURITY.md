@@ -46,6 +46,8 @@ The [mainline SCM lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f4
 
 The driver uses `tulip_qsee_query_result()` on a validated local query. A missing app (`-ENOENT` or success with ID zero) returns zero without changing the result fields. Only a successful nonzero lookup can produce `-EEXIST`. The resident ELF class remains unknown. The driver reserves a shared local reference by SCM ID under the device lock and rolls it back on failed copyout. Each client retains its own lookup name for revalidation. Closing the last client clears the slot and leaves the secure app resident.
 
+With `CONFIG_TULIP_QSEECOM` enabled, patch 0021 rejects IDs above `U32_MAX` before assignment and treats zero as a miss. `bash tests/test-tulip-lookup.sh` applies patches 0018 and 0021 to the pinned SCM source, exercises the lookup result handling under GCC and Clang with both configurations, and verifies exact reversal. The separate cold-load trial moves both staged image allocations into pending storage before releasing the call lock on an unresolved reply. Only the host fixture simulates reset and releases the held images.
+
 ## Kernel buffer and listener work
 
 The [buffer owner](../compat/tulip/qseecom-buffer.h) imports a DMA-BUF once and keeps a reference instead of looking up the fd again after registration. Each open file needs its own slot. Taking a reference and copying the associated window happen under the same mutex. Close and replacement drop the previous reference outside the lock. An app image holds a separate temporary reference. A DMA-BUF reference alone cannot guarantee contiguous memory, a secure mapping, coherent caches or permission for secure access.

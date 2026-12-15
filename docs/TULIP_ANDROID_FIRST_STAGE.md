@@ -76,6 +76,8 @@ The QEMU workflow builds the guest Image, its compressed form and the Shenchao D
 
 CI saves the original debug kernel and configuration before disabling `DEVTMPFS` for the SDK boot. Android init populates its own tmpfs and processes device events. The `sdk-kernel` checksums bind both versions. The separate `sdk_storage` workflow option also applies the Android default-key and fscrypt patches in the disposable kernel tree. It gives Android 30 minutes to initialize a fresh 64 MiB metadata partition and a fresh 2 GiB ext4 userdata disk. The vendor fstab and vold control encryption. Only logs, configuration and hashes are retained. A mapper mount alone cannot establish which encryption keys were used or whether unlocking works on Tulip.
 
+The disposable storage guest also supplies two virtconsole ports and `androidboot.logcat=*:V`. Ranchu's `goldfish-logcat` service writes to `/dev/hvc1` when the main service class starts. `logcat.txt` can contain earlier vold messages retained by logd. It can be empty if init stalls before that service starts. The serial console remains the input for the startup checks.
+
 | Required level | Evidence |
 |---|---|
 | `--require entry` | All expected mounts before second-stage init, a system root switch and no fatal reboot or panic. Diagnostic only. |

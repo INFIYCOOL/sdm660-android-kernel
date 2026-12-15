@@ -249,7 +249,10 @@ def judge(lines, physical=False, require="entry"):
                     ordered_exits.append(child[1])
                 if status != '0' and not storage_failure:
                     storage_failure = line.strip()
-            early_error |= message.startswith('vold: keystore2 Communication with Keystore earlyBootEnded failed')
+            early_error |= message.startswith((
+                'vold: keystore2 Communication with Keystore earlyBootEnded failed',
+                'vold: keystore2 Keystore earlyBootEnded returned service specific error:',
+                'vold: Unable to connect to keystore2 maintenance service for earlyBootEnded'))
             keystore_died |= bool(re.match(r"init: Service 'keystore2' \(pid \d+\) (?:received signal|exited with status) \d+\b", message))
             if not storage_failure and (early_error or keystore_died or re.match(
                     r"init: (?:Failure .*?: (?:enablefilecrypto|init_user0)_failed|Command '(?:installkey /data|init_user0)' .* failed:)"
@@ -318,6 +321,18 @@ def judge(lines, physical=False, require="entry"):
     return passed, detail + f"\nRequired milestone {require}: {'PASS' if passed else 'FAIL'}"
 
 
+def sdk_logcat_args(path):
+    # Android's goldfish-logcat writes to the second HVC console. The first
+    # port consumes hvc0. Keep both after the existing disk transports.
+    if path.exists() or path.is_symlink():
+        raise ValueError(f'Refusing to overwrite SDK logcat output: {path}')
+    return ['-device', 'virtio-serial-device,id=logserial,max_ports=2',
+            '-chardev', 'null,id=hvc0sink',
+            '-device', 'virtconsole,bus=logserial.0,nr=0,chardev=hvc0sink',
+            '-chardev', f"file,id=sdklog,path={str(path).replace(',', ',,')},append=off",
+            '-device', 'virtconsole,bus=logserial.0,nr=1,chardev=sdklog']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require", choices=("entry", "enforcing", "storage", "user0", "framework"), default="enforcing")
@@ -368,6 +383,8 @@ def main():
             # restrict Android's global by-name links to the first disk.
             android_args.append('androidboot.boot_devices=a003c00.virtio_mmio')
             extra_disks = runpy.run_path(str(Path(__file__).with_name('sdk_storage.py')))['create_disks'](work)
+            android_args.append('androidboot.logcat=*:V')
+            extra_disks.extend(sdk_logcat_args(out / 'logcat.txt'))
         else:
             android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
         overlay = work / "guest.qcow2"
