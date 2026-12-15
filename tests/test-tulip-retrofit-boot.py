@@ -48,14 +48,18 @@ def entry(name, data=b''):
     return header + bytes(-len(header) % 4) + data + bytes(-len(data) % 4)
 
 
-def ramdisk(fstab=FSTAB, extra=b'', tail=b'', machine=183):
+def init_elf(machine=183):
     init = bytearray(120)
     init[:6] = b'\x7fELF\x02\x01'
     struct.pack_into('<H', init, 18, machine)
     struct.pack_into('<Q', init, 32, 64)
     struct.pack_into('<HH', init, 54, 56, 1)
     struct.pack_into('<I', init, 64, 1)
-    return gzip.compress(entry(b'init', init) + entry(b'fstab.tulip', fstab) + extra
+    return bytes(init)
+
+
+def ramdisk(fstab=FSTAB, extra=b'', tail=b'', machine=183):
+    return gzip.compress(entry(b'init', init_elf(machine)) + entry(b'fstab.tulip', fstab) + extra
                          + entry(b'TRAILER!!!') + tail, mtime=0)
 
 
@@ -86,6 +90,7 @@ class RetrofitBoot(unittest.TestCase):
         self.inputs['SHA256SUMS'] = checksums(self.inputs)
         self.kernel = IMAGE + self.inputs[PREFIX + TIANMA]
         self.files = {'IMAGES/boot.img': boot(self.kernel), 'BOOT/kernel': self.kernel,
+                      'BOOT/RAMDISK/init': init_elf(),
                       'BOOT/cmdline': COMMAND + b'\n', 'BOOT/RAMDISK/fstab.tulip': FSTAB,
                       'BOOT/base': b'0x00000000\n', 'BOOT/pagesize': b'4096\n',
                       'VENDOR/etc/fstab.tulip': FSTAB, MISC: BOOT_META + META, DYNAMIC: META,
@@ -278,8 +283,14 @@ class RetrofitBoot(unittest.TestCase):
         for name in (b'fstab.tulip', b'first_stage_ramdisk/fstab.tulip', b'fstab.qcom', b'bootconfig'):
             self.check('competing', changes={'IMAGES/boot.img': boot(self.kernel, ramdisk(extra=entry(name, FSTAB)))})
 
+    def test_staged_init_identity(self):
+        self.check('missing BOOT/RAMDISK/init', changes={'BOOT/RAMDISK/init': None})
+        self.check('staged init differs', changes={'BOOT/RAMDISK/init': init_elf() + b'X'})
+        self.check('ARM', changes={'BOOT/RAMDISK/init': init_elf(62),
+                                   'IMAGES/boot.img': boot(self.kernel, ramdisk(machine=62))})
+
     def test_ramdisk_format_and_init(self):
-        for archive, error in [(ramdisk(machine=62), 'ARM'), (ramdisk() + ramdisk(), 'single'),
+        for archive, error in [(ramdisk() + ramdisk(), 'single'),
                                (ramdisk(tail=entry(b'fstab.tulip')), 'trailer'), (ramdisk()[:-5], 'single')]:
             self.check(error, changes={'IMAGES/boot.img': boot(self.kernel, archive)})
 
