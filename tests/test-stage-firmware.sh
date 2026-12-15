@@ -53,7 +53,7 @@ mk "$STOCK/vendor/firmware/a530_pfp.fw" pfp
 mk "$STOCK/vendor/firmware/a512_zap.mbn"        zap
 mk "$STOCK/vendor/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin" fw5
 mk "$STOCK/vendor/firmware/ath10k/WCN3990/hw1.0/board-2.bin"    board2
-mk "$STOCK/vendor/firmware/ath10k/WCN3990/hw1.0/wlanmdsp.mbn"   wlanmdsp
+mk "$STOCK/firmware_mnt/image/wlanmdsp.mbn" wlanmdsp
 mk "$STOCK/bt_firmware/qca/crbtfw21.tlv"        crbt
 mk "$STOCK/bt_firmware/qca/crnv21.bin"          crnv
 
@@ -71,7 +71,7 @@ for f in mba.mbn modem.jsn modem.mdt modem.b02 adsp.mdt adsp.b02 a512_zap.mbn ta
          {keymaster,keymaster64,cmnlib,cmnlib64,gatekeeper}.{mdt,b00,b01,b02} \
          qcom/a530_pm4.fw qcom/a530_pfp.fw qcom/venus-4.4/venus.mdt qcom/sensors/sns.reg-xiaomi,tulip \
          ath10k/WCN3990/hw1.0/firmware-5.bin ath10k/WCN3990/hw1.0/board-2.bin \
-         ath10k/WCN3990/hw1.0/wlanmdsp.mbn qca/crbtfw21.tlv qca/crnv21.bin; do
+          wlanmdsp.mbn qca/crbtfw21.tlv qca/crnv21.bin; do
   [ -f "$VF/$f" ] && ok "staged $f" || bad "not staged: $f"
   grep -q "device/generic/sdm660/tulip/firmware/vendor-firmware/$f:\$(TARGET_COPY_OUT_VENDOR)/firmware/$f" "$MK" \
     && ok "listed $f" || bad "not listed in device.mk: $f"
@@ -79,6 +79,24 @@ done
 
 grep -q '^MISSING' <<<"$out" && bad "unexpected MISSING with a complete tree" || ok "no MISSING with complete tree"
 grep -q 'staged 37 files' <<<"$out" && ok "37 files staged" || { echo "$out"; bad "unexpected staged count"; }
+
+echo "run: migrate the Tulip WLAN DSP image on a partial restage"
+legacy=ath10k/WCN3990/hw1.0/wlanmdsp.mbn
+partial="$TMP/partial/modem/image"
+migrated="$TMP/migration/tulip/firmware/vendor-firmware"
+mkdir -p "$partial"
+mk "$migrated/$legacy" old
+for state in missing empty; do
+  if [[ $state == empty ]]; then touch "$partial/wlanmdsp.mbn"; fi
+  if bash "$STAGE" "$TMP/partial" tulip "$TMP/migration" >/dev/null 2>&1; then bad "accepted $state WLAN replacement"; fi
+  grep -qx 'fake old' "$migrated/$legacy"
+done
+mk "$partial/wlanmdsp.mbn" updated
+bash "$STAGE" "$TMP/partial" tulip "$TMP/migration" >/dev/null
+cmp "$partial/wlanmdsp.mbn" "$migrated/wlanmdsp.mbn"
+[[ ! -e "$migrated/$legacy" ]] || bad "duplicate WLAN image"
+bash "$STAGE" "$TMP/partial" whyred "$TMP/migration" >/dev/null
+cmp "$partial/wlanmdsp.mbn" "$TMP/migration/whyred/firmware/vendor-firmware/$legacy"
 
 echo "run: QTI loader uses only validated app and common-library files"
 loader_product() {
@@ -100,6 +118,7 @@ for mode in ('false', 'true'):
     files = [pair.split(':', 1) for pair in run.stdout.split()]
     paths = {dst: src for src, dst in files}
     assert len(paths) == len(files)
+    assert [p for p in paths if p.endswith('/wlanmdsp.mbn')] == ['vendor/firmware/wlanmdsp.mbn']
     targets = {Path(dst).name for dst in paths if dst.startswith('vendor/firmware_mnt/image/')}
     assert targets == (expected if mode == 'true' else set())
     for name in targets:

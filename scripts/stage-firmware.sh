@@ -88,8 +88,13 @@ if [[ $dev == tulip ]]; then
   copy_set qcom a530_pm4.fw a530_pfp.fw
 fi
 wifi=ath10k/WCN3990/hw1.0
-copy_set "$wifi" wlanmdsp.mbn
 if [[ $dev == tulip ]]; then
+  # tqftpserv resolves /readonly/firmware/image/ beside mba.mbn and adsp.mdt.
+  copy_set '' wlanmdsp.mbn
+  if [[ -f "$out/wlanmdsp.mbn" && ! -s "$out/wlanmdsp.mbn" ]]; then
+    echo 'Empty Tulip wlanmdsp.mbn' >&2
+    exit 1
+  fi
   # Accept the Tulip vendor's raw board records or an existing ath10k set.
   for pattern in board-2.bin firmware-5.bin 'bdwlan.*'; do
     stock_matches "$pattern"
@@ -102,6 +107,7 @@ if [[ $dev == tulip ]]; then
     fi
   done
 else
+  copy_set "$wifi" wlanmdsp.mbn
   copy_set "$wifi" board-2.bin
   copy_set "$wifi" firmware-5.bin
 fi
@@ -124,7 +130,12 @@ done < "$work/maps"
 if ((missing)) && [[ -d "$target/vendor-firmware" ]]; then
   # A partial stock dump can add files, but must never discard prior firmware.
   while IFS= read -r -d '' old; do
-    [[ -f "$out/${old#"$target/vendor-firmware/"}" ]] || {
+    relative=${old#"$target/vendor-firmware/"}
+    # Older Tulip trees staged the WLAN DSP image under ath10k.
+    if [[ $dev == tulip && $relative == "$wifi/wlanmdsp.mbn" ]]; then
+      relative=wlanmdsp.mbn
+    fi
+    [[ -f "$out/$relative" ]] || {
       echo "Incomplete input would discard existing firmware: $old" >&2; exit 1;
     }
   done < <(find "$target/vendor-firmware" -type f -print0)

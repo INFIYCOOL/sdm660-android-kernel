@@ -5,11 +5,12 @@ The table lists typical locations in Xiaomi SDM660 images. Check your dump again
 | Consumer | File requested | Where the name comes from | Typical stock location | Notes |
 |---|---|---|---|---|
 | Modem (remoteproc_mss) | `mba.mbn`, `modem.mdt` (+ `modem.bNN`) | `firmware-name` in tulip.dts / whyred-common.dtsi | firmware_mnt/image (NON-HLOS) | verified in dts |
-| ADSP (adsp_pil) | `adsp.mdt` (+ `adsp.bNN`) | default in `qcom_q6v5_pas.c` (`adsp_resource_init`) | firmware_mnt/image | dts sets no override |
+| ADSP (adsp_pil) | `adsp.mdt` (+ `adsp.bNN`) | `qcom_q6v5_pas.c` (`msm8996_adsp_resource` for SDM660) | firmware_mnt/image | dts sets no override |
 | Tulip Adreno 509 command processor | `qcom/a530_pm4.fw`, `qcom/a530_pfp.fw` | A509 entry in mainline `a5xx_catalog.c` and Xiaomi 4.19 `adreno-gpulist.h` | vendor/firmware | The keyed diagnostic includes the linux-firmware copies and license in its ramdisk for early probe. |
 | GPU zap shader | `a512_zap.mbn` | `&adreno_gpu_zap firmware-name` | vendor/firmware | The Tulip diagnostic installs the complete, digest-pinned [Tulip vendor ELF](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/blob/466518cfbaa8dfc70f3cd83adbc989537cbe48f8/qcom/a512_zap.elf) as `/lib/firmware/a512_zap.mbn` for early probe. A split MDT header also requires its matching segments. |
-| Venus video | `qcom/venus-4.4/venus.mdt` (+ `.bNN`) | `&venus firmware-name` | vendor/firmware/venus.* | verified in dts |
-| Wi-Fi (WCN3990, ath10k_snoc) | files under `ath10k/WCN3990/hw1.0/` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn`) | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | wlanmdsp.mbn in firmware_mnt/image | The SNOC driver requests board data and a firmware descriptor. The WLAN DSP loading path still needs hardware verification. |
+| Venus video | `qcom/venus-4.4/venus.mdt` (+ `.bNN`) | `&venus firmware-name` | Tulip `firmware_mnt/image/venus.*` | verified in dts |
+| Wi-Fi (WCN3990, ath10k_snoc) | `ath10k/WCN3990/hw1.0/firmware-5.bin` and `board-2.bin` in the same directory | `WCN3990_HW_1_0_FW_DIR` in ath10k hw.h | Tulip `firmware_mnt/image/bdwlan.*` | See the board conversion below. |
+| Tulip WLAN DSP | `wlanmdsp.mbn` beside `mba.mbn` | `tqftpserv` read-only translation | `firmware_mnt/image/wlanmdsp.mbn` | The actual remote request needs hardware evidence. |
 | Bluetooth (WCN3990) | `qca/crbtfw<rom>.tlv`, `qca/crnv<rom>.bin` | name pattern in `btqca.c` for WCN399x | bt_firmware / vendor/firmware | `<rom>` = chip ROM version, known only at runtime |
 | Tulip sensor registry | `qcom/sensors/sns.reg-xiaomi,tulip` | `qcom_sns_reg` | board-specific registry or `sns.reg` in the dump | Prefer the board-specific file. Keep device-specific calibration private. |
 | Tulip modem storage | partitions `modemst1`, `modemst2`, `fsg`, `fsc` | `rmtfs -P -r -s` in `init.tulip.rc` | eMMC partitions | The service opens backing files read-only and keeps modifications in RAM. |
@@ -33,7 +34,11 @@ The product copies `regulatory.db` and `regulatory.db.p7s` from `android/device/
 
 The [upstream archive](https://www.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz) matched [kernel.org's checksum list](https://mirrors.edge.kernel.org/pub/software/network/wireless-regdb/sha256sums.asc) at SHA-256 `b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d`. Both binaries are byte-for-byte upstream copies. The license omits the final blank line. The guest rejects missing or malformed regulatory data. Hardware association still needs WCN3990 board data and a physical radio.
 
-## Tulip Wi-Fi board data
+## Tulip WLAN DSP and Wi-Fi board data
+
+The stock Tulip [fstab](https://github.com/AkhilmsAchu/xiaomi_tulip_dump/blob/b8e7db3f547136a11abc53bd5253aa622fd79590/vendor/etc/fstab.qcom#L14-L17) mounts the modem partition at `/vendor/firmware_mnt`. The [MPSS read-only firmware link](https://github.com/AkhilmsAchu/xiaomi_tulip_dump/blob/b8e7db3f547136a11abc53bd5253aa622fd79590/vendor/rfs/msm/mpss/readonly/firmware) points there. The [modem image directory](https://github.com/AkhilmsAchu/xiaomi_tulip_dump/tree/b8e7db3f547136a11abc53bd5253aa622fd79590/modem/image) and the [Tulip Linux firmware package](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/tree/466518cfbaa8dfc70f3cd83adbc989537cbe48f8) both place `wlanmdsp.mbn` alongside `mba.mbn` and `adsp.mdt`.
+
+Rerun staging and rebuild the Tulip vendor image to install `/vendor/firmware/wlanmdsp.mbn`. The Android [tqftpserv translator](../android/device/generic/sdm660/shared/vendor/tqftpserv/translate.c) resolves `/readonly/firmware/image/wlanmdsp.mbn` relative to the remoteproc firmware directory and requires a regular file. The earlier ath10k subdirectory placement missed this lookup. Availability depends on the service starting and the remote processor requesting that path.
 
 The WCN3990 SNOC driver requests board calibration by QMI board ID. The staging script prefers an existing `ath10k/WCN3990/hw1.0/` pair. For raw Tulip dumps it packs the 19,152-byte `bdwlan.bXX`, `bdwlan.XXX` and `bdwlan.bin` records into `board-2.bin`. The last filename maps to board ID `ff`. Conflicting IDs, multiple source directories and mismatched lengths stop publication. If the descriptor is absent during conversion, the script writes the Tulip non-BMI API 5 capabilities and TLV versions. [Tulip firmware recipe](https://github.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/blob/466518cfbaa8dfc70f3cd83adbc989537cbe48f8/extract-ath10k.sh) · [Driver lookup](https://github.com/sdm660-mainline/linux/blob/7932d6f404dee758d47fd428c8ea7867b3202fb6/drivers/net/wireless/ath/ath10k/core.c#L1564)
 
