@@ -51,13 +51,14 @@ scm="$kernel/drivers/firmware/qcom"
 test ! -e "$scm/tulip-scm-check.c"
 test ! -e "$scm/tulip-scm-check.h"
 cp "$root/tests/qemu/tulip-scm-check.h" "$scm/"
-printf '%s\n' '/* SPDX-License-Identifier: GPL-2.0-only */' '#include "qcom_scm.c"' '#include "tulip-scm-check.h"' > "$scm/tulip-scm-check.c"
+printf '%s\n' '/* SPDX-License-Identifier: GPL-2.0-only */' '#include <linux/elf.h>' '#include "qcom_scm.c"' '#include "tulip-scm-check.h"' > "$scm/tulip-scm-check.c"
 objects+=(drivers/firmware/qcom/tulip-scm-check.o)
 cd "$kernel"
 for obj in "${objects[@]}"; do test ! -e "$obj"; done
 make -k -j"$(nproc)" "${objects[@]}"
 llvm-nm --defined-only -P drivers/firmware/qcom/tulip-scm-check.o > "$work/scm.symbols"
 grep -E '^tulip_trial_submit t ' "$work/scm.symbols"
+grep -E '^tulip_trial_cold t ' "$work/scm.symbols"
 for obj in "${objects[@]}"; do
     llvm-readelf -h "$obj" > "$work/header"
     grep -E 'Machine:[[:space:]]+AArch64$' "$work/header"

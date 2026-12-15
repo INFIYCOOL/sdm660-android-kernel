@@ -106,14 +106,15 @@ static int tulip_trial_build(const struct tulip_trial_request *r,
 	return 0;
 }
 
-static int __used tulip_trial_submit(const struct tulip_trial_request *r,
-				    struct tulip_trial_result *out)
+static int tulip_trial_locked(const struct tulip_trial_request *r,
+			      struct tulip_trial_result *out)
 {
 	struct tulip_trial_result result = { .state = TRIAL_UNCERTAIN };
 	struct qcom_scm_qseecom_resp res = {};
 	struct qcom_scm_desc desc;
 	int ret;
 
+	lockdep_assert_held(&qcom_scm_qseecom_call_lock);
 	if (!r || !out)
 		return -EINVAL;
 	ret = tulip_trial_build(r, &desc);
@@ -122,11 +123,8 @@ static int __used tulip_trial_submit(const struct tulip_trial_request *r,
 	/* Only the descriptor is evidenced. No active listener protocol. */
 	if (r->op == TRIAL_REPLY)
 		return -EOPNOTSUPP;
-	mutex_lock(&qcom_scm_qseecom_call_lock);
-	if (tulip_pending || tulip_trial_pending.result.state != TRIAL_IDLE) {
-		ret = -ESHUTDOWN;
-		goto unlock;
-	}
+	if (tulip_pending || tulip_trial_pending.result.state != TRIAL_IDLE)
+		return -ESHUTDOWN;
 	result.transport = __qcom_scm_qseecom_call(&desc, &res);
 	ret = -EPROTO;
 	if (result.transport) {
@@ -161,7 +159,42 @@ hold:
 	tulip_trial_pending.result = result;
 publish:
 	*out = result;
-unlock:
+	return ret;
+}
+
+static int __used tulip_trial_submit(const struct tulip_trial_request *r,
+				    struct tulip_trial_result *out)
+{
+	int ret;
+
+	mutex_lock(&qcom_scm_qseecom_call_lock);
+	ret = tulip_trial_locked(r, out);
+	mutex_unlock(&qcom_scm_qseecom_call_lock);
+	return ret;
+}
+
+/* Synthetic cold miss with both images already staged. Validate both spans
+ * before dispatch. This object has no allocator or production callers.
+ */
+static int __used tulip_trial_cold(const struct tulip_trial_request *library,
+				   const struct tulip_trial_request *app,
+				   u32 library_class, u32 app_class,
+				   struct tulip_trial_result *out)
+{
+	struct qcom_scm_desc scratch;
+	int ret;
+
+	if (!library || !app || !out || library->op != TRIAL_LIBRARY ||
+	    app->op != TRIAL_START || library_class != app_class ||
+	    (app_class != ELFCLASS32 && app_class != ELFCLASS64) ||
+	    tulip_trial_build(library, &scratch) || tulip_trial_build(app, &scratch) ||
+	    (app->address < library->address + library->length &&
+	     library->address < app->address + app->length))
+		return -EINVAL;
+	mutex_lock(&qcom_scm_qseecom_call_lock);
+	ret = tulip_trial_locked(library, out);
+	if (!ret)
+		ret = tulip_trial_locked(app, out);
 	mutex_unlock(&qcom_scm_qseecom_call_lock);
 	return ret;
 }

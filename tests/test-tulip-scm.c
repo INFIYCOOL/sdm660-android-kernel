@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include <assert.h>
 #include <errno.h>
+#include <elf.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 typedef uint32_t u32;
 typedef uint64_t u64;
 #define U32_MAX UINT32_MAX
+#define lockdep_assert_held(lock) assert(*(lock))
 #define __used __attribute__((used))
 #include "ref-scm.h"
 #include "qsee-types.h"
@@ -16,14 +18,26 @@ typedef uint64_t u64;
 static bool qcom_scm_qseecom_call_lock;
 static void *tulip_pending;
 static int calls, status;
+static int cold_step, locks;
+static bool cold;
+static struct qcom_scm_qseecom_resp app_response;
 static struct qcom_scm_qseecom_resp injected;
-static void mutex_lock(bool *lock) { assert(!*lock); *lock = true; }
+static void mutex_lock(bool *lock) { assert(!*lock); *lock = true; locks++; }
 static void mutex_unlock(bool *lock);
 static int __qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
                                   struct qcom_scm_qseecom_resp *res)
 {
     assert(qcom_scm_qseecom_call_lock && desc->arginfo);
     calls++;
+    if (cold) {
+        assert(desc->owner == 50 && desc->svc == 1 && desc->arginfo == 3);
+        assert(desc->cmd == (cold_step ? 1U : 7U));
+        assert(desc->args[2] == (cold_step ? 8192U : 4096U));
+        if (cold_step++) {
+            *res = app_response;
+            return 0;
+        }
+    }
     *res = injected;
     return status;
 }
@@ -60,6 +74,56 @@ static void check(struct tulip_trial_request req, int transport, u64 result,
         memset(&tulip_trial_pending, 0, sizeof(tulip_trial_pending)); /* fixture reset */
         expected_hold = TRIAL_IDLE;
     }
+}
+
+static void test_cold(void)
+{
+    struct tulip_trial_request lib = { .op = TRIAL_LIBRARY, .mdt_len = 32,
+        .address = 4096, .length = 128, .capacity = 128 };
+    struct tulip_trial_request app = lib;
+    struct tulip_trial_result out = {};
+    app.op = TRIAL_START;
+    cold = true;
+    status = 0;
+    assert(tulip_trial_cold(&lib, &app, 1, 1, &out) == -EINVAL);
+    app.address = 8192;
+    assert(tulip_trial_cold(&lib, &app, 1, 2, &out) == -EINVAL);
+    app.capacity--;
+    assert(tulip_trial_cold(&lib, &app, 1, 1, &out) == -EINVAL && !cold_step);
+    app.capacity++;
+    const struct {
+        u64 library_result, app_result;
+        int transport, rc, count;
+        enum tulip_trial_state hold;
+    } cases[] = {
+        {U32_MAX, 0, 0, -EIO, 1, TRIAL_IDLE},
+        {0, 0, -EBUSY, -EBUSY, 1, TRIAL_UNCERTAIN},
+        {1, 0, 0, -EPROTO, 1, TRIAL_INCOMPLETE},
+        {2, 0, 0, -EPROTO, 1, TRIAL_BLOCKED},
+        {0, U32_MAX, 0, -EIO, 2, TRIAL_IDLE},
+        {0, 2, 0, -EPROTO, 2, TRIAL_BLOCKED},
+        {0, 0, 0, 0, 2, TRIAL_IDLE},
+    };
+    for (int cls = ELFCLASS32; cls <= ELFCLASS64; cls++) {
+        for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+            int before = locks;
+            cold_step = 0;
+            status = cases[i].transport;
+            expected_hold = cases[i].hold;
+            injected = (struct qcom_scm_qseecom_resp){cases[i].library_result, 0, 0};
+            app_response = (struct qcom_scm_qseecom_resp){cases[i].app_result, 0xee01, 11};
+            assert(tulip_trial_cold(&lib, &app, cls, cls, &out) == cases[i].rc);
+            assert(cold_step == cases[i].count && locks == before + 1);
+            assert(!qcom_scm_qseecom_call_lock && out.app_id == (cases[i].rc ? 0U : 11U));
+            if (expected_hold) {
+                assert(tulip_trial_pending.request.op == (cold_step == 1 ? TRIAL_LIBRARY : TRIAL_START));
+                assert(tulip_trial_cold(&lib, &app, cls, cls, &out) == -ESHUTDOWN);
+                assert(cold_step == cases[i].count);
+                memset(&tulip_trial_pending, 0, sizeof(tulip_trial_pending));
+            }
+        }
+    }
+    puts("PASS ELF32/64 library before app, 14 outcomes and 3 pre-dispatch rejects");
 }
 
 int main(void)
@@ -116,4 +180,5 @@ int main(void)
     assert(tulip_trial_submit(&r, &out) == -EINVAL);
     assert(!qcom_scm_qseecom_call_lock && calls == 52);
     puts("PASS 7 descriptors, 52 SCM response cases, locking, pending state and bounds");
+    test_cold();
 }
