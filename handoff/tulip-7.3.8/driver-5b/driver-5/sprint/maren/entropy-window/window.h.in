@@ -1,0 +1,66 @@
+// Tulip read-only diagnostic. Included only by first_stage_init.cpp.
+#pragma once
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <chrono>
+
+namespace tulip_rng_window {
+
+// Adapted from Elara's rng/rng.c using a caller-owned tokenizer cursor.
+/* ELARA_HELPERS */
+
+static bool Matches(int root, const char* path, const char* expected) {
+    char value[CAP];
+    return !attribute(root, path, value) && !strcmp(value, expected);
+}
+
+static void Snapshot(int root) {
+    // Recheck the launcher's read-only disk and partition evidence.
+    for (const char* path : {"block/mmcblk0/ro", "block/mmcblk0/mmcblk0p5/ro",
+                             "block/mmcblk0/mmcblk0p53/ro", "block/mmcblk0/mmcblk0p60/ro",
+                             "block/mmcblk0/mmcblk0p64/ro", "block/mmcblk0/mmcblk0p61/ro"}) {
+        if (!Matches(root, path, "1\n")) {
+            LOG(INFO) << "tulip-rng-v1 skipped=read-only-unconfirmed";
+            return;
+        }
+    }
+    for (const char* path : {"module/rng_core/initstate", "module/arm_smccc_trng/initstate",
+                             "module/qcom_rng/initstate"}) {
+        if (!Matches(root, path, "live\n")) {
+            LOG(INFO) << "tulip-rng-v1 skipped=modules-unconfirmed";
+            return;
+        }
+    }
+    const char *available, *current, *presence, *driver = "unknown";
+    auto start = android::base::boot_clock::now().time_since_epoch();
+    providers(root, &available, &current);
+    platform(root, &presence, &driver);
+    auto end = android::base::boot_clock::now().time_since_epoch();
+    using std::chrono::duration_cast;
+    using std::chrono::microseconds;
+    LOG(INFO) << "tulip-rng-v1 phase=post-modules begin_us="
+              << duration_cast<microseconds>(start).count()
+              << " end_us=" << duration_cast<microseconds>(end).count()
+              << " availability=" << available << " selection=" << current
+              << " smccc_platform=" << presence << " smccc_binding=" << driver;
+}
+
+static void Report() {
+    int saved = errno;
+    int root = open("/sys", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (root < 0) {
+        LOG(INFO) << "tulip-rng-v1 skipped=sysfs-unavailable";
+    } else {
+        Snapshot(root);
+        close(root);
+    }
+    errno = saved;
+}
+
+}  // namespace tulip_rng_window

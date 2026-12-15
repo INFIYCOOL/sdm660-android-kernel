@@ -3,6 +3,9 @@ name: Check Tulip QSEECom ABI and objects
 on:
   workflow_call:
     inputs:
+      experiments:
+        type: boolean
+        default: false
       full_link:
         type: boolean
         default: false
@@ -11,6 +14,10 @@ on:
         default: ""
   workflow_dispatch:
     inputs:
+      experiments:
+        description: "Also compile the experimental driver variants in isolation"
+        type: boolean
+        default: false
       full_link:
         description: "Also link vmlinux and verify the gated SCM and driver functions"
         type: boolean
@@ -123,3 +130,10 @@ jobs:
             }
           done
           sha256sum vmlinux
+
+      - name: Compile shared references, cold staging and listener helpers separately
+        if: inputs.experiments
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/neutron-clang/bin:$PATH" ARCH=arm64 LLVM=1
+          bash tests/test-tulip-qseecom-variants.sh linux-clang

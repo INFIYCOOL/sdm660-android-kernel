@@ -1,0 +1,228 @@
+diff --git a/init/first_stage_init.cpp b/init/first_stage_init.cpp
+--- a/init/first_stage_init.cpp
++++ b/init/first_stage_init.cpp
+@@ -50,6 +50,10 @@
+ #include "snapuserd_transition.h"
+ #include "switch_root.h"
+ #include "util.h"
++
++#if defined(TULIP_RNG_WINDOW) && TULIP_RNG_WINDOW == 1
++#include "tulip_rng_window.h"
++#endif
+ 
+ using android::base::boot_clock;
+ 
+@@ -443,8 +447,9 @@
+     boot_clock::time_point module_start_time = boot_clock::now();
+     int module_count = 0;
+     BootMode boot_mode = GetBootMode(cmdline, bootconfig);
+-    if (!LoadKernelModules(boot_mode, want_console,
+-                           want_parallel, module_count)) {
++    const bool modules_ok = LoadKernelModules(boot_mode, want_console,
++                                              want_parallel, module_count);
++    if (!modules_ok) {
+         if (want_console != FirstStageConsoleParam::DISABLED) {
+             LOG(ERROR) << "Failed to load kernel modules, starting console";
+         } else {
+@@ -458,6 +463,12 @@
+         LOG(INFO) << "Loaded " << module_count << " kernel modules took "
+                   << module_elapse_time.count() << " ms";
+     }
++
++#if defined(TULIP_RNG_WINDOW) && TULIP_RNG_WINDOW == 1
++    if (modules_ok && module_count > 0 && boot_mode == BootMode::NORMAL_MODE) {
++        tulip_rng_window::Report();
++    }
++#endif
+ 
+     MaybeResumeFromHibernation(bootconfig);
+ 
+diff --git a/init/tulip_rng_window.h b/init/tulip_rng_window.h
+new file mode 100644
+--- /dev/null
++++ b/init/tulip_rng_window.h
+@@ -0,0 +1,184 @@
++// Tulip read-only diagnostic. Included only by first_stage_init.cpp.
++#pragma once
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <chrono>
++
++namespace tulip_rng_window {
++
++// Adapted from Elara's rng/rng.c using a caller-owned tokenizer cursor.
++#define TULIP_RNG_HWRNG "class/misc/hw_random/"
++#define TULIP_RNG_DEVICES "bus/platform/devices"
++#define TULIP_RNG_PREFIX "smccc_trng"
++#define TULIP_RNG_SPACE " \t\r\n\v\f"
++enum { CAP = 4096 };
++
++static const char *failure(int err)
++{
++    if (err == ENOENT || err == ENOTDIR) return "missing";
++    if (err == EACCES || err == EPERM) return "denied";
++    return "error";
++}
++
++/* Reject a full buffer so a partial provider name cannot match. */
++static const char *attribute(int root, const char *path, char *buf)
++{
++    int fd = openat(root, path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
++    if (fd < 0) return failure(errno);
++    struct stat st;
++    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
++        close(fd);
++        return "error";
++    }
++    size_t used = 0;
++    while (used < CAP) {
++        ssize_t n = read(fd, buf + used, CAP - used);
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) {
++            const char *status = failure(errno);
++            close(fd);
++            return status;
++        }
++        if (!n) break;
++        used += (size_t)n;
++    }
++    close(fd);
++    if (used == CAP || memchr(buf, '\0', used)) return "error";
++    buf[used] = '\0';
++    return NULL;
++}
++
++static void providers(int root, const char **available, const char **current)
++{
++    char list[CAP], value[CAP];
++    *available = attribute(root, TULIP_RNG_HWRNG "rng_available", list);
++    *current = attribute(root, TULIP_RNG_HWRNG "rng_current", value);
++    char *name = NULL, *cursor = NULL;
++    if (!*current) {
++        name = strtok_r(value, TULIP_RNG_SPACE, &cursor);
++        if (!name) *current = "empty";
++        else if (strtok_r(NULL, TULIP_RNG_SPACE, &cursor)) *current = "inconsistent";
++        else if (!strcmp(name, "none")) *current = "none";
++    }
++    if (!*available) {
++        int listed = 0, none = 0, match = 0;
++        for (char *p = strtok_r(list, TULIP_RNG_SPACE, &cursor); p; p = strtok_r(NULL, TULIP_RNG_SPACE, &cursor)) {
++            if (!strcmp(p, "none")) none = 1;
++            else listed = 1;
++            if (name && !strcmp(p, name)) match = 1;
++        }
++        *available = !listed ? "none" : none ? "inconsistent" : "listed";
++        if (!*current && (!match || none)) *current = "inconsistent";
++    }
++    if (!*current) *current = "selected";
++}
++
++static const char *binding(int bus, const char *device)
++{
++    struct stat st;
++    char path[512];
++    int n = snprintf(path, sizeof(path), "%s/driver", device);
++    if (n < 0 || (size_t)n >= sizeof(path)) return "error";
++    if (fstatat(bus, path, &st, AT_SYMLINK_NOFOLLOW) < 0) {
++        if (errno != ENOENT) return failure(errno);
++        /* A disappearing device is insufficient evidence for unbound. */
++        if (fstatat(bus, device, &st, 0) < 0)
++            return errno == ENOENT ? "inconsistent" : failure(errno);
++        return S_ISDIR(st.st_mode) ? "unbound" : "inconsistent";
++    }
++    if (!S_ISLNK(st.st_mode)) return "inconsistent";
++    if (fstatat(bus, path, &st, 0) < 0)
++        return errno == ENOENT ? "inconsistent" : failure(errno);
++    return S_ISDIR(st.st_mode) ? "bound" : "inconsistent";
++}
++
++static void platform(int root, const char **presence, const char **driver)
++{
++    int fd = openat(root, TULIP_RNG_DEVICES, O_RDONLY | O_DIRECTORY);
++    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
++    if (!dir) {
++        *presence = failure(errno);
++        if (fd >= 0) close(fd);
++        return;
++    }
++    const char *result = NULL;
++    for (;;) {
++        errno = 0;
++        struct dirent *entry = readdir(dir);
++        if (!entry) {
++            if (errno) *presence = failure(errno);
++            else {
++                *presence = result ? "present" : "absent";
++                *driver = result ? result : "none";
++            }
++            break;
++        }
++        if (strncmp(entry->d_name, TULIP_RNG_PREFIX, sizeof(TULIP_RNG_PREFIX) - 1)) continue;
++        const char *state = binding(fd, entry->d_name);
++        if (!result) result = state;
++        else if (strcmp(result, state)) result = "mixed";
++    }
++    closedir(dir);
++}
++
++#undef TULIP_RNG_HWRNG
++#undef TULIP_RNG_DEVICES
++#undef TULIP_RNG_PREFIX
++#undef TULIP_RNG_SPACE
++
++
++static bool Matches(int root, const char* path, const char* expected) {
++    char value[CAP];
++    return !attribute(root, path, value) && !strcmp(value, expected);
++}
++
++static void Snapshot(int root) {
++    // Recheck the launcher's read-only disk and partition evidence.
++    for (const char* path : {"block/mmcblk0/ro", "block/mmcblk0/mmcblk0p5/ro",
++                             "block/mmcblk0/mmcblk0p53/ro", "block/mmcblk0/mmcblk0p60/ro",
++                             "block/mmcblk0/mmcblk0p64/ro", "block/mmcblk0/mmcblk0p61/ro"}) {
++        if (!Matches(root, path, "1\n")) {
++            LOG(INFO) << "tulip-rng-v1 skipped=read-only-unconfirmed";
++            return;
++        }
++    }
++    for (const char* path : {"module/rng_core/initstate", "module/arm_smccc_trng/initstate",
++                             "module/qcom_rng/initstate"}) {
++        if (!Matches(root, path, "live\n")) {
++            LOG(INFO) << "tulip-rng-v1 skipped=modules-unconfirmed";
++            return;
++        }
++    }
++    const char *available, *current, *presence, *driver = "unknown";
++    auto start = android::base::boot_clock::now().time_since_epoch();
++    providers(root, &available, &current);
++    platform(root, &presence, &driver);
++    auto end = android::base::boot_clock::now().time_since_epoch();
++    using std::chrono::duration_cast;
++    using std::chrono::microseconds;
++    LOG(INFO) << "tulip-rng-v1 phase=post-modules begin_us="
++              << duration_cast<microseconds>(start).count()
++              << " end_us=" << duration_cast<microseconds>(end).count()
++              << " availability=" << available << " selection=" << current
++              << " smccc_platform=" << presence << " smccc_binding=" << driver;
++}
++
++static void Report() {
++    int saved = errno;
++    int root = open("/sys", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
++    if (root < 0) {
++        LOG(INFO) << "tulip-rng-v1 skipped=sysfs-unavailable";
++    } else {
++        Snapshot(root);
++        close(root);
++    }
++    errno = saved;
++}
++
++}  // namespace tulip_rng_window

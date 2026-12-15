@@ -9,6 +9,10 @@ on:
         description: "Only run the Tulip QSEECom ABI, object and full link checks"
         type: boolean
         default: false
+      qseecom_experiments:
+        description: "Only compile Tulip QSEECom objects, including isolated experimental variants"
+        type: boolean
+        default: false
       neutron_run:
         description: "Test an existing Neutron artifact on this branch instead of rebuilding the debug kernel"
         type: string
@@ -26,18 +30,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: bughunt-qemu-${{ github.ref }}-${{ inputs.neutron_run || 'debug' }}
+  group: bughunt-qemu-${{ github.ref }}-${{ inputs.qseecom_experiments && 'experiments' || inputs.neutron_run || 'debug' }}
   cancel-in-progress: false
 
 jobs:
   qseecom:
-    if: inputs.qseecom_only
+    if: inputs.qseecom_only || inputs.qseecom_experiments
     uses: ./.github/workflows/check-tulip-qseecom.yml
     with:
-      full_link: true
+      full_link: ${{ inputs.qseecom_only }}
+      experiments: ${{ inputs.qseecom_experiments }}
 
   qsee-buffers:
-    if: ${{ !inputs.qseecom_only && inputs.neutron_run != '' }}
+    if: ${{ !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -58,7 +63,7 @@ jobs:
             qsee-guest.config
 
   neutron:
-    if: ${{ !inputs.qseecom_only && inputs.neutron_run != '' }}
+    if: ${{ !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -121,7 +126,7 @@ jobs:
             out-neutron-test/diagnostic.sha256
 
   qemu:
-    if: ${{ !inputs.qseecom_only && inputs.neutron_run == '' }}
+    if: ${{ !inputs.qseecom_only && !inputs.qseecom_experiments && inputs.neutron_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
