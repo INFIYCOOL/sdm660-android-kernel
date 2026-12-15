@@ -10,6 +10,8 @@ In the [next SDK control](https://github.com/INFIYCOOL/sdm660-android-kernel/act
 
 The [isolated default-key test](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49569724804) passed on ARM64. It compared the first and last ciphertext blocks of two 4 KiB AES-XTS data units with independent vectors and read back the full 8 KiB through the mapper. The test used a synthetic key and a RAM-backed loop disk. The default-key patches are confined to the guest.
 
+The [stacked ARM64 test](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49576486929) mounted ext4 over default-key with fscrypt and the eMMC IV policy. It verified key removal, failed keyless lookup and full 64 KiB readback after key restoration and again after mapper recreation and remount. The kernel reported `AES-256-XTS using blk-crypto-fallback`. This run predates comparison of the raw file ciphertext.
+
 The [gated driver](docs/TULIP_SECURITY.md) linked in [Neutron CI](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49509982645). It remains disabled in v16. No verified handset results establish secure app loading, hardware entropy, Keymaster or Gatekeeper operations.
 
 ## Earlier builds and handset evidence

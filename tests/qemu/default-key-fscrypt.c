@@ -19,6 +19,8 @@
 #define MAPPER "/dev/tulip-fscrypt-key"
 #define MOUNTPOINT "/tmp/default-key-mnt"
 
+#include "default-key-raw.h"
+
 struct fscrypt_mapping {
 	struct dm_ioctl header;
 	struct dm_target_spec target;
@@ -241,6 +243,9 @@ bool test_default_key_fscrypt(void)
 	if (file < 0 || write(file, plain, sizeof(plain)) != sizeof(plain) ||
 	    fsync(file) || fsync(dir) || fsync(root))
 		goto out;
+	stage = "capture raw file locations";
+	if (!capture_raw_locations(file))
+		goto out;
 	close(file);
 	close(dir);
 	file = dir = -1;
@@ -267,6 +272,9 @@ bool test_default_key_fscrypt(void)
 	if (umount(MOUNTPOINT))
 		goto out;
 	mounted = false;
+	stage = "raw contents after unmount";
+	if (!emit_raw_contents(backing, seed))
+		goto out;
 	if (!mapping_remove(dm, &created, &node))
 		goto out;
 	stage = "mapper recreation and remount";

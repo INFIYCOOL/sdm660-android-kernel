@@ -32,17 +32,20 @@ aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror -DTULIP_DEFAULT_KEY_INIT
     tests/qemu/default-key.c tests/qemu/default-key-fscrypt.c -o out-key/rd/init
 # Empty public fixture only. The guest encrypts it through dm-default-key before mounting.
 truncate -s 32M out-key/rd/ext4.img
-mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes -E lazy_itable_init=0,lazy_journal_init=0 \
+mkfs.ext4 -q -F -b 4096 -O encrypt,stable_inodes -U 00112233-4455-6677-8899-aabbccddeeff \
+    -E lazy_itable_init=0,lazy_journal_init=0 \
     out-key/rd/ext4.img
 (cd out-key/rd && printf 'init\next4.img\n' | cpio -o -H newc | gzip -n > ../initrd.gz)
 sha256sum linux/arch/arm64/boot/Image out-key/{kernel.config,initrd.gz} \
     out-key/rd/ext4.img tests/qemu/default-key{,-fscrypt}.c \
+    tests/qemu/default-key-raw.h tests/qemu/verify-default-key-raw.py \
     tests/qemu/run-default-key.sh tests/qemu/sdk-{fscrypt,default-key}.patch > out-key/inputs.txt
 timeout 180 qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 512M \
     -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-device,rng=rng0 \
     -nographic -no-reboot -nic none -kernel linux/arch/arm64/boot/Image \
     -initrd out-key/initrd.gz -append 'console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1' \
-    2>&1 | tee out-key/console.log
+    2>&1 | tee out-key/console.log | grep -v '^FSCRYPT-RAW-BLOCK '
+python3 -I -B tests/qemu/verify-default-key-raw.py out-key/console.log
 grep -F 'DEFAULT-KEY: PASS' out-key/console.log
 grep -F 'DEFAULT-KEY-FSCRYPT: PASS' out-key/console.log
 grep -F 'Power down' out-key/console.log

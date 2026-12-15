@@ -35,10 +35,12 @@ down, and no failure, BUG, warning, panic or Oops marker. Input hashes bind
 the guest sources, runner, patches, ext4 seed, kernel configuration, Image
 and initramfs. Artifacts retain logs, configuration and hashes.
 
-This tests the combined ext4/fscrypt/default-key software-fallback path in
-an ARM64 guest. Roundtrip readback alone cannot prove the skip marker prevented
-every possible double-encryption regression; the independent raw AES-XTS
-vectors only establish the metadata target's known-answer behavior. This is
-not a hardware wrapped-key, F2FS, Android vold/KeyMint or handset unlock test.
+The test records the sample inode and block locations with FIEMAP, then
+reads the 16 raw blocks after unmount. `verify-default-key-raw.py` derives
+the v2 contents and inode hash keys from the public fixture, computes each
+block IV and compares all 64 KiB against AES-XTS. It rejects plaintext and
+extra encryption by the metadata key. This verifies the software fallback
+for this specific ext4 fixture. Handset unlock and Android key services
+need separate evidence.
 The temporary ext4 seed has no user data; all mounted filesystem writes go
 through the encrypted mapping.
