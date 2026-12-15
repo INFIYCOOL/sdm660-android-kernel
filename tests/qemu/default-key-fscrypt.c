@@ -25,6 +25,9 @@
 #define SUPER_SIZE 4
 #define UUID_OFFSET (1024 + 108)
 #define RAW_PREFIX "FSCRYPT-F2FS-RAW"
+/* Create composed uppercase Å, then look it up as decomposed lowercase å. */
+#define SAMPLE_NAME "\xc3\x85.TXT"
+#define SAMPLE_LOOKUP "a\xcc\x8a.txt"
 #define test_default_key_fscrypt test_default_key_f2fs
 #else
 #define IMAGE_SIZE (32 * 1024 * 1024)
@@ -36,6 +39,8 @@
 #define SUPER_SIZE 2
 #define UUID_OFFSET (1024 + 104)
 #define RAW_PREFIX "FSCRYPT-RAW"
+#define SAMPLE_NAME "sample"
+#define SAMPLE_LOOKUP SAMPLE_NAME
 #endif
 #define MAPPER "/dev/tulip-fscrypt-key"
 #define MOUNTPOINT "/tmp/default-key-mnt"
@@ -152,7 +157,7 @@ static bool keyless_lookup(int root)
 
 	if (dir < 0)
 		return false;
-	file = openat(dir, "sample", O_RDONLY);
+	file = openat(dir, SAMPLE_NAME, O_RDONLY);
 	saved = errno;
 	ok = file < 0 && (saved == ENOKEY || saved == ENOENT);
 	if (file >= 0)
@@ -166,7 +171,7 @@ static bool read_sample(int root, const unsigned char *plain, size_t size)
 {
 	unsigned char data[65536];
 	struct stat st;
-	int file = openat(root, "encrypted/sample", O_RDONLY);
+	int file = openat(root, "encrypted/" SAMPLE_LOOKUP, O_RDONLY);
 	bool ok = false;
 
 	if (file < 0)
@@ -242,6 +247,21 @@ bool test_default_key_fscrypt(void)
 		errno = EILSEQ;
 		goto out;
 	}
+#ifdef TULIP_F2FS_TEST
+	stage = "F2FS userdata features";
+	for (off_t base = 1024; base <= 5120; base += 4096) {
+		unsigned char sb[3072];
+
+		if (pread(mapped, sb, sizeof(sb), base) != sizeof(sb))
+			goto out;
+		/* Both copies must carry the recorded little-endian feature mask. */
+		if (memcmp(sb, SUPER_MAGIC, SUPER_SIZE) ||
+		    memcmp(sb + 2180, "\x99\x14\x00\x00", 4)) {
+			errno = EILSEQ;
+			goto out;
+		}
+	}
+#endif
 	close(mapped);
 	mapped = -1;
 	stage = FS_TYPE " mount";
@@ -256,12 +276,21 @@ bool test_default_key_fscrypt(void)
 	dir = openat(root, "encrypted", O_RDONLY | O_DIRECTORY);
 	if (dir < 0 || ioctl(dir, FS_IOC_SET_ENCRYPTION_POLICY, &policy))
 		goto out;
+#ifdef TULIP_F2FS_TEST
+	stage = "enable encrypted Unicode casefold";
+	int flags;
+	if (ioctl(dir, FS_IOC_GETFLAGS, &flags))
+		goto out;
+	flags |= FS_CASEFOLD_FL;
+	if (ioctl(dir, FS_IOC_SETFLAGS, &flags))
+		goto out;
+#endif
 	memcpy(remove.key_spec.u.identifier, policy.master_key_identifier,
 	       FSCRYPT_KEY_IDENTIFIER_SIZE);
 	stage = "encrypted file write";
 	for (size_t i = 0; i < sizeof(plain); i++)
 		plain[i] = (unsigned char)(i * 17 + (i >> 8) + (i >> 12));
-	file = openat(dir, "sample", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	file = openat(dir, SAMPLE_NAME, O_CREAT | O_EXCL | O_WRONLY, 0600);
 	if (file < 0 || write(file, plain, sizeof(plain)) != sizeof(plain) ||
 	    fsync(file) || fsync(dir) || fsync(root))
 		goto out;
@@ -297,7 +326,7 @@ bool test_default_key_fscrypt(void)
 	if (syncfs(root) || mount(NULL, MOUNTPOINT, FS_TYPE,
 		MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, MOUNT_OPTIONS))
 		goto out;
-	file = openat(root, "encrypted/sample", O_RDONLY);
+	file = openat(root, "encrypted/" SAMPLE_LOOKUP, O_RDONLY);
 	if (file < 0 || !capture_raw_locations(file))
 		goto out;
 	close(file);
@@ -329,6 +358,9 @@ bool test_default_key_fscrypt(void)
 	    !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
 	    !read_sample(root, plain, sizeof(plain)))
 		goto out;
+#ifdef TULIP_F2FS_TEST
+	puts("DEFAULT-KEY-F2FS: 0x1499 encrypted Unicode lookup after remount");
+#endif
 	ok = true;
 out:
 	if (!ok)

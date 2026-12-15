@@ -8,7 +8,12 @@ all 16 raw F2FS contents units with `--filesystem f2fs`; ext4 keeps its
 existing markers and verification.
 
 F2FS uses 4096-byte blocks, 512 blocks per segment and the
-`encrypt,extra_attr,inode_checksum` features. The larger image leaves room
+recorded Tulip userdata features `encrypt,extra_attr,project_quota,quota,verity,casefold`.
+The guest checks both superblocks for `0x1499` through the mapper. It creates
+`Å.TXT` in an encrypted casefold directory and reads all 64 KiB via a lowercase
+decomposed spelling after key restoration and again after mapper recreation.
+The mask alone does not establish quota enforcement or file integrity.
+The larger image leaves room
 for checkpoint, SIT, NAT, SSA, active logs and GC reserves. `mkfs.f2fs -w 4096`
 may retain 512-byte sector fields on regular files; sector size times sectors
 per block is still 4096. Its UUID is at offset 108 in each superblock, versus
