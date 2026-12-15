@@ -285,6 +285,8 @@ jobs:
 
           bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-mixed.img mixed system
           bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-mixed.img out-qemu/mixed mixed
+          TULIP_FSTAB=android/device/generic/sdm660/tulip/fstab.retrofit-f2fs bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-five.img retrofit system
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-five.img out-qemu/five five
           sha256sum out-qemu/sdk-ramdisk.img out-qemu/tulip-*.img >> out-qemu/guest-inputs.txt
 
       - name: Build SDK-only kernel with Android-managed device nodes
@@ -341,6 +343,7 @@ jobs:
             out-qemu/physical/android-first-stage.log
             out-qemu/logical-system/android-first-stage.log
             out-qemu/mixed/android-first-stage.log
+            out-qemu/five/android-first-stage.log
             out-qemu/sdk-kernel/config.debug
             out-qemu/sdk-kernel/config
             out-qemu/sdk-kernel/SHA256SUMS

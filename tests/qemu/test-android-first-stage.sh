@@ -20,12 +20,47 @@ Path(sys.argv[2]).write_bytes(data[start:start+rsize])
 PY
 mkdir -p "$work/system"/{dev,sys,proc,mnt,metadata,debug_ramdisk,second_stage_resources,vendor,system/bin} "$work/vendor"
 touch "$work/vendor/qemu-vendor-marker"
-"${CC:-aarch64-linux-gnu-gcc}" -static -Os -o "$work/system/system/bin/init" "$repo/tests/qemu/first-stage-handoff.c"
-truncate -s 24M "$work/system.ext4"
+flags=()
+size=24M
+if [[ $layout == five ]]; then
+    flags+=(-DTULIP_FIVE)
+    size=8M
+    mkdir -p "$work/system"/{system_ext,product,odm}
+    touch "$work/system/qemu-system-marker"
+fi
+"${CC:-aarch64-linux-gnu-gcc}" -static -Os "${flags[@]}" -o "$work/system/system/bin/init" "$repo/tests/qemu/first-stage-handoff.c"
+truncate -s "$size" "$work/system.ext4"
 mkfs.ext4 -q -F -d "$work/system" "$work/system.ext4"
 uuid=01020304-0506-0708-090a-0b0c0d0e0f10
 boot_args="androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid"
 case "$layout" in
+    five)
+        # Disposable 64 MiB system and 8 MiB logdump. No cache or userdata.
+        truncate -s 74M "$work/disk.img"
+        sfdisk "$work/disk.img" <<TABLE
+label: gpt
+unit: sectors
+
+start=2048, size=131072, name=system, uuid=$uuid
+start=133120, size=16384, name=logdump
+TABLE
+        # lpmake --metadata-size 65536 --metadata-slots 2 --super-name system
+        # --device system:67108864 --group test_lp:50331648 --force-full-image
+        # with five 8 MiB readonly members in the order below. Keep the first
+        # 12288 + 4*65536 bytes. The first extent begins at 1 MiB within system.
+        gzip -dc "$repo/tests/qemu/lp-metadata-five.gz" | dd of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
+        system_offset=2; vendor_offset=26
+        for entry in system_ext:10 product:18 odm:34 metadata:65; do
+            name=${entry%:*}
+            mkdir -p "$work/$name"
+            touch "$work/$name/qemu-$name-marker"
+            mkfs.ext4 -q -F -d "$work/$name" "$work/$name.ext4" 8M
+            dd if="$work/$name.ext4" of="$work/disk.img" bs=1M seek="${entry#*:}" conv=notrunc status=none
+        done
+        mkfs.ext4 -q -F -d "$work/vendor" "$work/vendor.fs" 8M
+        # This guest has one transport. Use its platform path just as the
+        # Tulip product selects the eMMC controller on the handset.
+        boot_args="androidboot.hardware=tulip androidboot.boot_devices=a003e00.virtio_mmio androidboot.super_partition=system" ;;
     physical)
         truncate -s 24M "$work/vendor.fs"
         mkfs.ext4 -q -F -d "$work/vendor" "$work/vendor.fs"
@@ -83,6 +118,12 @@ tail -40 "$log"
 test "$status" = 0
 grep -Fq 'ANDROID FIRST STAGE HANDOFF PASS' "$log"
 grep -Fq 'reboot: Power down' "$log"
+if [[ $layout == five ]]; then
+    grep -Fq 'ANDROID FIVE VOLUME HANDOFF PASS' "$log"
+    awk '/__mount\(source=\/dev\/block\/by-name\/logdump,target=\/metadata,type=ext4\)=0:/ { mounted=1 }
+         /Created logical partition / { if (!mounted) bad=1; count++ }
+         END { exit (bad || count != 5) }' "$log"
+fi
 if [[ $layout == mixed ]]; then
     grep -Fq 'Created logical partition system on device /dev/block/dm-0' "$log"
     grep -Fq '__mount(source=/dev/block/dm-0,target=/system,type=ext4)=0:' "$log"
