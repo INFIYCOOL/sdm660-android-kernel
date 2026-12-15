@@ -167,6 +167,16 @@ def property_observed(line, key, value):
     ))
 
 
+def coldboot_acknowledged(line):
+    # Require a complete init message. A quoted or truncated wait is insufficient.
+    return re.fullmatch(
+        r"(?:<\d+>)?\s*(?:\[\s*\d+\.\d+\]\s*)?(?:\[\s*T\s*\d+\]\s*)?init: (?:"
+        r"processing action \(ro\.cold_boot_done=true\)(?: from \([^()]+\))?"
+        r"|Wait for property 'ro\.cold_boot_done=true' took \d+(?:\.\d+)?ms"
+        r'|start_waiting_for_property\("ro\.cold_boot_done", "true"\): already set)',
+        line.strip()) is not None
+
+
 def judge(lines, physical=False, require="entry"):
     """Report independent observations, then require the requested boot milestone."""
     devices, mounted = {}, set()
@@ -175,7 +185,7 @@ def judge(lines, physical=False, require="entry"):
     diagnostic = fatal = None
     first_denial = None
     enforcing = None
-    coldboot_denied = coldboot_done = False
+    coldboot_denied = coldboot_done = coldboot_wait = False
     policy_loaded = enforcement_lost = service_ready = zygote = completed = False
     first_avc = None
 
@@ -208,11 +218,12 @@ def judge(lines, physical=False, require="entry"):
         if "SELinux permission check failed" in line or (denied and "tclass=property_service" in line):
             if not first_denial:
                 first_denial = line.strip()
-            if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done\b)", line):
+            if re.search(r"(?:property 'ro\.cold_boot_done'|property=ro\.cold_boot_done(?=\s|$))", line):
                 coldboot_denied = True
         if entered:
             # A start request or a wait action is not positive evidence of readiness.
-            coldboot_done |= property_observed(line, "ro.cold_boot_done", "true")
+            coldboot_wait |= "init: processing action (wait_for_coldboot_done)" in line
+            coldboot_done |= coldboot_acknowledged(line)
             service_ready |= property_observed(line, "servicemanager.ready", "true")
             completed |= property_observed(line, "sys.boot_completed", "1")
             if re.search(r"\binit: .*\bservice 'zygote' has pid \d+\b", line, re.I):
@@ -237,6 +248,8 @@ def judge(lines, physical=False, require="entry"):
         "SELINUX_POLICY_LOADED_AND_ENFORCING": policy,
         "NO_UNHANDLED_PROPERTY_DENIALS": entered and not first_denial,
         "NO_AVC_DENIALS": entered and not first_avc,
+        "COLDBOOT_SET_DENIED": coldboot_denied,
+        "COLDBOOT_WAIT_ACTION": coldboot_wait,
         "COLDBOOT_ACKNOWLEDGED": coldboot_done,
         "SERVICE_MANAGER_READY": service_ready,
         "ZYGOTE_STARTED": zygote,

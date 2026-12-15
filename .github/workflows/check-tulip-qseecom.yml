@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       full_link:
-        description: "Also link vmlinux and verify the gated SCM and driver functions"
+        description: "Also link vmlinux and check gated symbols and Android module compatibility"
         type: boolean
         default: false
       neutron_tag:
@@ -119,6 +119,7 @@ jobs:
           test ! -e vmlinux || { echo "Unexpected existing vmlinux" >&2; exit 1; }
           make -j"$(nproc)" vmlinux
           test -s vmlinux || { echo "Missing or empty vmlinux" >&2; exit 1; }
+          bash ../tests/check-gated-modules.sh
           check_config 'CONFIG_TULIP_QSEECOM=y'
           llvm-readelf -h vmlinux > "$RUNNER_TEMP/vmlinux.header"
           grep -E 'Machine:[[:space:]]+AArch64$' "$RUNNER_TEMP/vmlinux.header"
@@ -131,7 +132,7 @@ jobs:
           done
           sha256sum vmlinux
 
-      - name: Compile shared references, cold staging and listener helpers separately
+      - name: Compare shared references and compile isolated cold staging and listener helpers
         if: inputs.experiments
         run: |
           set -euo pipefail

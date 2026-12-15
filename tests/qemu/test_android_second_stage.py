@@ -91,6 +91,34 @@ class ConsoleEvidence(unittest.TestCase):
             self.assertFalse(passed, detail)
             self.assertIn("SECOND_STAGE_ENTERED=1", detail)
 
+    def test_coldboot_denial_after_gsid_and_later_wait(self):
+        lines = [*self.enforcing_lines()[:-1],
+                 "init: Unable to set property 'ro.gsid.image_running' SELinux permission check failed",
+                 "audit: avc: denied { set } for property=ro.cold_boot_done "
+                 "scontext=u:r:ueventd:s0 tcontext=u:object_r:cold_boot_done_prop:s0 "
+                 "tclass=property_service permissive=0",
+                 "ueventd: Coldboot took 38.71 seconds",
+                 "init: processing action (wait_for_coldboot_done) from (<Builtin Action>:0)"]
+        passed, detail = runner["judge"](lines, require="enforcing")
+        self.assertFalse(passed)
+        for marker in ("COLDBOOT_SET_DENIED=1", "COLDBOOT_WAIT_ACTION=1", "COLDBOOT_ACKNOWLEDGED=0"):
+            self.assertIn(marker, detail)
+        self.assertFalse(runner["judge"]([*lines, self.enforcing_lines()[-1]], require="enforcing")[0])
+
+    def test_coldboot_requires_complete_init_acknowledgement(self):
+        lines = self.enforcing_lines()[:-1]
+        for record in ("ueventd: Coldboot took 1 seconds", "init: Wait for property 'ro.cold_boot_done=true' took ",
+                       "other: init: processing action (ro.cold_boot_done=true)",
+                       self.enforcing_lines()[-1] + " failed"):
+            self.assertFalse(runner["judge"]([*lines, record], require="enforcing")[0])
+        for record in ("[ 22.123] init: Wait for property 'ro.cold_boot_done=true' took 15ms",
+                       "<6>[ 22.123][ T1] init: processing action (ro.cold_boot_done=true) from (/init.rc:7)"):
+            self.assertTrue(runner["judge"]([*lines, record], require="enforcing")[0])
+        other = "avc: denied { set } property=ro.cold_boot_done.other tclass=property_service"
+        passed, detail = runner["judge"]([*lines, other], require="enforcing")
+        self.assertFalse(passed)
+        self.assertIn("COLDBOOT_SET_DENIED=0", detail)
+
     def test_framework_needs_positive_evidence_after_entry(self):
         proof = ["init: processing action (servicemanager.ready=true) from (/system/etc/init/hw/init.rc:1)",
                  "init: ... started service 'zygote' has pid 161",
