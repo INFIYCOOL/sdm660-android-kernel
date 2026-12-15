@@ -8,7 +8,8 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-property_observed = runpy.run_path(str(ROOT / 'tests/qemu/android_second_stage.py'))['property_observed']
+observations = runpy.run_path(str(ROOT / 'tests/qemu/android_second_stage.py'))
+property_observed = observations['property_observed']
 PREFIX = re.compile(r'^(?:<\d+>)?(?:\s*\[[^]]+\])*\s*')
 REQUEST = re.compile(r"init: starting service '([^']+)'")
 START = re.compile(r"init: (?:\.\.\. )?started service '([^']+)' has pid ([1-9]\d*)\b")
@@ -23,11 +24,11 @@ WAIT = re.compile(rf"init: SVC_EXEC service '({VDC})' pid ([1-9]\d*) (?:\([^)]*\
 
 def progress(lines):
     services = {'vendor.qseecomd': 'qseecomd', 'keymaster-3-0': 'keymaster',
-                'gatekeeper-1-0': 'gatekeeper'}
+                'gatekeeper-1-0': 'gatekeeper', 'keystore2': 'keystore2'}
     starts = {name: set() for name in services.values()}
     aborts = {name: set() for name in services.values()}
     requested = set()
-    entered = fatal = zygote = completed = False
+    entered = fatal = zygote = completed = early_error = False
     pending = None
     vdc = 'unobserved'
     for raw in lines:
@@ -39,6 +40,8 @@ def progress(lines):
             raise ValueError('Multiple init stages after entry. Supply one boot per report.')
         if line == 'init: init second stage started!':
             entered = True
+        if entered and observations['early_boot_error'](line):
+            early_error = True
         if not entered or not line.startswith('init: '):
             continue
         request = REQUEST.match(line)
@@ -66,6 +69,7 @@ def progress(lines):
             completed = True
 
     report = {'second_stage': entered, 'earlyBootEnded': vdc,
+              'earlyBootEnded_error_observed': early_error,
               'zygote_requested': 'zygote' in requested, 'zygote_pid_seen': zygote,
               'boot_completed_after_zygote': completed, 'fatal_or_reboot': fatal}
     for service, name in services.items():

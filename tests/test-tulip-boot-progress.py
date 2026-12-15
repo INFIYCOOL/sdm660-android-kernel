@@ -56,6 +56,16 @@ class BootProgress(unittest.TestCase):
         self.assertEqual(report['earlyBootEnded'], 'exit_zero')
         self.assertFalse(report['boot_completed_after_zygote'])
 
+    def test_keystore_abort_and_vold_error_survive_zero_command_exit(self):
+        error = 'vold: keystore2 Communication with Keystore earlyBootEnded failed error: -129'
+        log = [ENTRY, "init: ... started service 'keystore2' has pid 248", WAIT, error,
+               "init: Service 'keystore2' (pid 248) received signal 6", EXIT]
+        report = progress(log)
+        self.assertEqual(report['earlyBootEnded'], 'exit_zero')
+        self.assertTrue(report['earlyBootEnded_error_observed'])
+        self.assertEqual(report['keystore2']['sigabrt'], 1)
+        self.assertFalse(progress([error, ENTRY, WAIT, 'other: ' + error, EXIT])['earlyBootEnded_error_observed'])
+
     def test_completion_requires_ordered_positive_evidence(self):
         for lines in ([], [ZYGOTE, DONE, ENTRY], [ENTRY, DONE, ZYGOTE],
                       [ENTRY, "init: starting service 'zygote'...", DONE],

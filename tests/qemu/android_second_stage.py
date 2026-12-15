@@ -172,6 +172,13 @@ VDC_EXIT = re.compile(
     r"(exited with status|received signal) (\d+)(?: waiting took \d+(?:\.\d+)? seconds)?")
 
 
+def early_boot_error(message):
+    return message.startswith((
+        'vold: keystore2 Communication with Keystore earlyBootEnded failed',
+        'vold: keystore2 Keystore earlyBootEnded returned service specific error:',
+        'vold: Unable to connect to keystore2 maintenance service for earlyBootEnded'))
+
+
 def property_observed(message, key, value):
     # Require a complete init message. A quoted or truncated wait is insufficient.
     prop = re.escape(f'{key}={value}')
@@ -297,10 +304,7 @@ def judge(lines, physical=False, require="entry"):
                     ordered_exits.append(child[1])
                 if status != '0' and not storage_failure:
                     storage_failure = line.strip()
-            early_error |= message.startswith((
-                'vold: keystore2 Communication with Keystore earlyBootEnded failed',
-                'vold: keystore2 Keystore earlyBootEnded returned service specific error:',
-                'vold: Unable to connect to keystore2 maintenance service for earlyBootEnded'))
+            early_error |= early_boot_error(message)
             keystore_died |= bool(re.match(r"init: Service 'keystore2' \(pid \d+\) (?:received signal|exited with status) \d+\b", message))
             if not storage_failure and (early_error or keystore_died or re.match(
                     r"init: (?:Failure .*?: (?:enablefilecrypto|init_user0)_failed|Command '(?:installkey /data|init_user0)' .* failed:)"
