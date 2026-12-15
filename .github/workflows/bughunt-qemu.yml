@@ -210,6 +210,8 @@ jobs:
           if [[ "${{ inputs.android_second_stage }}" == true ]]; then
             # QEMU virt provides a PL031. The SDK's rtc-test module is a test device.
             scripts/config --enable RTC_DRV_PL031
+            # QEMU virt connects its power key to line 3 of the PL061 controller.
+            scripts/config --enable GPIO_PL061
           fi
           make olddefconfig
           if [[ "$SDK_STORAGE" == true ]]; then
@@ -222,6 +224,9 @@ jobs:
             grep -Fx CONFIG_RTC_DRV_PL031=y .config
             grep -Fx CONFIG_RTC_HCTOSYS=y .config
             grep -Fx 'CONFIG_RTC_HCTOSYS_DEVICE="rtc0"' .config
+            for option in GPIO_PL061 KEYBOARD_GPIO INPUT_EVDEV; do
+              grep -Fx "CONFIG_$option=y" .config
+            done
           fi
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
