@@ -143,6 +143,13 @@ jobs:
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
 
+      - name: Trace policy identity and two SDK property decisions in the debug guest
+        if: inputs.android_second_stage
+        run: |
+          set -euo pipefail
+          git -C linux apply --whitespace=error-all ../tests/qemu/sdk-av-trace.patch
+          sha256sum tests/qemu/sdk-av-trace.patch linux/security/selinux/selinuxfs.c
+
       - name: Build debug kernel (KASAN, lockdep, atomic-sleep checks)
         run: |
           set -euo pipefail
@@ -155,6 +162,9 @@ jobs:
             scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD --enable HW_RANDOM --enable HW_RANDOM_VIRTIO
           fi
           make olddefconfig
+          if [[ "${{ inputs.android_second_stage }}" == true ]]; then
+            grep -Fx CONFIG_CRYPTO_LIB_SHA256=y .config
+          fi
           if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
             grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
           fi
@@ -222,6 +232,7 @@ jobs:
           rm -- "$TULIP_SDK_ZIP"
           cp "$images/source.properties" out-qemu/second-stage-source.properties
           sha256sum "$images/system.img" | tee out-qemu/second-stage-inputs.txt
+          printf '%s  %s\n' 70f9e5d0091d5d5e1c8b013d2d3e108d0229c568f13393376cd14834f8084d2e "$images/system.img" | sha256sum -c -
           TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
             out-qemu/current out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
           sha256sum "$images/emulator-only.img" >> out-qemu/guest-inputs.txt
