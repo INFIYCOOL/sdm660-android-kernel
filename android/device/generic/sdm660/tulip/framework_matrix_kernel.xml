@@ -1,0 +1,78 @@
+<compatibility-matrix version="1.0" type="framework">
+    <!-- Local requirements for Tulip's 7.3 family. The combined framework
+         matrix supplies the device level, HALs, SELinux and AVB requirements. -->
+    <kernel version="7.3.8">
+        <config><key>CONFIG_ARM64</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_ARM64_4K_PAGES</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_COMPAT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_ARMV8_DEPRECATED</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CP15_BARRIER_EMULATION</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SETEND_EMULATION</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SWP_EMULATION</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_IKCONFIG</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_IKCONFIG_PROC</key><value type="tristate">y</value></config>
+
+        <!-- Enforcing policy, process isolation and signed module build. -->
+        <config><key>CONFIG_ARM64_SW_TTBR0_PAN</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_AUDIT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CFI</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CFI_PERMISSIVE</key><value type="tristate">n</value></config>
+        <config><key>CONFIG_HARDENED_USERCOPY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_KFENCE</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_MODULE_SIG</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_MODULE_SIG_ALL</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_MODULE_FORCE_LOAD</key><value type="tristate">n</value></config>
+        <config><key>CONFIG_MODULE_FORCE_UNLOAD</key><value type="tristate">n</value></config>
+        <config><key>CONFIG_RANDOMIZE_BASE</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SECCOMP_FILTER</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SECURITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SECURITY_SELINUX</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_SECURITY_SELINUX_BOOTPARAM</key><value type="tristate">n</value></config>
+        <config><key>CONFIG_SHADOW_CALL_STACK</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_STACKPROTECTOR_STRONG</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_STRICT_KERNEL_RWX</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_STRICT_MODULE_RWX</key><value type="tristate">y</value></config>
+
+        <!-- Binder, Android resource accounting and framework devices. -->
+        <config><key>CONFIG_ANDROID_BINDER_IPC</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_ANDROID_BINDERFS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_ANDROID_USB_CONFIGFS_UEVENT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_BPF_SYSCALL</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CGROUP_BPF</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CPUSETS_V1</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_DRM_MSM</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_MEMCG</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_MEMFD_CREATE</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_NETFILTER_XT_MATCH_QUOTA2</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_PSI</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_UID_SYS_STATS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_USB_CONFIGFS_F_FS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_USERFAULTFD</key><value type="tristate">y</value></config>
+
+        <!-- First stage, verified partitions and file-based encryption. -->
+        <config><key>CONFIG_BLK_DEV_DM</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_BLK_INLINE_ENCRYPTION</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CRYPTO_AES</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CRYPTO_CTS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_CRYPTO_XTS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_DM_CRYPT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_DM_SNAPSHOT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_DM_VERITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_DM_VERITY_FEC</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_EROFS_FS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_EROFS_FS_SECURITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_EXT4_FS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_EXT4_FS_SECURITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_F2FS_FS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_F2FS_FS_SECURITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_FS_ENCRYPTION</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_FS_ENCRYPTION_INLINE_CRYPT</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_FS_VERITY</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_FUSE_FS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_KEYS</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_QFMT_V2</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_QUOTA</key><value type="tristate">y</value></config>
+        <config><key>CONFIG_UNICODE</key><value type="tristate">y</value></config>
+    </kernel>
+</compatibility-matrix>

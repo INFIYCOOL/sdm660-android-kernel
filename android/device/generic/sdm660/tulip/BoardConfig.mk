@@ -3,6 +3,7 @@ include device/generic/sdm660/shared/BoardConfig.mk
 # Keep Android's enforcing default for every Tulip layout, including userdebug.
 BOARD_KERNEL_CMDLINE := $(filter-out androidboot.selinux=permissive,$(BOARD_KERNEL_CMDLINE))
 BOARD_SEPOLICY_DIRS += device/generic/sdm660/tulip/sepolicy
+DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += device/generic/sdm660/tulip/framework_matrix_kernel.xml
 
 TARGET_BOOTLOADER_BOARD_NAME := tulip
 TARGET_BOARD_PLATFORM := sdm660

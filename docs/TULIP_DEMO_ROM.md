@@ -6,6 +6,10 @@ This profile targets the documented physical, A-only layout: a 64 MiB boot parti
 
 ## Build on an authorized Android build host
 
+Both Tulip products require kernel VINTF checks. Use the [v18 kernel inputs](RELEASE-NOTES-v18-testing.md) or a compatible later build. The Tulip framework matrix adds local Linux 7.3 requirements through `DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE`. Android 16 r1's stock kernel families stop at 6.12. The port keeps the actual `7.3.8-sdm660+` release and checks the configuration. A host test using Android 16 r1 `libvintf` at trial level 6 accepted the v18 kernel and rejected each of 66 altered settings, version 7.3.7 and two other kernel families.
+
+The kernel check alone cannot establish framework compatibility. Android 16 r1 has no level 4 framework matrix for the current shared manifest. The product also needs a complete set of compatible HALs. Run `check_target_files_vintf` against the assembled target files before treating any build as compatible.
+
 Use an adequately provisioned Android source tree with this device tree's mainline userspace dependencies, including the Mesa and graphics HAL modules referenced in `shared/device.mk`. An SDK install or this kernel checkout alone is not an Android build tree. Place `android/device/generic/sdm660` at `device/generic/sdm660` in that tree. Stage the **complete matching** kernel artifact with this repo's `scripts/fetch-prebuilt-kernel.sh` (use the extracted 7.3.8 Neutron artifact for the current IPA and RMNET payload); the local `out-73` subset alone lacks `modules.tar`. Stage only firmware you are authorized to use. Do not add private keys or proprietary blobs to the source review.
 
 In the Android build tree:
