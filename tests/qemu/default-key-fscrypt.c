@@ -48,6 +48,7 @@
 #include "default-key-raw.h"
 #ifdef TULIP_F2FS_TEST
 #include "default-key-project.h"
+#include "default-key-verity.h"
 #endif
 
 struct fscrypt_mapping {
@@ -323,6 +324,9 @@ bool test_default_key_fscrypt(void)
 	stage = "project quota accounting after write";
 	if (!project_record_write(root, &project))
 		goto out;
+	stage = "enable and measure encrypted fs-verity";
+	if (!check_encrypted_verity(root, plain, true))
+		goto out;
 #endif
 	stage = "fscrypt key eviction";
 	/* No encrypted inode may remain open when requiring complete removal. */
@@ -384,6 +388,10 @@ bool test_default_key_fscrypt(void)
 	stage = "project quota accounting after remount";
 	if (!project_check_remount(root, &project))
 		goto out;
+	stage = "verify encrypted fs-verity after remount";
+	if (!check_encrypted_verity(root, plain, false))
+		goto out;
+	puts("DEFAULT-KEY-F2FS: encrypted fs-verity SHA-256 and readback after remount");
 	puts("DEFAULT-KEY-F2FS: 0x1499 encrypted Unicode lookup after remount");
 #endif
 	ok = true;

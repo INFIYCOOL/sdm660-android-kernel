@@ -49,7 +49,7 @@ mkfs.f2fs -f -t 0 -w 4096 -R 0:0 -C utf8 \
 sha256sum linux/arch/arm64/boot/Image out-key/{kernel.config,initrd.gz} \
     out-key/rd/{ext4,f2fs}.img tests/qemu/default-key{,-fscrypt,-f2fs}.c \
     tests/qemu/default-key-raw.h tests/qemu/verify-default-key-raw.py \
-    tests/qemu/default-key-project.h \
+    tests/qemu/default-key-project.h tests/qemu/default-key-verity.h \
     tests/qemu/run-default-key.sh tests/qemu/sdk-{fscrypt,default-key}.patch > out-key/inputs.txt
 timeout 360 qemu-system-aarch64 -machine virt -cpu cortex-a53 -m 768M \
     -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-device,rng=rng0 \
@@ -62,6 +62,7 @@ grep -F 'DEFAULT-KEY: PASS' out-key/console.log
 grep -F 'DEFAULT-KEY-FSCRYPT: PASS' out-key/console.log
 grep -F 'DEFAULT-KEY-F2FS: 0x1499 encrypted Unicode lookup after remount' out-key/console.log
 grep -F 'DEFAULT-KEY-F2FS: project quota accounting after remount' out-key/console.log
+grep -F 'DEFAULT-KEY-F2FS: encrypted fs-verity SHA-256 and readback after remount' out-key/console.log
 grep -F 'DEFAULT-KEY-F2FS: PASS' out-key/console.log
 grep -F 'Power down' out-key/console.log
 if grep -E 'DEFAULT-KEY(-FSCRYPT|-F2FS)?: FAIL|BUG:|WARNING:|Kernel panic|Oops:' out-key/console.log; then exit 1; fi

@@ -1,5 +1,14 @@
 # Isolated default-key and fscrypt guest
 
+The F2FS guest enables fs-verity on a separate encrypted file containing
+the same 64 KiB public pattern. Before key eviction and after mapper
+recreation it requires the encryption and verity flags, an exact SHA-256
+measurement, full readback, and `EPERM` on a writable open. The expected
+measurement hashes the 256-byte version 1 descriptor with a 4096-byte
+block size and no salt. The root is the SHA-256 of the sixteen SHA-256
+data-block digests concatenated and zero-padded to one 4096-byte block.
+The project 4242 file remains the independent quota and raw XTS sample.
+
 The F2FS case also checks project quota accounting. It requires active
 project accounting in VFS v1 format, reads the baseline for synthetic project
 4242, then assigns only the newly created encrypted regular file to that ID
