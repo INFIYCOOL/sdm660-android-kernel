@@ -104,6 +104,12 @@ class ConsoleEvidence(unittest.TestCase):
         passed, detail = runner['judge']([*base, *sequence], require='storage')
         self.assertTrue(passed, detail)
         self.assertIn('USERDATA_RW_UUID_CORRELATED=1', detail)
+        partition = [s.replace('(vdc)', '(vdc1)').replace('/dev/block/vdc', '/dev/block/vdc1') for s in sequence]
+        self.assertTrue(runner['judge']([*base, *partition], require='storage')[0])
+        for i in range(4):
+            mixed = partition.copy()
+            mixed[i] = sequence[i]
+            self.assertFalse(runner['judge']([*base, *mixed], require='storage')[0])
         for i in range(len(sequence)):
             self.assertFalse(runner['judge']([*base, *sequence[:i], *sequence[i+1:]], require='storage')[0])
         for changed in (mapped.replace('8791', '7791'), mapped.replace('dm-52', 'dm-51'),

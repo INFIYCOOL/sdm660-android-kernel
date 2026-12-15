@@ -387,28 +387,29 @@ class UserdataMount:
     """Correlate Ranchu's read-only probe with the final writable ext4 mount."""
 
     def __init__(self):
-        self.uuid = self.mapper = None
+        self.raw = self.uuid = self.mapper = None
         self.phase = 'probe'
 
     def observe(self, message, devices):
         # Vold logs its final mount to logd. The kernel logs both the temporary
         # check_fs mount and the persistent mount to the serial console.
-        probe = re.fullmatch(r'EXT4-fs \(vdc\): mounted filesystem ([a-f0-9-]{36}) ro .*', message)
+        probe = re.fullmatch(r'EXT4-fs \((vdc1?)\): mounted filesystem ([a-f0-9-]{36}) ro .*', message)
         if probe:
             try:
-                value = UUID(probe[1])
+                value = UUID(probe[2])
             except ValueError:
                 return
-            if value.int and str(value) == probe[1]:
+            if value.int and str(value) == probe[2]:
+                self.raw = probe[1]
                 self.uuid, self.phase = str(value), 'raw'
             return
         if not self.uuid:
             return
-        if self.phase == 'raw' and message == 'init: [libfs_mgr] __mount(source=/dev/block/vdc,target=/data,type=ext4)=0: Success':
+        if self.phase == 'raw' and message == f'init: [libfs_mgr] __mount(source=/dev/block/{self.raw},target=/data,type=ext4)=0: Success':
             self.phase = 'bound'
-        elif self.phase == 'bound' and message == f'EXT4-fs (vdc): unmounting filesystem {self.uuid}.':
+        elif self.phase == 'bound' and message == f'EXT4-fs ({self.raw}): unmounting filesystem {self.uuid}.':
             self.phase = 'unmounted'
-        elif self.phase == 'unmounted' and message == 'init: Calling: /system/bin/vdc cryptfs encryptFstab /dev/block/vdc /data false ext4 false 0':
+        elif self.phase == 'unmounted' and message == f'init: Calling: /system/bin/vdc cryptfs encryptFstab /dev/block/{self.raw} /data false ext4 false 0':
             self.phase = 'encrypt'
         elif self.phase in ('encrypt', 'checked'):
             mount = re.fullmatch(r'EXT4-fs \((dm-\d+)\): mounted filesystem (\S+) r/w .*', message)
@@ -652,16 +653,19 @@ def main():
         if args.sdk_storage:
             if not set(optional) <= present:
                 raise ValueError('SDK storage requires the installed ranchu init and fstab')
-            # Select both targets on the same SCSI controller. A UUID would
-            # restrict Android's global by-name links to the first disk.
-            android_args.append('androidboot.boot_devices=a003c00.virtio_mmio')
-            extra_disks = runpy.run_path(str(Path(__file__).with_name('sdk_storage.py')))['create_disks'](work)
+            if sdk_sha256 != SDK_SYSTEM_SHA256:
+                raise ValueError('Partitioned SDK storage requires the pinned API 36 system.img')
+            storage = runpy.run_path(str(Path(__file__).with_name('sdk_storage.py')))
+            android_args.append('androidboot.boot_devices=' + storage['BOOT_DEVICES'])
+            extra_disks = storage['create_disks'](work)
             android_args.append('androidboot.logcat=*:V')
             extra_disks.extend(sdk_logcat_args(out / 'logcat.txt'))
         else:
             android_args.append(f"androidboot.boot_part_uuid={boot_uuid}")
         overlay = work / "guest.qcow2"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", args.disk_img.resolve(), overlay], check=True)
+        if args.sdk_storage:
+            storage['partition_paths'](args.disk_img, areas['vendor'], overlay)
         cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "2", "-m", "3G",
                "-nographic", "-monitor", "none", "-no-reboot", "-nic", "none", "-kernel", args.kernel,
                "-initrd", initrd, "-object", "rng-random,id=rng0,filename=/dev/urandom",
