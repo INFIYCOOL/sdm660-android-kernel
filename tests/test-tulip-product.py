@@ -11,11 +11,17 @@ from zipfile import ZipFile
 
 ANDROID = Path(__file__).resolve().parents[1] / 'android'
 DEVICE = Path('device/generic/sdm660/tulip')
+# Synthetic geometry for Make tests only.
+LP = ('TULIP_LP_BLOCK_DEVICES=system', 'TULIP_LP_GROUP=fixture',
+      'TULIP_LP_SYSTEM_BYTES=67108864', 'TULIP_LP_GROUP_BYTES=50331648')
 MAKEFILE = '''include device/generic/sdm660/tulip/device.mk
 include device/generic/sdm660/tulip/BoardConfig.mk
 all:
 \t@echo '$(BOARD_KERNEL_CMDLINE)'
 \t@echo '$(PRODUCT_COPY_FILES)'
+\t@echo '$(AB_OTA_UPDATER):$(PRODUCT_USE_DYNAMIC_PARTITIONS):$(PRODUCT_USE_DYNAMIC_PARTITION_SIZE):$(PRODUCT_BUILD_SUPER_PARTITION)'
+\t@echo '$(BOARD_SYSTEMIMAGE_PARTITION_SIZE):$(BOARD_VENDORIMAGE_PARTITION_SIZE):$(BOARD_SUPER_PARTITION_SIZE):$(BOARD_SUPER_PARTITION_METADATA_DEVICE)'
+\t@echo '$(BOARD_SUPER_PARTITION_GROUPS):$(BOARD_FIXTURE_SIZE):$(BOARD_FIXTURE_PARTITION_LIST)'
 '''
 
 
@@ -148,18 +154,27 @@ all:
             self.assertEqual(led['color'], bytes(4))
 
     def config(self, *args):
-        cmd = ['make', '-s', '-f', '-', 'TARGET_COPY_OUT_RAMDISK=root',
+        cmd = ['make', '-s', '-f', '-', 'TARGET_COPY_OUT_RAMDISK=ramdisk',
                'TARGET_COPY_OUT_VENDOR=vendor', 'TARGET_PRODUCT=tulip_demo', *args]
         result = subprocess.run(cmd, input=MAKEFILE, cwd=ANDROID, text=True,
                                 capture_output=True, check=True)
-        kernel, copies = result.stdout.strip().splitlines()
+        kernel, copies, flags, sizes, groups = result.stdout.strip().splitlines()
         self.assertNotIn('androidboot.selinux=permissive', kernel)
         paths = {}
         for pair in copies.split():
             src, dst = pair.split(':', 1)
             self.assertNotIn(dst, paths)
             paths[dst] = ANDROID / src
-        self.assertEqual(paths['root/fstab.tulip'], paths['vendor/etc/fstab.tulip'])
+        self.assertEqual(paths['ramdisk/fstab.tulip'], paths['vendor/etc/fstab.tulip'])
+        self.assertFalse(any(arg.startswith('androidboot.super_partition=') for arg in kernel.split()))
+        if paths['ramdisk/fstab.tulip'].name == 'fstab.retrofit-f2fs':
+            self.assertEqual(flags, 'false:true:true:true')
+            self.assertEqual(sizes, '::67108864:system')
+            self.assertEqual(groups, 'fixture:50331648:system system_ext product vendor odm')
+        else:
+            self.assertEqual(flags, 'false:::')
+            self.assertEqual(sizes, '3221225472:2147483648::')
+            self.assertEqual(groups, '::')
         return kernel.split(), paths
 
     def test_tulip_enforcing_boot_arguments(self):
@@ -167,17 +182,15 @@ all:
             for layout in ('fstab.ramdisk', 'fstab.retrofit-f2fs'):
                 with self.subTest(product=product, layout=layout):
                     args, paths = self.config(f'TARGET_PRODUCT={product}',
-                                              f'TULIP_FSTAB={DEVICE}/{layout}')
+                                              f'TULIP_FSTAB={DEVICE}/{layout}', *LP)
                     self.assertFalse({'enforcing=0', 'selinux=0', 'androidboot.selinux=permissive'} & set(args))
-                    self.assertEqual(paths['root/fstab.tulip'].name, layout)
-                    self.assertEqual(args.count('androidboot.super_partition=system'),
-                                     int(layout == 'fstab.retrofit-f2fs'))
+                    self.assertEqual(paths['ramdisk/fstab.tulip'].name, layout)
 
     def test_default_and_init(self):
         cmd, paths = self.config()
         self.assertIn('androidboot.hardware=tulip', cmd)
         self.assertNotIn('androidboot.super_partition=system', cmd)
-        self.assertEqual(paths['root/fstab.tulip'].name, 'fstab.ramdisk')
+        self.assertEqual(paths['ramdisk/fstab.tulip'].name, 'fstab.ramdisk')
         rc = paths['vendor/etc/init/hw/init.tulip.rc'].read_text()
         imports = [s.split()[1] for s in rc.splitlines() if s.startswith('import ')]
         self.assertEqual(imports, ['/vendor/etc/init/hw/init.tulip.usb.rc'])
@@ -223,9 +236,22 @@ all:
                 self.assertEqual(any(p == name or p.endswith('/' + name) for p in parts),
                                  product == 'control', (product, name))
 
+    def test_retrofit_rejects_unverified_layouts(self):
+        for inputs, message in (((), 'TULIP_LP_BLOCK_DEVICES'),
+                                ((LP[0],), 'TULIP_LP_GROUP'),
+                                ((*LP, 'TULIP_LP_BLOCK_DEVICES=system vendor'), 'TULIP_LP_BLOCK_DEVICES'),
+                                ((*LP, 'TULIP_LP_GROUP_BYTES=67108864'), 'TULIP_LP_GROUP_BYTES'),
+                                ((*LP, 'AB_OTA_UPDATER=true'), 'AB_OTA_UPDATER'),
+                                ((*LP, 'PRODUCT_RETROFIT_DYNAMIC_PARTITIONS=true'), 'retrofit OTA')):
+            with self.subTest(inputs=inputs):
+                result = subprocess.run(['make', '-s', '-f', '-',
+                                         f'TULIP_FSTAB={DEVICE}/fstab.retrofit-f2fs', *inputs],
+                                        input=MAKEFILE, cwd=ANDROID, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
     def test_retrofit(self):
-        cmd, paths = self.config('TARGET_PRODUCT=tulip', f'TULIP_FSTAB={DEVICE}/fstab.retrofit-f2fs')
-        self.assertEqual(cmd.count('androidboot.super_partition=system'), 1)
+        _, paths = self.config('TARGET_PRODUCT=tulip', f'TULIP_FSTAB={DEVICE}/fstab.retrofit-f2fs', *LP)
         data = paths['vendor/etc/fstab.tulip'].read_text()
         self.assertNotIn('formattable', data)
         rows = [line.split() for line in data.splitlines() if line and line[0] != '#']

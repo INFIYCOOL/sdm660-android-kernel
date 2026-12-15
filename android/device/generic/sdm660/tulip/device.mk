@@ -2,6 +2,16 @@
 # can select fstab.retrofit-f2fs for the five logical ext4 volumes and F2FS
 # userdata. Pass TULIP_FSTAB to both product and board configuration.
 TULIP_FSTAB ?= device/generic/sdm660/tulip/fstab.ramdisk
+ifeq ($(notdir $(TULIP_FSTAB)),fstab.retrofit-f2fs)
+# Android 16 reserves PRODUCT_RETROFIT_DYNAMIC_PARTITIONS for pre-29 A/B OTA.
+PRODUCT_USE_DYNAMIC_PARTITIONS := true
+PRODUCT_USE_DYNAMIC_PARTITION_SIZE := true
+PRODUCT_BUILD_SUPER_PARTITION := true
+# These are existing F2FS volumes outside LP. No image sizes are known.
+PRODUCT_BUILD_USERDATA_IMAGE := false
+PRODUCT_BUILD_CACHE_IMAGE := false
+endif
+
 PRODUCT_COPY_FILES := \
     $(TULIP_FSTAB):$(TARGET_COPY_OUT_RAMDISK)/fstab.tulip \
     $(TULIP_FSTAB):$(TARGET_COPY_OUT_VENDOR)/etc/fstab.tulip \

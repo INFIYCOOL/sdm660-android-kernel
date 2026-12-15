@@ -11,13 +11,32 @@ TARGET_OTA_ASSERT_DEVICE := tulip
 
 # eMMC controller from sdm630.dtsi (mmc@c0c4000); SD card is mmc@c084000
 BOARD_KERNEL_CMDLINE += androidboot.boot_devices=soc@0/c0c4000.mmc androidboot.hardware=tulip
-ifeq ($(notdir $(TULIP_FSTAB)),fstab.retrofit-f2fs)
-BOARD_KERNEL_CMDLINE += androidboot.super_partition=system
+# Both layouts are A-only. Android 16 defaults an empty AB_OTA_UPDATER to true.
+AB_OTA_UPDATER := false
+ifneq ($(AB_OTA_UPDATER),false)
+$(error Tulip requires AB_OTA_UPDATER=false)
+endif
+ifneq (,$(filter true,$(PRODUCT_RETROFIT_DYNAMIC_PARTITIONS) $(PRODUCT_VIRTUAL_AB_OTA) \
+    $(PRODUCT_VIRTUAL_AB_OTA_RETROFIT) $(PRODUCT_VIRTUAL_AB_COMPRESSION)))
+$(error Tulip does not support retrofit OTA or Virtual A/B)
+endif
+ifneq (,$(filter androidboot.super_partition=%,$(BOARD_KERNEL_CMDLINE) $(BOARD_BOOTCONFIG)))
+$(error Android core/config.mk owns androidboot.super_partition)
 endif
 
-# Sizes from LineageOS device tree for this phone (stock partition layout)
+ifeq ($(notdir $(TULIP_FSTAB)),fstab.retrofit-f2fs)
+ifneq ($(PRODUCT_USE_DYNAMIC_PARTITIONS):$(PRODUCT_USE_DYNAMIC_PARTITION_SIZE):$(PRODUCT_BUILD_SUPER_PARTITION),true:true:true)
+$(error Pass TULIP_FSTAB to both product and board configuration for dynamic images)
+endif
+include device/generic/sdm660/tulip/BoardConfigRetrofit.mk
+else
+ifneq (,$(filter true,$(PRODUCT_USE_DYNAMIC_PARTITIONS) $(PRODUCT_USE_DYNAMIC_PARTITION_SIZE) $(PRODUCT_BUILD_SUPER_PARTITION)))
+$(error Dynamic images require fstab.retrofit-f2fs in both product and board configuration)
+endif
+# Stock image limits from LineageOS. LP backing capacities require separate evidence.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 3221225472
 BOARD_VENDORIMAGE_PARTITION_SIZE := 2147483648
+endif
 
 # LK uses a single boot ramdisk. Stage entropy, input, PMIC and board drivers before vendor.
 TARGET_KERNEL_USE ?= mainline

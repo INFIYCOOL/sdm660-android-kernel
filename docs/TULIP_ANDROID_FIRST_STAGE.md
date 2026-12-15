@@ -23,7 +23,32 @@ When the kernel directory contains the full Neutron artifact, the builder verifi
 
 The production kernel and DTB are for Tulip. The virtual-disk regression boots physical, fully logical and mixed vendor layouts against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
 
-## SDK control: real second-stage init in QEMU
+## Building the five-volume Android 16 product
+
+The Android product uses `TULIP_FSTAB=device/generic/sdm660/tulip/fstab.retrofit-f2fs` in both the product and board configuration. The A-only build uses ordinary dynamic partitions. Android 16 `core/config.mk` supplies `androidboot.super_partition=system` once from `BOARD_SUPER_PARTITION_METADATA_DEVICE`. The layout keeps existing cache and userdata outside the logical partition group and omits blank images for both.
+
+The current single-file super image producer supports one backing device and one group. Check the actual LP block device table, groups and extents before setting the following build variables. Finding LP metadata on `system` alone does not establish which devices hold the extents.
+
+| Variable | Required value from the target layout |
+|---|---|
+| `TULIP_LP_BLOCK_DEVICES` | `system` if it holds all five volumes |
+| `TULIP_LP_SYSTEM_BYTES` | Physical system capacity in decimal bytes |
+| `TULIP_LP_GROUP` | Exact group name for system, system_ext, product, vendor and odm |
+| `TULIP_LP_GROUP_BYTES` | Group maximum in decimal bytes with room for metadata and alignment |
+
+Multiple backing devices need split image packaging. The physical system and vendor image limits and the synthetic fixture sizes cannot establish target geometry.
+
+For a matching target-files archive and the [v16 prebuilt](https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v16-testing), select the actual panel (`tianma` or `shenchao`) and run both checks.
+
+```bash
+python3 -I -B scripts/verify-tulip-retrofit-boot.py "$TARGET_FILES" "$PREBUILT" --panel "$PANEL"
+python3 -I -B scripts/check-tulip-staged-modules.py "$TARGET_FILES" "$PREBUILT" \
+  --prebuilt-sha256 cdc827ecac9d1860f043c42a2927b7a56c728260b9c15038caba45985f9890bc
+```
+
+These checks cover the packed boot image, declared image budgets, staged module bytes and Android module indexes. They do not attest the flashed partition layout, bootloader trust or live module loading.
+
+## SDK control with real second-stage init in QEMU
 
 For the demo **ROM for the phone**, use the [Tulip Android product and same-image QEMU test](TULIP_DEMO_ROM.md). The SDK path below is only a control, not a ROM for Tulip.
 
@@ -47,13 +72,16 @@ Use a QEMU-configured ARM64 `Image` and a new output directory. The runner reads
 
 The QEMU workflow builds the guest Image, its compressed form and the Shenchao DTB from one checkout. It verifies the compressed kernel against the actual guest Image and checks the device tree against the committed DTB. All four ramdisks are packed afresh. QEMU supplies its own virtual hardware tree and does not use the phone's kernel modules. Each workflow run records the inputs in `guest-inputs.txt`. A separate check compares the packed product drivers with the Neutron artifact.
 
-`console.log` records up to ten minutes of guest output. The SDK runner uses the Ranchu hardware name only when its init file is present. It keeps the Tulip fstab suffix to select the test ramdisk in the first stage. The physical product path always requires Tulip.
+`console.log` records up to ten minutes of guest output for the baseline. The SDK runner uses the Ranchu hardware name only when its init file is present. It keeps the Tulip fstab suffix to select the test ramdisk in the first stage. The physical product path always requires Tulip.
+
+CI saves the original debug kernel and configuration before disabling `DEVTMPFS` for the SDK boot. Android init populates its own tmpfs and processes device events. The `sdk-kernel` checksums bind both versions. The separate `sdk_storage` workflow option also applies the Android default-key and fscrypt patches in the disposable kernel tree. It gives Android 30 minutes to initialize a fresh 64 MiB metadata partition and a fresh 2 GiB ext4 userdata disk. The vendor fstab and vold control encryption. Only logs, configuration and hashes are retained. A mapper mount alone cannot establish which encryption keys were used or whether unlocking works on Tulip.
 
 | Required level | Evidence |
 |---|---|
 | `--require entry` | All expected mounts before second-stage init, a system root switch and no fatal reboot or panic. Diagnostic only. |
 | `--require enforcing` (default) | Entry, successful SELinux policy load, observed enforcing mode, no transition back to permissive, positive coldboot acknowledgement and no observed property or AVC denials. |
-| `--require framework` | All preceding evidence plus service manager readiness, a zygote PID and the boot-completed property. |
+| `--sdk-storage --require storage` | Enforcing plus a first-stage metadata mount followed by a separate device-mapper userdata mount and `post-fs-data`. |
+| `--require framework` | Enforcing plus service manager readiness, a zygote PID and the boot-completed property. |
 
 The log checker reports individual observations even when a later requirement fails. A silent or truncated log cannot establish an unobserved milestone. Missing markers may reflect console logging limits. The SDK control covers virtual hardware only.
 

@@ -100,6 +100,7 @@ jobs:
           python3 -I -B tests/test-tulip-product.py
           python3 -I -B tests/test-tulip-init.py
           python3 -I -B tests/test-tulip-retrofit-boot.py
+          python3 -I -B tests/test-tulip-staged-modules.py
           python3 -I -B tests/test-tulip-vendor-services.py
           bash tests/test-tulip-rmtfs.sh
           bash tests/test-stage-firmware.sh
