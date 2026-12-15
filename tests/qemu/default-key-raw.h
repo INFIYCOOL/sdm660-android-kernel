@@ -28,6 +28,15 @@ static bool capture_raw_locations(int file)
 		const struct fiemap_extent *e = &map->fm_extents[i];
 		/* Some filesystems label encrypted extents; neither flag hides location. */
 		unsigned allowed = FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_DATA_ENCRYPTED;
+#ifdef TULIP_F2FS_TEST
+		/* F2FS reports adjacent block mappings with MERGED, including
+		 * encrypted regular files; the physical addresses remain valid. */
+		allowed |= FIEMAP_EXTENT_MERGED;
+		/* fiemap_fill_next_extent adds ENCODED for DATA_ENCRYPTED.
+		 * This fixture has no compression feature; bare ENCODED fails. */
+		if (e->fe_flags & FIEMAP_EXTENT_DATA_ENCRYPTED)
+			allowed |= FIEMAP_EXTENT_ENCODED;
+#endif
 		if ((e->fe_flags & ~allowed) || e->fe_logical != covered ||
 		    !e->fe_length || e->fe_length % 4096 || e->fe_physical % 4096 ||
 		    e->fe_physical < 4096 || e->fe_physical >= IMAGE_SIZE ||
@@ -66,13 +75,13 @@ static bool emit_raw_contents(int backing, int seed)
 	char hex[8193];
 	const char digits[] = "0123456789abcdef";
 
-	if (pread(seed, saved_uuid, sizeof(saved_uuid), 1024 + 104) != sizeof(saved_uuid))
+	if (pread(seed, saved_uuid, sizeof(saved_uuid), UUID_OFFSET) != sizeof(saved_uuid))
 		return false;
 	if (memcmp(saved_uuid, uuid, sizeof(uuid))) {
 		errno = EILSEQ;
 		return false;
 	}
-	printf("FSCRYPT-RAW-V1 uuid=00112233-4455-6677-8899-aabbccddeeff ino=%" PRIu64 "\n", raw_inode);
+	printf(RAW_PREFIX "-V1 uuid=00112233-4455-6677-8899-aabbccddeeff ino=%" PRIu64 "\n", raw_inode);
 	for (unsigned i = 0; i < 16; i++) {
 		if (pread(backing, data, sizeof(data), raw_offsets[i]) != sizeof(data))
 			return false;
@@ -81,9 +90,9 @@ static bool emit_raw_contents(int backing, int seed)
 			hex[j * 2 + 1] = digits[data[j] & 15];
 		}
 		hex[8192] = '\0';
-		printf("FSCRYPT-RAW-BLOCK logical=%u physical=%" PRIu64 " data=%s\n",
+		printf(RAW_PREFIX "-BLOCK logical=%u physical=%" PRIu64 " data=%s\n",
 		       i, raw_offsets[i], hex);
 	}
-	puts("FSCRYPT-RAW-END");
+	puts(RAW_PREFIX "-END");
 	return !fflush(stdout) && !ferror(stdout);
 }

@@ -15,7 +15,28 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef TULIP_F2FS_TEST
+#define IMAGE_SIZE (128 * 1024 * 1024)
+#define FS_TYPE "f2fs"
+#define SEED_PATH "/f2fs.img"
+#define MOUNT_OPTIONS "inlinecrypt,background_gc=off,nodiscard,noinline_data"
+#define SUPER_OFFSET 1024
+#define SUPER_MAGIC "\x10\x20\xf5\xf2"
+#define SUPER_SIZE 4
+#define UUID_OFFSET (1024 + 108)
+#define RAW_PREFIX "FSCRYPT-F2FS-RAW"
+#define test_default_key_fscrypt test_default_key_f2fs
+#else
 #define IMAGE_SIZE (32 * 1024 * 1024)
+#define FS_TYPE "ext4"
+#define SEED_PATH "/ext4.img"
+#define MOUNT_OPTIONS "inlinecrypt"
+#define SUPER_OFFSET 1080
+#define SUPER_MAGIC "\x53\xef"
+#define SUPER_SIZE 2
+#define UUID_OFFSET (1024 + 104)
+#define RAW_PREFIX "FSCRYPT-RAW"
+#endif
 #define MAPPER "/dev/tulip-fscrypt-key"
 #define MOUNTPOINT "/tmp/default-key-mnt"
 
@@ -173,14 +194,14 @@ bool test_default_key_fscrypt(void)
 	};
 	static unsigned char plain[65536];
 	static unsigned char block[65536] __attribute__((aligned(4096)));
-	unsigned char raw_super[2], mapped_super[2];
+	unsigned char raw_super[SUPER_SIZE], mapped_super[SUPER_SIZE];
 	struct stat st;
 	int seed = -1, backing = -1, loop = -1, dm = -1, mapped = -1;
 	int root = -1, dir = -1, file = -1;
 	bool attached = false, created = false, node = false, mounted = false, ok = false;
-	const char *stage = "ext4 seed";
+	const char *stage = FS_TYPE " seed";
 
-	seed = open("/ext4.img", O_RDONLY | O_NOFOLLOW);
+	seed = open(SEED_PATH, O_RDONLY | O_NOFOLLOW);
 	if (seed < 0 || fstat(seed, &st) || !S_ISREG(st.st_mode) || st.st_size != IMAGE_SIZE)
 		goto out;
 	stage = "RAM backing";
@@ -198,7 +219,7 @@ bool test_default_key_fscrypt(void)
 	dm = open("/dev/mapper/control", O_RDWR);
 	if (dm < 0 || !mapping_create(dm, &created, &node))
 		goto out;
-	stage = "encrypt ext4 seed";
+	stage = "encrypt " FS_TYPE " seed";
 	mapped = open(MAPPER, O_RDWR | O_DIRECT);
 	if (mapped < 0)
 		goto out;
@@ -213,18 +234,19 @@ bool test_default_key_fscrypt(void)
 	close(mapped);
 	mapped = open(MAPPER, O_RDONLY);
 	stage = "encrypted superblock";
-	if (mapped < 0 || pread(mapped, mapped_super, 2, 1080) != 2 ||
-	    pread(backing, raw_super, 2, 1080) != 2)
+	if (mapped < 0 || pread(mapped, mapped_super, SUPER_SIZE, SUPER_OFFSET) != SUPER_SIZE ||
+	    pread(backing, raw_super, SUPER_SIZE, SUPER_OFFSET) != SUPER_SIZE)
 		goto out;
-	if (memcmp(mapped_super, "\x53\xef", 2) || !memcmp(raw_super, mapped_super, 2)) {
+	if (memcmp(mapped_super, SUPER_MAGIC, SUPER_SIZE) ||
+	    !memcmp(raw_super, mapped_super, SUPER_SIZE)) {
 		errno = EILSEQ;
 		goto out;
 	}
 	close(mapped);
 	mapped = -1;
-	stage = "ext4 mount";
+	stage = FS_TYPE " mount";
 	if (mkdir(MOUNTPOINT, 0700) ||
-	    mount(MAPPER, MOUNTPOINT, "ext4", MS_NODEV | MS_NOSUID, "inlinecrypt"))
+	    mount(MAPPER, MOUNTPOINT, FS_TYPE, MS_NODEV | MS_NOSUID, MOUNT_OPTIONS))
 		goto out;
 	mounted = true;
 	root = open(MOUNTPOINT, O_RDONLY | O_DIRECTORY);
@@ -243,9 +265,11 @@ bool test_default_key_fscrypt(void)
 	if (file < 0 || write(file, plain, sizeof(plain)) != sizeof(plain) ||
 	    fsync(file) || fsync(dir) || fsync(root))
 		goto out;
+#ifndef TULIP_F2FS_TEST
 	stage = "capture raw file locations";
 	if (!capture_raw_locations(file))
 		goto out;
+#endif
 	close(file);
 	close(dir);
 	file = dir = -1;
@@ -266,6 +290,19 @@ bool test_default_key_fscrypt(void)
 	    !key_status(root, &remove.key_spec, FSCRYPT_KEY_STATUS_PRESENT) ||
 	    !read_sample(root, plain, sizeof(plain)))
 		goto out;
+#ifdef TULIP_F2FS_TEST
+	/* F2FS can relocate blocks during GC. Checkpoint and stop writes before
+	 * taking FIEMAP, then keep this mount read-only through raw export. */
+	stage = "F2FS read-only checkpoint and final locations";
+	if (syncfs(root) || mount(NULL, MOUNTPOINT, FS_TYPE,
+		MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, MOUNT_OPTIONS))
+		goto out;
+	file = openat(root, "encrypted/sample", O_RDONLY);
+	if (file < 0 || !capture_raw_locations(file))
+		goto out;
+	close(file);
+	file = -1;
+#endif
 	close(root);
 	root = -1;
 	stage = "unmount and metadata key eviction";
@@ -279,7 +316,7 @@ bool test_default_key_fscrypt(void)
 		goto out;
 	stage = "mapper recreation and remount";
 	if (!mapping_create(dm, &created, &node) ||
-	    mount(MAPPER, MOUNTPOINT, "ext4", MS_NODEV | MS_NOSUID, "inlinecrypt"))
+	    mount(MAPPER, MOUNTPOINT, FS_TYPE, MS_NODEV | MS_NOSUID, MOUNT_OPTIONS))
 		goto out;
 	mounted = true;
 	root = open(MOUNTPOINT, O_RDONLY | O_DIRECTORY);
@@ -295,7 +332,7 @@ bool test_default_key_fscrypt(void)
 	ok = true;
 out:
 	if (!ok)
-		fprintf(stderr, "default-key fscrypt %s failed (errno %d)\n", stage, errno);
+		fprintf(stderr, "default-key fscrypt " FS_TYPE " %s failed (errno %d)\n", stage, errno);
 	if (file >= 0)
 		close(file);
 	if (dir >= 0)
@@ -324,5 +361,7 @@ out:
 		close(backing);
 	if (seed >= 0)
 		close(seed);
+	if (ok && rmdir(MOUNTPOINT))
+		ok = false;
 	return ok;
 }

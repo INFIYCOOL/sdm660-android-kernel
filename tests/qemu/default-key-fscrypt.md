@@ -1,5 +1,29 @@
 # Isolated default-key and fscrypt guest
 
+The same guest also runs the policy/key lifecycle on a separate 128 MiB
+F2FS seed after ext4 completes. Both use the synthetic v2 AES-256-XTS/CTS
+`IV_INO_LBLK_32` policy, fixed public UUID and distinct public fscrypt and
+metadata keys. CI requires `DEFAULT-KEY-F2FS: PASS` and independently checks
+all 16 raw F2FS contents units with `--filesystem f2fs`; ext4 keeps its
+existing markers and verification.
+
+F2FS uses 4096-byte blocks, 512 blocks per segment and the
+`encrypt,extra_attr,inode_checksum` features. The larger image leaves room
+for checkpoint, SIT, NAT, SSA, active logs and GC reserves. `mkfs.f2fs -w 4096`
+may retain 512-byte sector fields on regular files; sector size times sectors
+per block is still 4096. Its UUID is at offset 108 in each superblock, versus
+104 for ext4. No compression, inline file contents or discards are enabled
+for this F2FS fixture.
+
+F2FS mounts with `inlinecrypt,background_gc=off,nodiscard,noinline_data`.
+After key eviction/restoration and readback, the test syncs, remounts read-only
+(checkpointing and stopping GC), and only then captures FIEMAP. It unmounts
+before reading the raw backing bytes. This avoids using locations captured
+before a possible relocation. F2FS's `MERGED|DATA_ENCRYPTED|ENCODED` flags are
+accepted on this path: generic FIEMAP adds ENCODED for DATA_ENCRYPTED. Bare
+ENCODED, unwritten, delayed, shared or inline extents fail. This checks
+ordinary F2FS encrypted I/O and remount; it does not force or prove GC moves.
+
 Run the manual `bughunt-qemu` workflow with `default_key_only=true`.
 `run-default-key.sh` builds the ARM64 kernel in CI, applies the existing
 `sdk-fscrypt.patch` and `sdk-default-key.patch` only to that disposable tree,

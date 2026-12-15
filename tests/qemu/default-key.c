@@ -131,6 +131,7 @@ done:
 #include <sys/reboot.h>
 
 bool test_default_key_fscrypt(void);
+bool test_default_key_f2fs(void);
 
 int main(void)
 {
@@ -149,6 +150,8 @@ int main(void)
 	dprintf(1, "DEFAULT-KEY: %s\n", ok ? "PASS" : "FAIL");
 	bool fscrypt_ok = ok && test_default_key_fscrypt();
 	dprintf(1, "DEFAULT-KEY-FSCRYPT: %s\n", fscrypt_ok ? "PASS" : "FAIL");
+	bool f2fs_ok = fscrypt_ok && test_default_key_f2fs();
+	dprintf(1, "DEFAULT-KEY-F2FS: %s\n", f2fs_ok ? "PASS" : "FAIL");
 	reboot(RB_POWER_OFF);
 	return 1;
 }
