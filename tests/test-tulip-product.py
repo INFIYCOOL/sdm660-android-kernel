@@ -162,6 +162,17 @@ all:
         self.assertEqual(paths['root/fstab.tulip'], paths['vendor/etc/fstab.tulip'])
         return kernel.split(), paths
 
+    def test_tulip_enforcing_boot_arguments(self):
+        for product in ('tulip', 'tulip_demo'):
+            for layout in ('fstab.ramdisk', 'fstab.retrofit-f2fs'):
+                with self.subTest(product=product, layout=layout):
+                    args, paths = self.config(f'TARGET_PRODUCT={product}',
+                                              f'TULIP_FSTAB={DEVICE}/{layout}')
+                    self.assertFalse({'enforcing=0', 'selinux=0', 'androidboot.selinux=permissive'} & set(args))
+                    self.assertEqual(paths['root/fstab.tulip'].name, layout)
+                    self.assertEqual(args.count('androidboot.super_partition=system'),
+                                     int(layout == 'fstab.retrofit-f2fs'))
+
     def test_default_and_init(self):
         cmd, paths = self.config()
         self.assertIn('androidboot.hardware=tulip', cmd)
