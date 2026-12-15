@@ -21,6 +21,13 @@ on late-fs
 
 on post-fs-data
     setprop sys.use_memfd true
+
+# Init queues post-fs-data even if mount_all failed. Require a mounted /data
+# with file encryption before using the platform's /data/vendor directory.
+on post-fs-data && property:ro.fstype.data=* && property:ro.crypto.type=file
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
     mkdir /data/vendor/tmp 0770 root root
     mkdir /data/vendor/tmp/tqftpserv 0700 root root
     restorecon_recursive /data/vendor/tmp/tqftpserv
@@ -35,20 +42,13 @@ service tqftpserv /vendor/bin/tqftpserv
     group system
     disabled
 
+# Normal shutdown sends SIGTERM so rmtfs can stop MSS. Marking it shutdown
+# critical would also start it during shutdown if it was never running.
 service rmtfs /vendor/bin/rmtfs -o /dev/block/platform/soc@0/c0c4000.mmc/by-name -P -r -s
     class core
     user root
     group system
     disabled
-    shutdown critical
-
-on shutdown
-    stop rmtfs
-
-on zygote-start
-    mkdir /data/vendor/wifi 0770 wifi wifi
-    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
-    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
 
 on property:sys.boot_completed=1
     write /dev/cpuset/foreground/cpus 0-6

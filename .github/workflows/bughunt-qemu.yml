@@ -94,6 +94,7 @@ jobs:
       - name: Check Tulip product, vendor inventory and modem fixtures
         run: |
           python3 -I -B tests/test-tulip-product.py
+          python3 -I -B tests/test-tulip-init.py
           python3 -I -B tests/test-tulip-vendor-services.py
           bash tests/test-tulip-rmtfs.sh
           bash tests/test-stage-firmware.sh
