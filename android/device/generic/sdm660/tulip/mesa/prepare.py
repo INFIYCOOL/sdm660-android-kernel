@@ -1,4 +1,4 @@
-"""Stage just the Android 16 r1 DragonBoard Mesa libraries and their notice."""
+"""Stage the Android 17 r1 DragonBoard Mesa libraries and their notice."""
 import argparse
 import hashlib
 import io
@@ -9,9 +9,9 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-SHA512 = ('5d3f5e7336c505c80f7b8d10d44bb29a6b50bfb42a4d4eab091f8e328c981ccd'
-          '03c5c3613c66c35c8f64983d64fba13ccc7c84441131185e94220132b9405573')
-PREFIX = 'vendor/linaro/shared/20250311/mesa_prebuilt/'
+SHA512 = ('f8624268bf5f10d9665a20e241513c48aa6675f093f9251cef9a90051f7f940579'
+          'e99ae5f61bbc1a795eada117f576f0cec4ed391ff20dee6fd49f89356748ea')
+PREFIX = 'vendor/linaro/shared/20250929/mesa_prebuilt/'
 FILES = {'LICENSE'} | {arch + '/' + name for arch in ('lib', 'lib64') for name in (
     'libgallium_dri.so', 'egl/libEGL_mesa.so', 'egl/libGLESv1_CM_mesa.so', 'egl/libGLESv2_mesa.so')}
 
@@ -19,9 +19,9 @@ FILES = {'LICENSE'} | {arch + '/' + name for arch in ('lib', 'lib64') for name i
 def libraries(archive):
     # Authenticate the exact bytes being parsed. Never execute the bundled shell script.
     if hashlib.sha512(archive).hexdigest() != SHA512:
-        raise ValueError('Expected the Android 16 r1 Linaro 20250311 archive')
+        raise ValueError('Expected the Android 17 r1 Linaro 20250929 archive')
     with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as package:
-        script = package.extractfile('extract-linaro_devices-20250311.sh')
+        script = package.extractfile('extract-linaro_devices-20250929.sh')
         # The pinned self-extractor uses tail -n +24. Skip the header only.
         for _ in range(23):
             script.readline()
