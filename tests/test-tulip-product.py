@@ -126,6 +126,7 @@ all:
                                        'android.hardware.health@2.1-impl-sdm660'] if whyred else
                                       ['android.hardware.health-service.tulip'])
                 self.assertEqual(packages.count('disable_configstore.tulip'), int(not whyred))
+                self.assertNotIn('android.hardware.thermal-service.tulip', packages)
                 self.assertEqual([p for p in packages if p.startswith('android.hardware.bluetooth.audio')],
                                  ['android.hardware.bluetooth.audio@2.0-impl' if whyred else
                                   'android.hardware.bluetooth.audio-impl'])
@@ -222,6 +223,71 @@ all:
         contexts = (ANDROID / DEVICE / 'sepolicy/file_contexts').read_text().splitlines()
         self.assertEqual([line.split()[-1] for line in contexts if line.startswith('/') and
                           re.fullmatch(line.split()[0], path)], ['u:object_r:hal_vibrator_default_exec:s0'])
+
+    def test_thermal_registration(self):
+        directory = ANDROID / DEVICE / 'thermal'
+        module = (directory / 'Android.bp').read_text()
+        binary, = re.findall(r'\bname: "([^"]+)"', module)
+        fragment, = re.findall(r'vintf_fragments: \["([^"]+)"\]', module)
+        rc, = re.findall(r'init_rc: \["([^"]+)"\]', module)
+        hal, = ET.parse(directory / fragment).findall('hal')
+        self.assertEqual((hal.get('format'), hal.findtext('name'), hal.findtext('version'),
+                          hal.findtext('fqname')),
+                         ('aidl', 'android.hardware.thermal', '3', 'IThermal/default'))
+        self.assertIn('"android.hardware.thermal-V3-ndk"', module)
+        self.assertEqual(binary, 'android.hardware.thermal-service.tulip')
+        service = (directory / rc).read_text().splitlines()
+        path = '/vendor/bin/hw/' + binary
+        self.assertEqual(service[0].split()[2], path)
+        self.assertIn('interface aidl android.hardware.thermal.IThermal/default',
+                      [line.strip() for line in service])
+        self.assertNotIn('user root', [line.strip() for line in service])
+        contexts = (ANDROID / DEVICE / 'sepolicy/file_contexts').read_text().splitlines()
+        self.assertEqual([line.split()[-1] for line in contexts if line.startswith('/') and
+                          re.fullmatch(line.split()[0], path)], ['u:object_r:hal_thermal_default_exec:s0'])
+        labels = (ANDROID / DEVICE / 'sepolicy/genfs_contexts').read_text()
+        for target in ('/class/thermal', '/devices/virtual/thermal'):
+            self.assertIn(f'genfscon sysfs {target} u:object_r:sysfs_thermal:s0', labels)
+        policy = (ANDROID / DEVICE / 'sepolicy/thermal.te').read_text()
+        self.assertNotRegex(policy, r'\b(write|create|setattr|permissive)\b')
+
+        make = '''include device/generic/sdm660/tulip/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES)'
+'''
+        for enabled in ('true', 'false', ''):
+            packages = subprocess.check_output(['make', '-s', '-f', '-',
+                                                'TULIP_EXPERIMENTAL_THERMAL=' + enabled],
+                                               cwd=ANDROID, input=make, text=True).split()
+            self.assertEqual(packages.count(binary), int(enabled == 'true'))
+
+    def test_thermal_dtb_contract(self):
+        import struct
+        parser = runpy.run_path(str(ANDROID.parent / 'scripts/verify-bootimg.py'))['tree_props']
+        directory = ANDROID / DEVICE / 'thermal'
+        catalog = set(re.findall(r'\{"([^"]+)", SensorType::',
+                                 (directory / 'Backend.cpp').read_text()))
+        for name in ('sdm636-xiaomi-tulip.dtb', 'sdm636-xiaomi-tulip-shenchao.dtb'):
+            with self.subTest(dtb=name):
+                nodes = parser((ANDROID.parent / 'dtbs' / name).read_bytes())
+                zones = {path.rsplit('/', 1)[1] for path in nodes
+                         if path.startswith('/thermal-zones/') and path.count('/') == 2}
+                self.assertEqual(catalog, zones)
+                critical = {}
+                for path, attrs in nodes.items():
+                    if path.startswith('/thermal-zones/') and attrs.get('type') == b'critical\0':
+                        zone = path.split('/')[2]
+                        critical[zone] = (struct.unpack('>I', attrs['temperature'])[0],
+                                          struct.unpack('>I', attrs['hysteresis'])[0])
+                self.assertEqual(set(critical), zones - {'aoss-thermal', 'cpuss0-thermal', 'cpuss1-thermal'})
+                self.assertEqual({zone: value for zone, value in critical.items() if zone.startswith('pm')},
+                                 {'pm660-thermal': (125000, 2000), 'pm660l-thermal': (125000, 2000)})
+                self.assertEqual({value for zone, value in critical.items() if not zone.startswith('pm')},
+                                 {(110000, 1000)})
+                gpu = nodes['/thermal-zones/gpu-thermal/cooling-maps/map0']['cooling-device']
+                phandle = gpu[:4]
+                device, = [attrs for attrs in nodes.values() if attrs.get('phandle') == phandle]
+                self.assertIn(b'qcom,adreno', device['compatible'])
 
     def test_signed_regulatory_database(self):
         _, paths = self.config()

@@ -1,0 +1,5 @@
+# The physical thermal provider only reads kernel telemetry and trip metadata.
+binder_use(hal_thermal_default)
+allow hal_thermal_default sysfs_thermal:dir r_dir_perms;
+allow hal_thermal_default sysfs_thermal:lnk_file r_file_perms;
+allow hal_thermal_default sysfs_thermal:file r_file_perms;

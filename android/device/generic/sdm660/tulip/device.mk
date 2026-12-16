@@ -28,6 +28,12 @@ PRODUCT_PACKAGES := audio.primary.tulip
 PRODUCT_PACKAGES += tulip-wpa-supplicant-conf
 PRODUCT_PACKAGES += android.hardware.lights-service.tulip
 
+# Physical telemetry/critical-trip bring-up only. Graded mitigation and skin
+# policy are incomplete, so this is not a default Android thermal provider.
+ifeq ($(TULIP_EXPERIMENTAL_THERMAL),true)
+PRODUCT_PACKAGES += android.hardware.thermal-service.tulip
+endif
+
 PRODUCT_PACKAGES += android.hardware.ir-service.tulip
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.consumerir.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.consumerir.xml

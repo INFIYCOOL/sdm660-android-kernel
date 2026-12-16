@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.thermal-service.tulip",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: [
+        "Backend.cpp",
+        "Thermal.cpp",
+        "main.cpp",
+    ],
+    shared_libs: [
+        "android.hardware.thermal-V3-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "liblog",
+    ],
+    init_rc: ["thermal.tulip.rc"],
+    vintf_fragments: ["thermal.tulip.xml"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

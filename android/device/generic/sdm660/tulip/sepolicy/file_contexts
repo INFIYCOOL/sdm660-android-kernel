@@ -20,6 +20,7 @@
 /vendor/lib(64)?/android\.hardware\.graphics\.allocator@4\.0\.so u:object_r:same_process_hal_file:s0
 
 /vendor/bin/hw/android\.hardware\.health-service\.tulip       u:object_r:hal_health_default_exec:s0
+/vendor/bin/hw/android\.hardware\.thermal-service\.tulip      u:object_r:hal_thermal_default_exec:s0
 
 # The default Linux HCI service already has bt_device access.
 /dev/rfkill                                               u:object_r:bt_device:s0
