@@ -168,9 +168,7 @@ VDC_COMMANDS = {
     'keymaster earlyBootEnded': 'EARLY_BOOT_ENDED',
     '--wait cryptfs init_user0': 'INIT_USER0',
 }
-VDC_EXIT = re.compile(
-    r"init: Service 'exec \d+ \(/system/bin/vdc ([^)]*)\)' \(pid [1-9]\d*\) "
-    r"(exited with status|received signal) (\d+)(?: waiting took \d+(?:\.\d+)? seconds)?")
+VDC_EXEC = re.compile(r'exec \d+ \(/system/bin/vdc ([^)]*)\)')
 
 
 def early_boot_error(message):
@@ -444,13 +442,16 @@ def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
     policy_loaded = enforcement_lost = False
     framework = FrameworkEvidence(not physical and sdk_sha256 == SDK_SYSTEM_SHA256)
     first_avc = None
-    metadata = data_mapper = post_data = direct_mount = vendor_policy = False
+    metadata = data_mapper = post_data = vendor_policy = False
+    direct_mount = None
     userdata = UserdataMount()
     progress = SDKProgress()
     exits = {name: [] for name in VDC_COMMANDS}
     storage_failure = None
     early_error = keystore_died = binder_activity = apex_activated = False
     ordered_exits = []
+    pending_vdc = None
+    mismatched_vdc = False
 
     for line in lines:
         if not entered and not devices and re.search(r'__mount\(source=/dev/block/by-name/metadata,target=/metadata,type=ext4\)=0:', line):
@@ -492,30 +493,61 @@ def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
             framework.observe(message, prefix[1])
             if not physical:
                 progress.observe(message)
-            data = re.match(r'(?:init|vold): \[libfs_mgr\] __mount\(source=(/dev/block/(?:dm-\d+|mapper/userdata)),target=/data,type=ext4\)=0:', message)
-            if data and data[1] not in devices and metadata:
-                direct_mount = True
             if metadata and not physical:
                 userdata.observe(message, devices)
-            data_mapper = direct_mount or userdata.phase == 'complete'
-            if not data_mapper:
+            data = re.match(r'(?:init|vold): \[libfs_mgr\] __mount\(source=/dev/block/([^,]+),target=/data,type=ext4\)=0:', message)
+            unmount = re.fullmatch(r'EXT4-fs \((dm-\d+)\): unmounting filesystem \S+\.', message)
+            if metadata and data:
+                source = data[1]
+                direct_mount = None
+                if source == 'mapper/userdata':
+                    direct_mount = userdata.mapper if userdata.phase in ('mounted', 'complete') else source
+                elif re.fullmatch(r'dm-\d+', source) and '/dev/block/' + source not in devices:
+                    direct_mount = source
+                if userdata.phase in ('mounted', 'complete') and direct_mount != userdata.mapper:
+                    userdata.phase = 'invalid'
+            elif re.fullmatch(r'(?:init|vold): \[libfs_mgr\] umount_retry\(\): unmount\(/data\) succeeded', message):
+                direct_mount = None
+                if userdata.phase in ('mounted', 'complete'):
+                    userdata.phase = 'invalid'
+            elif unmount and (unmount[1] == direct_mount or (
+                    direct_mount == 'mapper/userdata' and '/dev/block/' + unmount[1] not in devices)):
+                # Without a numbered binding for the alias, an unmount of an
+                # unidentified mapper makes continued /data access uncertain.
+                direct_mount = None
+            data_mapper = direct_mount is not None or userdata.phase == 'complete'
+            if data or not data_mapper:
                 # Evidence from an earlier mount cannot complete a later one.
                 post_data = vendor_policy = False
                 ordered_exits.clear()
+                pending_vdc = None
             if data_mapper and message.startswith('init: processing action (post-fs-data)'):
                 post_data = True
             if post_data and re.fullmatch(r'init: Encryption policy of /data/vendor set to [0-9a-f]{32} v2 modes 1/4 flags 0x[0-9a-f]+', message):
                 vendor_policy = True
             # A successful init exec action only confirms launch. Even a zero
             # vdc exit can coincide with a vold error and a Keystore abort.
-            child = VDC_EXIT.fullmatch(message)
-            if child and child[1] in exits:
-                status = child[3] if child[2] == 'exited with status' else 'signal-' + child[3]
-                exits[child[1]].append(status)
-                if post_data and status == '0':
-                    ordered_exits.append(child[1])
-                if status != '0' and not storage_failure:
-                    storage_failure = line.strip()
+            start = SDKProgress.start.fullmatch(message)
+            event = start or SDKProgress.exit.fullmatch(message)
+            command = event and VDC_EXEC.fullmatch(event[1])
+            if command and command[1] in exits:
+                # These are synchronous execs. Match the full service name
+                # (including exec number) and PID on this writable mount.
+                identity = event[1], event[2]
+                if start:
+                    mismatched_vdc |= not post_data or pending_vdc is not None
+                    pending_vdc = identity
+                else:
+                    mismatched_vdc |= identity != pending_vdc or ' oneshot service took ' in message
+                    pending_vdc = None
+                    status = event[4] if event[3] == 'exited with status' else 'signal-' + event[4]
+                    exits[command[1]].append(status)
+                    if post_data and status == '0':
+                        ordered_exits.append(command[1])
+                    if status != '0' and not storage_failure:
+                        storage_failure = line.strip()
+            elif event and pending_vdc and event[2] == pending_vdc[1]:
+                mismatched_vdc = True
             early_error |= early_boot_error(message)
             keystore_died |= bool(re.match(r"init: Service 'keystore2' \(pid \d+\) (?:received signal|exited with status) \d+\b", message))
             if not storage_failure and (early_error or keystore_died or re.match(
@@ -547,6 +579,7 @@ def judge(lines, physical=False, require="entry", *, sdk_sha256=None):
         if statuses:
             detail += f"\nVDC_CHILD_EXIT[{operation}]={','.join(statuses)}"
     user0 = (data_mapper and ordered_exits == list(VDC_COMMANDS)
+             and not mismatched_vdc and pending_vdc is None
              and all(statuses == ['0'] for statuses in exits.values()) and not storage_failure)
     policy = policy_loaded and enforcing is True and not enforcement_lost
     milestones = {

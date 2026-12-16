@@ -87,6 +87,32 @@ class ConsoleEvidence(unittest.TestCase):
                       [*good, 'avc: denied { write }']):
             self.assertFalse(runner['judge'](lines, require='storage')[0])
 
+    def user0_children(self):
+        records = []
+        for i, cmd in enumerate(runner['VDC_COMMANDS'], 4):
+            name = f'exec {i} (/system/bin/vdc {cmd})'
+            records.extend([f"init: ... started service '{name}' has pid {260+i}",
+                            f"init: Service '{name}' (pid {260+i}) exited with status 0 waiting took 1.000000 seconds"])
+        return records
+
+    def test_data_mount_lifetime_limits_storage_and_user0(self):
+        base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
+                *self.enforcing_lines()]
+        mount = 'vold: [libfs_mgr] __mount(source=/dev/block/dm-52,target=/data,type=ext4)=0: Success'
+        action = 'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)'
+        unmount = 'EXT4-fs (dm-52): unmounting filesystem 8791fdf5-c6c2-4b37-810e-aa5531b7798b.'
+        for source in ('dm-52', 'mapper/userdata'):
+            active = [*base, mount.replace('dm-52', source), action, *self.user0_children()]
+            for require in ('storage', 'user0'):
+                with self.subTest(source=source, require=require):
+                    for extra in [unmount, 'vold: [libfs_mgr] umount_retry(): unmount(/data) succeeded',
+                                  mount.replace('dm-52', 'vdc1'), mount.replace('dm-52', 'dm-53')]:
+                        self.assertFalse(runner['judge']([*active, extra], require=require)[0], extra)
+                    self.assertTrue(runner['judge']([*active, unmount.replace('dm-52', 'dm-3')], require=require)[0])
+            remount = [*active, unmount, mount, action]
+            self.assertTrue(runner['judge'](remount, require='storage')[0])
+            self.assertFalse(runner['judge'](remount, require='user0')[0])
+
     def test_userdata_kernel_evidence_requires_final_mount_of_same_filesystem(self):
         base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
                 *self.enforcing_lines()]
@@ -121,10 +147,14 @@ class ConsoleEvidence(unittest.TestCase):
         passed, detail = runner['judge'](remounted, require='storage')
         self.assertFalse(passed, detail)
         self.assertIn('POST_FS_DATA_AFTER_DM_MOUNT=0', detail)
-        exits = [f"init: Service 'exec {i} (/system/bin/vdc {cmd})' "
-                 f"(pid {260+i}) exited with status 0 waiting took 1.000000 seconds"
-                 for i, cmd in enumerate(runner['VDC_COMMANDS'], 4)]
+        exits = self.user0_children()
         self.assertTrue(runner['judge']([*base, *sequence, *exits], require='user0')[0])
+        for source in ('dm-52', 'mapper/userdata'):
+            direct = f'vold: [libfs_mgr] __mount(source=/dev/block/{source},target=/data,type=ext4)=0: Success'
+            both = [*base, *partition[:-2], direct, *partition[-2:], *exits]
+            self.assertTrue(runner['judge']([*both, unmount.replace('dm-52', 'dm-53')], require='user0')[0])
+            for require in ('storage', 'user0'):
+                self.assertFalse(runner['judge']([*both, unmount], require=require)[0])
         stale = [*base, *sequence, *exits, unmount, *sequence]
         self.assertFalse(runner['judge'](stale, require='user0')[0])
         self.assertFalse(runner['judge']([*base, *(line.replace('dm-52', 'dm-3') for line in sequence)], require='storage')[0])
@@ -155,13 +185,10 @@ class ConsoleEvidence(unittest.TestCase):
                 *self.enforcing_lines(),
                 'init: [libfs_mgr] __mount(source=/dev/block/mapper/userdata,target=/data,type=ext4)=0: Success',
                 'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)']
-        exits = [f"[  401.303824] init: Service 'exec {i} (/system/bin/vdc {cmd})' "
-                 f"(pid {260+i}) exited with status 0 waiting took 5.323000 seconds"
-                 for i, cmd in enumerate(('checkpoint prepareCheckpoint', '--wait cryptfs enablefilecrypto',
-                                          'keymaster earlyBootEnded', '--wait cryptfs init_user0'), 4)]
+        exits = self.user0_children()
         self.assertTrue(runner['judge']([*base, *exits], require='user0')[0])
         for extra in exits:
-            # Extra successful exits before post-fs-data are still duplicates.
+            # An extra launch or exit before post-fs-data is still a duplicate.
             passed, detail = runner['judge']([*base[:-1], extra, base[-1], *exits], require='user0')
             self.assertFalse(passed, detail)
         for log in ([*base, *reversed(exits)], [*exits, *base], [*base, *exits[1:]],
@@ -181,6 +208,24 @@ class ConsoleEvidence(unittest.TestCase):
             self.assertFalse(passed, detail)
             self.assertIn('First storage service failure: ' + failure, detail)
             self.assertTrue(runner['judge'](log, require='storage')[0])
+
+    def test_user0_pairs_each_synchronous_launch_with_its_exit(self):
+        base = ['init: [libfs_mgr] __mount(source=/dev/block/by-name/metadata,target=/metadata,type=ext4)=0: Success',
+                *self.enforcing_lines(),
+                'init: [libfs_mgr] __mount(source=/dev/block/mapper/userdata,target=/data,type=ext4)=0: Success',
+                'init: processing action (post-fs-data) from (/system/etc/init/hw/init.rc:645)']
+        children = self.user0_children()
+        for i in range(0, len(children), 2):
+            start, end = children[i:i+2]
+            for pair in ([end], [end, start], [start, start, end], [start, end, start],
+                         [start, end.replace('pid 26', 'pid 56')], [start, end.replace('exec ', 'exec 1')],
+                         [start, end.replace('waiting took', 'oneshot service took') + ' in background'],
+                         [start, f"init: ... started service 'other' has pid {264+i//2}", end]):
+                with self.subTest(pair=pair):
+                    log = [*base, *children[:i], *pair, *children[i+2:]]
+                    self.assertFalse(runner['judge'](log, require='user0')[0])
+        unrelated = "init: Service 'other' (pid 501) exited with status 0"
+        self.assertTrue(runner['judge']([*base, *children[:-1], unrelated, children[-1]], require='user0')[0])
 
     def test_binder_and_apex_activity_do_not_imply_framework_ready(self):
         log = [*self.enforcing_lines(),

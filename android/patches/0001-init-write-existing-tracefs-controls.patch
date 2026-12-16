@@ -1,0 +1,29 @@
+Subject: [PATCH] init: Open kernel tracing controls without O_CREAT
+
+LineageOS 24.0 creates the bootreceiver tracing instance before opening its
+event controls. The kernel creates those controls. On a cold eventfs lookup
+O_CREAT can trigger a parent directory write check before the filesystem
+resolves the existing file. Request only the file access needed for the
+write. Missing controls must fail, and ordinary files retain their existing
+creation and labeling behavior.
+
+Project: LineageOS/android_system_core
+Base: 65d661b1a536701e8b118be4e9728d7b5ca727c9 (lineage-24.0 snapshot)
+Manifest: LineageOS/android@8f999e214b9134cad51f34ff78ac62cb9c1db8a1
+Apply from system/core. No SELinux policy change is required by this patch.
+
+diff --git a/init/util.cpp b/init/util.cpp
+--- a/init/util.cpp
++++ b/init/util.cpp
+@@ -207,5 +207,9 @@
+ Result<void> WriteFile(const std::string& path, const std::string& content) {
+-    android::base::unique_fd fd(TEMP_FAILURE_RETRY(
+-        OpenFile(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_TRUNC | O_CLOEXEC, 0600)));
++    int flags = O_WRONLY | O_NOFOLLOW | O_TRUNC | O_CLOEXEC;
++    // Tracefs owns its controls. A missing event must not be created by init.
++    if (!StartsWith(path, "/sys/kernel/tracing/")) {
++        flags |= O_CREAT;
++    }
++    android::base::unique_fd fd(TEMP_FAILURE_RETRY(OpenFile(path, flags, 0600)));
+     if (fd == -1) {
+         return ErrnoError() << "open() failed";
