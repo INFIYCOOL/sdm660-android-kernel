@@ -38,3 +38,23 @@ cc_library_shared {
     // No vintf_fragments because both -impl and -service should have been
     // installed.
 }
+
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.health-service.tulip",
+    vendor: true,
+    relative_install_path: "hw",
+    defaults: ["libhealth_aidl_impl_user"],
+    static_libs: ["libhealth_aidl_impl"],
+    srcs: ["aidl/main.cpp"],
+    local_include_dirs: ["."],
+    init_rc: ["aidl/health.tulip.rc"],
+    vintf_fragments: ["aidl/health.tulip.xml"],
+    overrides: ["charger"],
+    required: ["charger_res_images_vendor"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

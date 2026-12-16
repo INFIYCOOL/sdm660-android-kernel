@@ -1,0 +1,3 @@
+<!-- LineageOS 24 / Android 17 ships framework matrices starting at level 7.
+     The shipping API remains 29. Services install their own fragments. -->
+<manifest version="1.0" type="device" target-level="7"/>

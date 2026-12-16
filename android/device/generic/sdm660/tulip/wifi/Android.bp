@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+prebuilt_etc {
+    name: "tulip-wpa-supplicant-conf",
+    vendor: true,
+    src: ":wpa_supplicant_conf_gen",
+    filename: "wpa_supplicant.conf",
+    sub_dir: "wifi",
+}

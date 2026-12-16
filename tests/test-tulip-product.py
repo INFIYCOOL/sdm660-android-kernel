@@ -6,6 +6,7 @@ import io
 import re
 import runpy
 import subprocess
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -27,37 +28,142 @@ all:
 
 
 class Product(unittest.TestCase):
+    def test_lineage_product_registration(self):
+        registration = (ANDROID / 'device/generic/sdm660/AndroidProducts.mk').read_text()
+        self.assertIn('lineage_tulip:$(LOCAL_DIR)/tulip/lineage_tulip.mk', registration)
+        source = (ANDROID / DEVICE / 'lineage_tulip.mk').read_text()
+        inherited = re.findall(r'^\$\(call inherit-product, (.+)\)$', source, re.M)
+        self.assertEqual(inherited, ['device/generic/sdm660/tulip/tulip.mk',
+                                     '$(SRC_TARGET_DIR)/product/telephony.mk',
+                                     'vendor/lineage/config/common_full_phone.mk'])
+        facts = '''include device/generic/sdm660/tulip/lineage_tulip.mk
+all:
+\t@echo '$(PRODUCT_NAME) $(PRODUCT_DEVICE) $(LINEAGE_BUILD) $(PRODUCT_ENFORCE_VINTF_MANIFEST)'
+'''
+        values = subprocess.check_output(['make', '-s', '-f', '-'], input=facts,
+                                         cwd=ANDROID, text=True).split()
+        self.assertEqual(values, ['lineage_tulip', 'tulip', 'tulip', 'true'])
+
+    def test_lineage_kernel_packaging(self):
+        source = '''include device/generic/sdm660/tulip/BoardConfig.mk
+include device/generic/sdm660/build/tasks/kernel.mk
+facts:
+\t@echo '$(TARGET_NO_KERNEL_OVERRIDE):$(TARGET_NO_KERNEL)'
+'''
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            prebuilt = directory / 'prebuilt'
+            prebuilt.mkdir()
+            output = directory / 'out'
+            output.mkdir()
+            image = b'CI kernel fixture\0'
+            (prebuilt / 'Image.gz').write_bytes(image)
+            for name, data in (('sdm636-xiaomi-tulip-shenchao.dtb', b'Shenchao\0'),
+                               ('sdm636-xiaomi-tulip.dtb', b'Tianma\0')):
+                (prebuilt / name).write_bytes(data)
+            command = ['make', '-s', '-f', '-', 'TARGET_DEVICE=tulip',
+                       f'PREBUILT_KDIR={prebuilt}', f'PRODUCT_OUT={output}']
+            for panel, dtb in ((None, b'Shenchao\0'), ('shenchao', b'Shenchao\0'),
+                               ('tianma', b'Tianma\0')):
+                with self.subTest(panel=panel):
+                    target = output / 'kernel'
+                    target.unlink(missing_ok=True)
+                    options = [] if panel is None else ['TULIP_PANEL=' + panel]
+                    result = subprocess.run([*command, 'TARGET_PRODUCT=lineage_tulip',
+                                             *options, 'droidcore', 'facts'], input=source,
+                                            cwd=ANDROID, text=True, capture_output=True, check=True)
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(result.stdout.strip(), 'true:false')
+                    self.assertEqual(target.read_bytes(), image + dtb)
+            target.unlink()
+            for panel in ('unknown', 'shenchao'):
+                if panel == 'shenchao':
+                    (prebuilt / 'sdm636-xiaomi-tulip-shenchao.dtb').unlink()
+                result = subprocess.run([*command, 'TARGET_PRODUCT=lineage_tulip',
+                                         'TULIP_PANEL=' + panel, 'droidcore'], input=source,
+                                        cwd=ANDROID, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(target.exists())
+            for product in ('tulip', 'tulip_demo'):
+                result = subprocess.check_output([*command, 'TARGET_PRODUCT=' + product,
+                                                  'facts'], input=source, cwd=ANDROID, text=True)
+                self.assertEqual(result.strip(), ':false')
+
     def test_product_hal_providers(self):
         src = '''LOCAL_PATH := device/generic/sdm660/$(if $(filter whyred,$(TARGET_PRODUCT)),whyred,tulip)
 include $(LOCAL_PATH)/device.mk
 include $(LOCAL_PATH)/BoardConfig.mk
+# AOSP imports each product node independently. Preserve the leaf's packages.
+leaf_packages := $(PRODUCT_PACKAGES)
+PRODUCT_PACKAGES :=
 LOCAL_PATH := device/generic/sdm660/shared
 include $(LOCAL_PATH)/device.mk
 all:
-\t@echo '$(PRODUCT_PACKAGES)'
-\t@echo '$(PRODUCT_PROPERTY_OVERRIDES)'
+\t@echo '$(leaf_packages) $(PRODUCT_PACKAGES)'
+\t@echo '$(PRODUCT_PROPERTY_OVERRIDES) $(PRODUCT_VENDOR_PROPERTIES)'
 \t@echo '$(DEVICE_MANIFEST_FILE)'
 \t@echo '$(PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS)'
+\t@echo '$(BOARD_SEPOLICY_DIRS) $(PRODUCT_SOONG_NAMESPACES)'
+\t@echo '$(BOARD_WLAN_DEVICE):$(BOARD_HOSTAPD_PRIVATE_LIB):$(BOARD_WPA_SUPPLICANT_PRIVATE_LIB):$(WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY)'
 '''
         drm = 'android.hardware.composer.hwc3-service.drm'
         legacy = ['hwcomposer.drm', 'android.hardware.graphics.composer@2.3-impl',
                   'android.hardware.graphics.composer@2.3-service']
-        for product in ('tulip', 'tulip_demo', 'whyred'):
+        for product in ('tulip', 'tulip_demo', 'lineage_tulip', 'whyred'):
             with self.subTest(product=product):
                 output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
                                         input=src, cwd=ANDROID, text=True, capture_output=True,
                                         check=True).stdout.splitlines()
-                packages, properties, manifests, kernel_checks = [line.split() for line in output]
+                packages, properties, manifests, kernel_checks, dirs = [line.split() for line in output[:5]]
+                whyred = product == 'whyred'
+                self.assertEqual(output[5], 'qcwcn:lib_driver_cmd_qcwcn::' if whyred else
+                                 'wlan0:::true')
+                self.assertEqual(packages.count('tulip-wpa-supplicant-conf'), int(not whyred))
+                self.assertEqual(packages.count('wpa_supplicant.conf'), int(whyred))
+                self.assertEqual('vndk-sp' in packages, whyred)
+                self.assertCountEqual([p for p in packages if p.startswith('android.hardware.health')],
+                                      ['android.hardware.health@2.1-service',
+                                       'android.hardware.health@2.1-impl-sdm660'] if whyred else
+                                      ['android.hardware.health-service.tulip'])
+                self.assertEqual(packages.count('disable_configstore.tulip'), int(not whyred))
+                self.assertEqual([p for p in packages if p.startswith('android.hardware.bluetooth.audio')],
+                                 ['android.hardware.bluetooth.audio@2.0-impl' if whyred else
+                                  'android.hardware.bluetooth.audio-impl'])
+                self.assertEqual('system/bt/vendor_libs/linux/sepolicy' in dirs, whyred)
+                self.assertEqual('external/mesa3d' in dirs, whyred)
+                self.assertIn('device/generic/sdm660', dirs)
+                self.assertEqual([p for p in packages if p.startswith(('android.hardware.bluetooth@',
+                                                                        'android.hardware.bluetooth-service'))],
+                                 ['android.hardware.bluetooth@1.1-service.btlinux' if whyred else
+                                  'android.hardware.bluetooth-service.default'])
+                self.assertCountEqual([p for p in packages if p.startswith(('lights.', 'android.hardware.light'))],
+                                      ['lights.whyred', 'android.hardware.light@2.0-impl',
+                                       'android.hardware.light@2.0-service'] if whyred else
+                                      ['android.hardware.lights-service.tulip'])
+                self.assertEqual([p for p in packages if p.startswith('audio.primary.')],
+                                 ['audio.primary.whyred' if whyred else 'audio.primary.tulip'])
                 self.assertEqual(kernel_checks, ['false' if product == 'whyred' else 'true'])
                 self.assertCountEqual([p for p in packages if 'composer' in p],
                                       legacy if product == 'whyred' else [drm])
                 self.assertEqual([p for p in properties if p.startswith('ro.hardware.hwcomposer=')],
                                  ['ro.hardware.hwcomposer=drm'] if product == 'whyred' else [])
                 self.assertIn('ro.hardware.gralloc=minigbm_msm', properties)
+                mesa = ['libEGL_mesa', 'libGLESv1_CM_mesa', 'libGLESv2_mesa', 'libgallium_dri']
+                self.assertCountEqual([p for p in packages if p in mesa + ['libGLES_mesa']],
+                                      ['libGLES_mesa'] if product == 'whyred' else mesa)
+                self.assertEqual([p for p in properties if p.startswith('ro.hardware.egl=')],
+                                 [] if product == 'whyred' else ['ro.hardware.egl=mesa'])
                 for module in ('gralloc.minigbm_msm', 'android.hardware.graphics.allocator@4.0-service.minigbm_msm',
                                'android.hardware.graphics.mapper@4.0-impl.minigbm_msm'):
                     self.assertEqual(packages.count(module), 1)
-                hals = [hal for path in manifests for hal in ET.parse(ANDROID / path).findall('hal')]
+                roots = [ET.parse(ANDROID / path).getroot() for path in manifests]
+                self.assertEqual([m.get('target-level') for m in roots if m.get('target-level')],
+                                  ['4' if whyred else '7'])
+                hals = [hal for root in roots for hal in root.findall('hal')]
+                self.assertEqual(sum(hal.findtext('name') == 'android.hardware.bluetooth.audio'
+                                     for hal in hals), int(whyred))
+                for name in ('android.hardware.light', 'android.hardware.configstore', 'android.hardware.bluetooth'):
+                    self.assertEqual(sum(hal.findtext('name') == name for hal in hals), int(whyred))
                 composers = [hal for hal in hals if hal.findtext('name') in (
                     'android.hardware.graphics.composer', 'android.hardware.graphics.composer3')]
                 motors = [hal for hal in hals if hal.findtext('name') == 'android.hardware.vibrator']
@@ -167,7 +273,7 @@ include device/generic/sdm660/shared/device.mk
 all:
 \t@echo '$(PRODUCT_COPY_FILES)'
 '''
-        for product in ('tulip', 'tulip_demo', 'whyred', 'control'):
+        for product in ('tulip', 'tulip_demo', 'lineage_tulip', 'whyred', 'control'):
             output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
                                      'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
                                     text=True, capture_output=True, check=True).stdout.split()
@@ -185,6 +291,12 @@ all:
             self.assertFalse(override)
             self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
             self.assertEqual(matches, [['/dev/qseecom', '0660', 'system', 'drmrpc']])
+            rfkill = [row for row in entries if row and fnmatchcase('/dev/rfkill', row[0])]
+            self.assertEqual(rfkill, [['/dev/rfkill', '0660', 'bluetooth', 'bluetooth']])
+            contexts = (ANDROID / DEVICE / 'sepolicy/file_contexts').read_text().splitlines()
+            self.assertEqual([line.split()[-1] for line in contexts if line.startswith('/') and
+                              re.fullmatch(line.split()[0], '/dev/rfkill')],
+                             ['u:object_r:bt_device:s0'])
             sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
             self.assertEqual({s[0] for s in sysfs}, {
                 '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
@@ -269,7 +381,7 @@ all:
         return kernel.split(), paths
 
     def test_tulip_enforcing_boot_arguments(self):
-        for product in ('tulip', 'tulip_demo'):
+        for product in ('tulip', 'tulip_demo', 'lineage_tulip'):
             for layout in ('fstab.ramdisk', 'fstab.retrofit-f2fs'):
                 with self.subTest(product=product, layout=layout):
                     args, paths = self.config(f'TARGET_PRODUCT={product}',
@@ -350,7 +462,7 @@ include device/generic/sdm660/shared/device.mk
 all:
 \t@echo '$(PRODUCT_PACKAGES) $(PRODUCT_COPY_FILES)'
 '''
-        for product in ('tulip', 'tulip_demo', 'control'):
+        for product in ('tulip', 'tulip_demo', 'lineage_tulip', 'control'):
             parts = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
                                    input=src, cwd=ANDROID, text=True, capture_output=True,
                                    check=True).stdout.split()

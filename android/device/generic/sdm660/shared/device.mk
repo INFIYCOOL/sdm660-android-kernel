@@ -28,7 +28,7 @@ DEVICE_PACKAGE_OVERLAYS := $(LOCAL_PATH)/overlay
 PRODUCT_RUNTIMES := runtime_libart_default
 
 PRODUCT_SHIPPING_API_LEVEL := 29
-ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := true
 else
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
@@ -37,8 +37,10 @@ endif
 # Enable Scoped Storage related
 $(call inherit-product, $(SRC_TARGET_DIR)/product/emulated_storage.mk)
 
-# vndk
+# Keep the legacy aggregate for Whyred; LineageOS 24 has no vndk-sp provider.
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_PACKAGES := vndk-sp
+endif
 
 # HACK: Avoid usb crash
 PRODUCT_PRODUCT_PROPERTIES := \
@@ -46,7 +48,7 @@ PRODUCT_PRODUCT_PROPERTIES := \
     ro.adb.nonblocking_ffs=0
 
 # Media DRM
-ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 # The AOSP service installs its own IDrmFactory/clearkey fragment and init RC.
 PRODUCT_PACKAGES += android.hardware.drm-service.clearkey
 else
@@ -56,7 +58,13 @@ PRODUCT_PACKAGES += \
 endif
 
 # Display
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+# The EGL loader selects the three vendor EGL/GLES drivers by suffix.
+PRODUCT_VENDOR_PROPERTIES += ro.hardware.egl=mesa
+PRODUCT_PACKAGES += libEGL_mesa libGLESv1_CM_mesa libGLESv2_mesa libgallium_dri
+else
 PRODUCT_PACKAGES += libGLES_mesa
+endif
 
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.hardware.gralloc=minigbm_msm \
@@ -66,8 +74,8 @@ PRODUCT_PROPERTY_OVERRIDES += \
 #
 # Hardware Composer HAL
 #
-ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
-# Android 16 drm_hwcomposer ships its own AIDL service, RC and VINTF fragment.
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+# drm_hwcomposer ships its own AIDL service, RC and VINTF fragment.
 PRODUCT_PACKAGES += android.hardware.composer.hwc3-service.drm
 else
 PRODUCT_PROPERTY_OVERRIDES += ro.hardware.hwcomposer=drm
@@ -89,11 +97,12 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += Launcher3QuickStep
 
 # Enable WiFi
+# Tulip installs the generated Android 17 template through its Soong module.
 PRODUCT_PACKAGES += \
     hostapd \
     libwpa_client \
     wpa_supplicant \
-    wpa_supplicant.conf \
+    $(if $(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),,wpa_supplicant.conf) \
     wificond
 
 PRODUCT_PACKAGES += \
@@ -102,7 +111,7 @@ PRODUCT_PACKAGES += \
     tqftpserv
 
 # Tulip uses the in-kernel QRTR name service and SDM636 domain table.
-ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_PACKAGES += pd-mapper qrtr-ns qrtr-cfg
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/vendor/init.vendor.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.vendor.rc \
@@ -111,7 +120,7 @@ endif
 
 # The mainline Tulip ath10k interface belongs to the Wi-Fi framework.
 # Do not wait indefinitely for wlan0 or cycle it during association.
-ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/etc/set_wlan_mac.rc:/system/etc/init/set_wlan_mac.rc \
     $(LOCAL_PATH)/bin/set_wlan_mac.sh:/system/bin/set_wlan_mac.sh
@@ -128,8 +137,13 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/etc/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
 
 # Enable BT
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+# AOSP's AIDL service opens Linux HCI and installs its own VINTF fragment.
+PRODUCT_PACKAGES += android.hardware.bluetooth-service.default
+else
 PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.1-service.btlinux
+endif
 
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \
@@ -139,11 +153,17 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     android.hardware.audio.service \
     android.hardware.audio@7.0-impl \
-    android.hardware.audio.effect@7.0-impl \
-    android.hardware.bluetooth.audio@2.0-impl
+    android.hardware.audio.effect@7.0-impl
+
+# The shared audio service loads this AIDL provider; it owns its VINTF fragment.
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+PRODUCT_PACKAGES += android.hardware.bluetooth.audio-impl
+else
+PRODUCT_PACKAGES += android.hardware.bluetooth.audio@2.0-impl
+endif
 
 # Tulip has neither a sound_trigger.primary backend nor a separate audio.a2dp module.
-ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_PACKAGES += android.hardware.soundtrigger@2.2-impl
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/etc/audio_policy_configuration_bluetooth_legacy_hal.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration_bluetooth_legacy_hal.xml \
@@ -166,8 +186,12 @@ PRODUCT_PACKAGES += \
 
 # audio policy configuration
 USE_XML_AUDIO_POLICY_CONF := 1
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+PRODUCT_COPY_FILES += device/generic/sdm660/tulip/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml
+else
+PRODUCT_COPY_FILES += $(LOCAL_PATH)/etc/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml
+endif
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/etc/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
     $(LOCAL_PATH)/etc/public.libraries.txt:$(TARGET_COPY_OUT_VENDOR)/etc/public.libraries.txt \
     frameworks/av/services/audiopolicy/config/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/bluetooth_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration.xml \
@@ -192,12 +216,6 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/etc/permissions/android.software.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.xml
 
-# Memtrack
-# PRODUCT_PACKAGES += \
-#     memtrack.default \
-#     android.hardware.memtrack@1.0-service \
-#     android.hardware.memtrack@1.0-impl
-
 # Keymaster
 PRODUCT_PACKAGES += \
     android.hardware.keymaster@3.0-impl \
@@ -207,23 +225,29 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.gatekeeper@1.0-service.software
 
-# Health
+# Tulip uses AIDL health; Whyred retains its legacy HIDL implementation.
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+PRODUCT_PACKAGES += android.hardware.health-service.tulip
+else
 PRODUCT_PACKAGES += \
     android.hardware.health@2.1-service \
     android.hardware.health@2.1-impl-sdm660
+endif
 
 
 # mkbootimg host tool to build boot.img separately
 PRODUCT_HOST_PACKAGES := \
     mkbootimg
 
-# Lights
+# Whyred loads lights.whyred through the legacy service.
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_PACKAGES += \
     android.hardware.light@2.0-impl \
     android.hardware.light@2.0-service
+endif
 
 # Haptics
-ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_PACKAGES += android.hardware.vibrator-service.tulip
 else
 PRODUCT_PACKAGES += \
@@ -231,7 +255,7 @@ PRODUCT_PACKAGES += \
 endif
 
 # Android's canonical vendor import, with permissions for Tulip's PM660L.
-ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
 PRODUCT_COPY_FILES += device/generic/sdm660/tulip/ueventd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
 else
 PRODUCT_COPY_FILES += $(LOCAL_PATH)/ueventd.common.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc
@@ -256,6 +280,7 @@ PRODUCT_COPY_FILES += \
 # Copy firmware files
 $(call inherit-product-if-exists, $(LOCAL_PATH)/firmware/device.mk)
 
-PRODUCT_SOONG_NAMESPACES += \
-    device/generic/sdm660 \
-    external/mesa3d
+PRODUCT_SOONG_NAMESPACES += device/generic/sdm660
+ifeq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+PRODUCT_SOONG_NAMESPACES += external/mesa3d
+endif

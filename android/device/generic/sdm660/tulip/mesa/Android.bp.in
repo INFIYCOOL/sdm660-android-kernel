@@ -1,0 +1,100 @@
+// Staged together with the verified Linaro Mesa files by prepare.py.
+package {
+    default_applicable_licenses: ["tulip_mesa_license"],
+}
+
+license {
+    name: "tulip_mesa_license",
+    license_kinds: ["SPDX-license-identifier-MIT"],
+    license_text: ["LICENSE"],
+}
+
+cc_defaults {
+    name: "tulip_mesa_defaults",
+    vendor: true,
+    compile_multilib: "both",
+    strip: {
+        none: true,
+    },
+    stl: "none",
+}
+
+cc_prebuilt_library_shared {
+    name: "libgallium_dri",
+    defaults: ["tulip_mesa_defaults"],
+    arch: {
+        arm: {
+            srcs: ["lib/libgallium_dri.so"],
+        },
+        arm64: {
+            srcs: ["lib64/libgallium_dri.so"],
+        },
+    },
+    shared_libs: [
+        "libdrm",
+        "liblog",
+        "libcutils",
+        "libz",
+        "libc++",
+        "libsync",
+    ],
+}
+
+cc_prebuilt_library_shared {
+    name: "libEGL_mesa",
+    defaults: ["tulip_mesa_defaults"],
+    relative_install_path: "egl",
+    arch: {
+        arm: {
+            srcs: ["lib/egl/libEGL_mesa.so"],
+        },
+        arm64: {
+            srcs: ["lib64/egl/libEGL_mesa.so"],
+        },
+    },
+    shared_libs: [
+        "libdrm",
+        "liblog",
+        "libcutils",
+        "libc++",
+        "libnativewindow",
+        "libsync",
+        "libhardware",
+        "libui",
+        "libgallium_dri",
+    ],
+}
+
+cc_prebuilt_library_shared {
+    name: "libGLESv1_CM_mesa",
+    defaults: ["tulip_mesa_defaults"],
+    relative_install_path: "egl",
+    arch: {
+        arm: {
+            srcs: ["lib/egl/libGLESv1_CM_mesa.so"],
+        },
+        arm64: {
+            srcs: ["lib64/egl/libGLESv1_CM_mesa.so"],
+        },
+    },
+    shared_libs: [
+        "libgallium_dri",
+    ],
+}
+
+cc_prebuilt_library_shared {
+    name: "libGLESv2_mesa",
+    defaults: ["tulip_mesa_defaults"],
+    relative_install_path: "egl",
+    arch: {
+        arm: {
+            srcs: ["lib/egl/libGLESv2_mesa.so"],
+        },
+        arm64: {
+            srcs: ["lib64/egl/libGLESv2_mesa.so"],
+        },
+    },
+    shared_libs: [
+        "libgallium_dri",
+    ],
+}

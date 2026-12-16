@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+license {
+    name: "sdm660_legacy_lights_license",
+    license_kinds: [
+        "SPDX-license-identifier-Apache-2.0",
+        "legacy_not_a_contribution",
+    ],
+    license_text: ["NOTICE"],
+}
+
+cc_library_shared {
+    name: "lights.whyred",
+    licenses: ["sdm660_legacy_lights_license"],
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["lights.c"],
+    header_libs: ["libhardware_headers"],
+    shared_libs: [
+        "liblog",
+        "libcutils",
+    ],
+    cflags: ["-DLOG_TAG=\"qdlights\""],
+}
+
+cc_binary {
+    name: "android.hardware.lights-service.tulip",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: [
+        "service.cpp",
+        "lights-tulip.c",
+    ],
+    header_libs: ["libhardware_headers"],
+    shared_libs: [
+        "android.hardware.light-V2-ndk",
+        "libbinder_ndk",
+    ],
+    init_rc: ["lights.tulip.rc"],
+    vintf_fragments: ["lights.tulip.xml"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

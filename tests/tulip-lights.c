@@ -22,6 +22,13 @@ static void await_level(int expected)
     assert(!"LED timeout");
 }
 
+static void panel_max(const char *text)
+{
+    FILE *stream = fopen(TULIP_PANEL "/max_brightness", "w");
+    assert(stream && fputs(text, stream) >= 0);
+    assert(!fclose(stream));
+}
+
 int main(void)
 {
     struct hw_module_t *module = &HAL_MODULE_INFO_SYM;
@@ -52,6 +59,18 @@ int main(void)
     usleep(160000);
     assert(value(TULIP_WHITE "/brightness") == 0);
     assert(value(TULIP_PANEL "/brightness") == 1);
+    const char *bad[] = { "", "0\n", "-1\n", "65536\n", "4294967297\n",
+                          "99999999999999999999999", "511abc\n", "511\n1\n" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        panel_max(bad[i]);
+        assert(panel->set_light(panel, &s) == -EINVAL);
+        assert(value(TULIP_PANEL "/brightness") == 1);
+    }
+    panel_max("65535\n");
+    s.color = 0xffffffff;
+    assert(!panel->set_light(panel, &s));
+    assert(value(TULIP_PANEL "/brightness") == 65535);
+    puts("PASS invalid brightness limits rejected without writes and maximum 65535 accepted");
     assert(!unlink(TULIP_PANEL "/max_brightness"));
     assert(panel->set_light(panel, &s) == -ENOENT);
     assert(!a->close(a));

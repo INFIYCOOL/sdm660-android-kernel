@@ -23,11 +23,10 @@ PRODUCT_COPY_FILES := \
 # pm8941_pwrkey, pm8941_resin and gpio-keys use Android's Generic.kl.
 # The old shared PC keyboard layout contains obsolete WAKE_DROPPED flags.
 
-# Build generic Audio HAL
+# Tulip TinyHAL and the binder service for the PM660L backlight and status LED.
 PRODUCT_PACKAGES := audio.primary.tulip
-
-# Build generic lights HAL
-PRODUCT_PACKAGES += lights.tulip
+PRODUCT_PACKAGES += tulip-wpa-supplicant-conf
+PRODUCT_PACKAGES += android.hardware.lights-service.tulip
 
 PRODUCT_PACKAGES += android.hardware.ir-service.tulip
 PRODUCT_COPY_FILES += \
@@ -52,3 +51,6 @@ endif
 else
 $(call inherit-product-if-exists, device/generic/sdm660/tulip/firmware/device.mk)
 endif
+
+# Exclude base_vendor.mk's obsolete API-29 ConfigStore service.
+PRODUCT_PACKAGES += disable_configstore.tulip

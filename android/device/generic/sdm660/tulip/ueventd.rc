@@ -6,6 +6,8 @@ modalias_handling enabled
 /dev/input/*                    0660 system input
 /dev/lirc0                      0200 system system
 /dev/qseecom                    0660 system drmrpc
+# The Linux HCI HAL reads and writes Bluetooth rfkill events.
+/dev/rfkill                     0660 bluetooth bluetooth
 
 # Android's light service writes only brightness. It does not need
 # permission to select triggers or modify power supply settings.

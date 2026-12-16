@@ -65,14 +65,15 @@ BOARD_HAVE_BLUETOOTH := true
 # TinyHAL
 BOARD_USES_TINYHAL_AUDIO := true
 
-BOARD_SEPOLICY_DIRS += \
-    device/generic/sdm660/shared/sepolicy \
-    system/bt/vendor_libs/linux/sepolicy
+BOARD_SEPOLICY_DIRS += device/generic/sdm660/shared/sepolicy
 
-DEVICE_MANIFEST_FILE := device/generic/sdm660/shared/manifest.xml
-ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
-DEVICE_MANIFEST_FILE += device/generic/sdm660/shared/manifest_legacy.xml
+ifneq ($(filter tulip tulip_demo lineage_tulip,$(TARGET_PRODUCT)),)
+DEVICE_MANIFEST_FILE := device/generic/sdm660/tulip/manifest.xml
+else
+BOARD_SEPOLICY_DIRS += system/bt/vendor_libs/linux/sepolicy
+DEVICE_MANIFEST_FILE := device/generic/sdm660/shared/manifest_legacy.xml
 endif
+DEVICE_MANIFEST_FILE += device/generic/sdm660/shared/manifest.xml
 DEVICE_MATRIX_FILE := device/generic/sdm660/shared/compatibility_matrix.xml
 
 # Enable dex pre-opt to speed up initial boot

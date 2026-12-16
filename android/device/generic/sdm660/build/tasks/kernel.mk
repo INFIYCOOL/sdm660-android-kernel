@@ -6,7 +6,7 @@ PREBUILT_KDIR := device/generic/sdm660/shared/prebuilt-kernel/android-$(TARGET_K
 IMAGE_GZ := $(PREBUILT_KDIR)/Image.gz
 
 ifeq ($(TARGET_DEVICE),tulip)
-TULIP_PANEL ?= $(if $(filter tulip_demo,$(TARGET_PRODUCT)),shenchao,tianma)
+TULIP_PANEL ?= $(if $(filter tulip_demo lineage_tulip,$(TARGET_PRODUCT)),shenchao,tianma)
 ifeq ($(TULIP_PANEL),shenchao)
 DTB_tulip := $(PREBUILT_KDIR)/sdm636-xiaomi-tulip-shenchao.dtb
 else ifeq ($(TULIP_PANEL),tianma)

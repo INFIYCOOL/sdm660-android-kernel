@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// API-29 base_vendor.mk still requests ConfigStore, removed upstream in Android 17.
+// The binary override is resolved after inherited shipping-API package lists.
+cc_binary {
+    name: "disable_configstore.tulip",
+    vendor: true,
+    installable: false,
+    srcs: ["disable-configstore.cpp"],
+    overrides: ["android.hardware.configstore@1.1-service"],
+}

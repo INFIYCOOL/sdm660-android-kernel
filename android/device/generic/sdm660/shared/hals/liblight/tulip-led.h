@@ -26,15 +26,25 @@ static int tulip_level(uint32_t color, int maximum)
 static int tulip_set_level(const char *dir, uint32_t color)
 {
     char path[256], value[32];
-    int maximum;
+    int maximum = 0;
     if (snprintf(path, sizeof(path), "%s/max_brightness", dir) >= (int)sizeof(path))
         return -ENAMETOOLONG;
     FILE *max = fopen(path, "re");
     if (!max)
         return -errno;
-    int parsed = fscanf(max, "%d", &maximum);
+    // Bound each step before multiplying again. Accept only one decimal
+    // sysfs value with an optional final newline.
+    int ch;
+    while ((ch = fgetc(max)) >= '0' && ch <= '9') {
+        maximum = maximum * 10 + (ch - '0');
+        if (maximum > 65535)
+            break;
+    }
+    if (ch == '\n')
+        ch = fgetc(max);
+    int invalid = ferror(max) || ch != EOF || maximum == 0 || maximum > 65535;
     fclose(max);
-    if (parsed != 1 || maximum <= 0 || maximum > 65535)
+    if (invalid)
         return -EINVAL;
     snprintf(path, sizeof(path), "%s/brightness", dir);
     int fd = open(path, O_WRONLY | O_CLOEXEC);

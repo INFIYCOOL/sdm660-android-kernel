@@ -1,0 +1,5 @@
+service vendor.lights-tulip /vendor/bin/hw/android.hardware.lights-service.tulip
+    class hal
+    user system
+    group system
+    interface aidl android.hardware.light.ILights/default

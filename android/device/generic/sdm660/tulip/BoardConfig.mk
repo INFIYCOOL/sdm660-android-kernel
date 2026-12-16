@@ -1,5 +1,12 @@
 include device/generic/sdm660/shared/BoardConfig.mk
 
+# Mainline ath10k uses nl80211, without qcacld private driver commands.
+BOARD_WLAN_DEVICE := wlan0
+BOARD_HOSTAPD_PRIVATE_LIB :=
+BOARD_WPA_SUPPLICANT_PRIVATE_LIB :=
+# Use the AIDL supplicant's own init fragment and Wi-Fi uid/capabilities.
+WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
+
 # Keep Android's enforcing default for every Tulip layout, including userdebug.
 BOARD_KERNEL_CMDLINE := $(filter-out androidboot.selinux=permissive,$(BOARD_KERNEL_CMDLINE))
 BOARD_SEPOLICY_DIRS += device/generic/sdm660/tulip/sepolicy
@@ -41,6 +48,11 @@ endif
 
 # LK uses a single boot ramdisk. Stage entropy, input, PMIC and board drivers before vendor.
 TARGET_KERNEL_USE ?= mainline
+# The device task appends the selected DTB to the verified CI kernel.
+# Avoid Lineage's separate source-build/prebuilt-copy task defining it again.
+ifeq ($(TARGET_PRODUCT),lineage_tulip)
+TARGET_NO_KERNEL_OVERRIDE := true
+endif
 TULIP_KMOD_DIR := device/generic/sdm660/shared/prebuilt-kernel/android-$(TARGET_KERNEL_USE)/modules
 TULIP_MODULES := $(shell cat device/generic/sdm660/tulip/modules.all)
 TULIP_EARLY_MODULES := $(shell cat device/generic/sdm660/tulip/modules.early)
