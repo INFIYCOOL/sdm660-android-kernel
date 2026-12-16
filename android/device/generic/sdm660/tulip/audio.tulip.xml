@@ -88,6 +88,7 @@
             <ctl name="ADC2 MUX" val="ZERO" />
         </path>
     </device>
-    <stream type="pcm" dir="out" card="0" device="0" />
-    <stream type="pcm" dir="in" card="0" device="1" />
+    <!-- Match the SDM660 back-end rate and Q6ASM's 480-frame period step. -->
+    <stream type="pcm" dir="out" card="0" device="0" rate="48000" period_size="480" />
+    <stream type="pcm" dir="in" card="0" device="1" rate="48000" period_size="480" />
 </audiohal>
