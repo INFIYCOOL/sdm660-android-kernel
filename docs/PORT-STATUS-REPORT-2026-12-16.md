@@ -1,6 +1,7 @@
 # SDM660 mainline port — status report and comparison
 
 **Date:** 2026-12-16
+**Revision:** 2 — adds his published field report (Telegram release catalogue) and revises the conclusions it changes
 **Our tree:** `INFIYCOOL/sdm660-android-kernel`, branch `tulip-driver-5b` @ `30396b4`
 **Compared with:** `user-why-red/android_kernel_xiaomi_sdm660_73` @ `139742a3` (fork of `sdm660-mainline/linux`, branch `sdm660-7.3.y`)
 
@@ -23,8 +24,13 @@ branch. Where a statement is an inference rather than a measurement it says so.
 - **ashmem is the one that matters.** It is what made his display produce a frame; we ship
   neither the driver nor the memfd ioctl shim, and our own VINTF matrix still requires the
   ashmem-backed HIDL allocator/mapper.
-- His "boot screen" does not mean his kernel solved the TEE problem: he has no QSEECom
-  either. He avoids that wall by running an older userspace.
+- He **does boot to the home screen** on whyred (Tianma panels only), on a reworked
+  LineageOS 23 / Android 16 userspace: Mesa freedreno + minigbm + DRM HWComposer replace
+  KGSL and the SDM composer, and **AOSP gatekeeper** replaces the vendor Keymaster.
+- He has no QSEECom either and says he will not port it; the price is "do not set a lock
+  screen". That reframes our first blocker: reaching a home screen does not require the TEE,
+  it requires not depending on the vendor Keymaster HAL.
+- His kernel carries **exactly one** out-of-tree port — ashmem — and states Android needs it.
 
 ---
 
@@ -131,6 +137,27 @@ deltas. Its own work is **17 commits, 25 files, +3,024 lines** on top of `7932d6
 upstream commit we pin. It contains no docs, no tests, no CI, no boot-image tooling and no
 Android product tree.
 
+His published field report (Telegram release catalogue, 2026-12-16) is the only evidence of
+runtime behaviour from that project:
+
+| Works | Does not work |
+|---|---|
+| Boots to home screen | camera ("not touching this yet") |
+| Display 1080×2160 @ 60 Hz, GPU rendering via Mesa freedreno / OpenGL ES | Wi-Fi, RIL, network, data, GPS, Bluetooth — "entire modem is dead" |
+| Touchscreen, fully | vibration (broken) |
+| Brightness and backlight, fully | sensors |
+| Battery reading and charging, fully | hardware encode/decode |
+| USB and ADB | fingerprint (deliberately disabled) |
+| Notification LED, partially (lights, does not blink) | Vulkan |
+| LineageOS charging-control service runs (function untested) | lock screen (would need the dead TEE) |
+
+Constraints he states: `fastboot boot boot.img` only (a reboot restores the stock kernel);
+Android 15–17, tested on 16 (LineageOS 23); **Tianma panels only, others get a black screen**.
+Kernel policy: "keep it mainline — no CAF or vendor kernel code is ported; **only ashmem is
+ported from ACK as out of tree (Android needs it)**". Userspace: the ROM is 4.19-based and
+reworked so Mesa, minigbm, DRM HWComposer and AOSP gatekeeper replace KGSL, the Adreno GLES
+blobs and the SDM composer.
+
 > Correction to an earlier draft: the three ath10k firmware-feature commits are **upstream**
 > ancestors of `7932d6f`, present in both trees. They are not his work.
 
@@ -182,6 +209,12 @@ Our position, from `PORTING.md`:
 > ashmem | ALTERNATIVE: memfd | AOSP libcutils uses memfd_create with seals when /dev/ashmem
 > is absent; CONFIG_MEMFD_CREATE=y here. **Needs verifying on a booted system.**
 
+He reached the opposite conclusion on the same question and shipped the driver: his kernel
+policy is "only ashmem is ported from ACK as out of tree (Android needs it)", and his
+commit message names the symptom — SurfaceFlinger's fast message queue to the composer dies
+without it, so no frame is presented. Two independent trees, same SoC family, opposite
+answers; only a boot settles it.
+
 So the decision was deliberate — and explicitly unverified. Three facts sharpen the risk:
 
 1. `init.sdm660.rc` sets `sys.use_memfd true` on `post-fs-data`, i.e. after early userspace.
@@ -197,24 +230,28 @@ frame is presented — exactly the symptom our matrix reports as "display: parti
 output not confirmed". The QEMU SurfaceFlinger aborts were attributed to ranchu EGL and are
 not evidence either way.
 
-### 3.6 Why he reaches a boot screen and we do not
+### 3.6 Why he reaches a home screen and we do not
 
-Facts: his repo contains no logs and no evidence of `sys.boot_completed`; a boot animation
-can appear and then hang. Ours documents stopping at a named gate that sits later in Android
-init than the animation.
+This is no longer an open question: he boots to the launcher. Three things carry that, and
+only one of them is kernel-side.
 
-Three checkable differences:
+1. **He reworked the userspace, not just the kernel.** Mesa freedreno, minigbm and DRM
+   HWComposer replace KGSL, the Adreno GLES blobs and the SDM composer. The ROM is 4.19-based
+   and adapted, so it expects mainline interfaces everywhere.
+2. **He replaced the TEE consumer.** AOSP gatekeeper instead of the vendor Keymaster, with the
+   explicit warning not to set a lock screen because "qseecom trustzone is dead, I'll not port
+   it". That is the same wall we are stopped at — he walked around it rather than through it.
+3. **ashmem**, the single out-of-tree port, which is what lets SurfaceFlinger hand frames to
+   the composer.
 
-1. **He borrows the userspace.** His public history is San-Kernel builds for whyred/tulip on
-   4.4 and 4.19 with AnyKernel3 — dropping a kernel under a working custom ROM. He brings up
-   no Android product; his 7.3 tree contains none.
-2. **He added exactly what a legacy vendor userspace needs**: ashmem (shared memory) and
-   memshare (QMI shared memory), and nothing else.
-3. **whyred's display and touch already exist upstream**; he needed only LK ids so the
-   bootloader accepts the DTB. tulip's Shenchao panel needed our patch 0007.
+Kernel-side he is *smaller* than us: no IPA, no QSEECom, no quota2, no uid_sys_stats, no
+QRTR/RMTFS work, no ERM haptics, no Shenchao panel, no sensor staging. He is further along in
+demonstrated behaviour because the userspace was rebuilt around mainline drivers.
 
-And the corollary: **he has no QSEECom either**, so he did not solve the wall we are at. He
-runs an older userspace whose boot path does not stop where Android 17's does.
+Consequence for us: our phone log shows the **vendor** Keymaster and Gatekeeper aborting 43
+times each before `vdc keymaster earlyBootEnded`. That is a userspace HAL-selection problem
+at least as much as a kernel problem. A first boot with AOSP gatekeeper and no lock screen is
+a legitimate milestone that does not require QSEECom.
 
 ### 3.7 Side by side
 
@@ -226,9 +263,28 @@ runs an older userspace whose boot path does not stop where Android 17's does.
 | Devices | tulip + whyred | whyred |
 | Modules enabled | 388 | 427 (DRM_MSM=m, panel=m, touch=m) |
 | Android userspace | built from source (A17), unbuilt | borrowed from a working ROM |
-| Hardware evidence in tree | serial logs, handoff dirs, matrix | none |
-| Visible display | not confirmed | reported (ashmem-dependent) |
-| TEE / Keymaster | blocked, driver gated off | not addressed |
+| Hardware evidence in tree | serial logs, handoff dirs, matrix | field report only, no logs |
+| Home screen on the phone | no | **yes** (whyred, Tianma, LineageOS 23) |
+| Display | DSI bound, output unconfirmed | 1080×2160 @ 60 Hz, Mesa freedreno |
+| Touch / backlight / battery / USB | touch registered, rest unverified | all four working |
+| Vibration | patches 0017 + 0022, unverified | broken |
+| Sensors | 5 IIO drivers staged, unverified | none |
+| Modem, Wi-Fi, BT, GPS | IPA + QRTR/RMTFS staged, unverified | all dead |
+| Panels | Tianma **and** Shenchao (patch 0007) | Tianma only |
+| TEE / Keymaster | blocked; vendor HAL aborts | avoided via AOSP gatekeeper, no lock screen |
+| Install method | flash or `fastboot boot` | `fastboot boot` only, reversible |
+
+### 3.8 What his field report changes for us
+
+| His result | Implication |
+|---|---|
+| Boots to home screen without QSEECom | Our #1 blocker is not "port QSEECom before anything boots". A first boot with AOSP gatekeeper and no lock screen is reachable and would validate display, touch, backlight, battery and USB in one step |
+| Display works via Mesa freedreno + minigbm + DRM HWComposer | The proven graphics stack on this SoC is the mainline DRM one, not vendor blobs. Our product should align with it rather than expect the SDM composer |
+| ashmem is his only out-of-tree port, "Android needs it" | Independent confirmation that the memfd substitution is incomplete without the ioctl shim |
+| Tianma only, others black | Our Shenchao patch 0007 covers the handset we actually have; this is a real advantage to verify |
+| Vibration broken, no sensors, no codec, no camera | Our ERM haptics patches, five staged IIO drivers and venus staging are differentiators — but all still unverified |
+| `fastboot boot` only, reversible | Same approach we use for test images; no reason to flash during bring-up |
+| "Remove fake bpf version override", "fix some selinux labels" | Our tree does not fake the BPF version (`BPF_JIT_ALWAYS_ON=y`, no override); labels live in `android/.../sepolicy` |
 
 ---
 
@@ -236,18 +292,22 @@ runs an older userspace whose boot path does not stop where Android 17's does.
 
 Ordered by expected effect per unit of work:
 
-1. **Settle ashmem by measurement, not argument.** Either confirm `sys.use_memfd` reaches
+1. **Target a home screen without the TEE.** Follow the proven path: AOSP gatekeeper, no lock
+   screen, Mesa freedreno + minigbm + DRM HWComposer. That converts our two strongest blockers
+   (Keymaster aborts, unconfirmed display) into a reachable milestone and stops QSEECom from
+   gating everything.
+2. **Settle ashmem by measurement, not argument.** Either confirm `sys.use_memfd` reaches
    every consumer in our userspace, or carry the memfd ashmem ioctl shim (small, upstream,
-   `CONFIG_MEMFD_ASHMEM_SHIM`). The matrix entry requiring the ashmem mapper instance makes
-   this a correctness question, not a preference.
-2. **Boot once with hwprobe** (the v17 patch) to replace twelve "untested" rows with data in a
+   `CONFIG_MEMFD_ASHMEM_SHIM`). Our matrix requires the ashmem mapper instance, and the only
+   other tree that reached a home screen needed the driver.
+3. **Boot once with hwprobe** (the v17 patch) to replace twelve "untested" rows with data in a
    single boot: touch, charger, fuel gauge, haptics, LEDs, IR, RNG.
-3. **Decide the module delivery path** (built-in vs vendor-side modprobe) before more drivers
+4. **Decide the module delivery path** (built-in vs vendor-side modprobe) before more drivers
    are written; it gates touch, Wi-Fi, audio and sensors simultaneously.
-4. **Take the three one-liners from his tree** where they apply: 4.4 V charge cap, IR DT node,
+5. **Take the three one-liners from his tree** where they apply: 4.4 V charge cap, IR DT node,
    memshare if the modem firmware asks for it.
-5. **Keep QSEECom as the named blocker.** Nothing else on the list unlocks encrypted userdata
-   and Zygote on the phone.
+6. **Keep QSEECom as a separate, later goal.** It is what unlocks encrypted userdata and a lock
+   screen, but it is no longer the gate in front of a first boot.
 
 ---
 
@@ -277,6 +337,9 @@ git diff --stat 7932d6f4 HEAD        # 25 files, +3024
 ```
 
 ## Appendix C — Errata
+
+- Earlier drafts questioned whether his boot screen meant a completed boot. His catalogue
+  states "boots to home screen" on LineageOS 23 (Android 16). That skepticism was wrong.
 
 - Earlier drafts credited the three `ath10k` firmware-feature commits to the comparison tree's
   author. They are upstream ancestors of `7932d6f` and exist in both trees.
