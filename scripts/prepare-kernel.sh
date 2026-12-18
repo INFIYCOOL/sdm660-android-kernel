@@ -40,6 +40,18 @@ for delta in patch-7.3.6-7 patch-7.3.7-8; do
 done
 patches+=("$root/patches/stable/msft-after.patch")
 patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
+# Stage the reviewed Tulip sources through the same reversible index as
+# the numbered patches. Refuse to overwrite a different existing file.
+for src in "$root"/compat/tulip/{tulip-qseecom.c,qseecom-abi.h,qseecom-buffer.h,qseecom-modfd.h}; do
+    name="drivers/misc/${src##*/}"
+    patch="$work/${src##*/}.patch"
+    {
+        printf 'diff --git a/%s b/%s\nnew file mode 100644\n' "$name" "$name"
+        printf '%s\n' '--- /dev/null' "+++ b/$name" "@@ -0,0 +1,$(wc -l < "$src") @@"
+        sed 's/^/+/' "$src"
+    } > "$patch"
+    patches+=("$patch")
+done
 export GIT_INDEX_FILE="$work/index"
 git -C "$kdir" read-tree --empty
 git -C "$kdir" apply --numstat -z "${patches[@]}" > "$work/numstat"
