@@ -72,3 +72,31 @@ head -c 1048576 super.raw | gzip -n -9 > lp-metadata.gz
 ```
 
 The standalone Android image includes the product firmware search path `/vendor/firmware/` for direct kernel requests after vendor mounts. The packed GPU firmware is also available to the kernel before the mount. [Measured boot milestones](../handoff/tulip-2026-12-11/kernel-progress.md)
+
+## SDK second-stage control: current limits (2026-12-18, CI run 50379348390)
+
+Re-run of the SDK control on mainline-android-port @ 16169e7 passed all first-stage
+mounts and reached second-stage init with enforcing SELinux, then failed the
+`--require enforcing` gate. The failure is inherent to the SDK emulator image,
+not a kernel bug:
+
+- **dlkm ABI mismatch (expected).** Every vendor module (`virtio_input.ko`,
+  `failover.ko`, `nd_virtio.ko`, `virtio_snd.ko`, `virtual_cpufreq.ko`) fails
+  insmod with `module *.ko: .gnu.linkonce.this_module section size must match
+  the kernel's built struct module size`. `dlkm_loader` then aborts
+  (`Check failed: m.LoadListedModules(false)`). The SDK `system_dlkm/vendor`
+  modules are built for the stock emulator (GKI) kernel, so they cannot load
+  against the mainline `.config`; the module tree under `system_dlkm` is
+  expected to come from the matched build (SDK control uses `logical super`
+  with the SDK's own `system_dlkm`, which is foreign).
+- **Property-service AVC denials (expected for this control).** The SDK
+  guest policy denies `init` property sets in enforcing mode (`ro.gsid.image_running`,
+  `init.svc.*`, `init.svc_debug_pid.*`, `vendor_default_prop`,
+  `init_service_status_private_prop`). `wait_for_coldboot_done` never
+  acknowledged, so servicemanager/zygote never start and the gate yields
+  `COLDBOOT_ACKNOWLEDGED=0`.
+
+The framework (`--require framework`) and "no AVC denials" gates cannot pass
+with the stock emulator system/vendor image on this kernel; those gates are
+valid only against a product-built vendor with matched kernel modules and
+product policy. This is documented as a control limitation, not a product claim.
