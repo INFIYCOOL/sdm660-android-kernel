@@ -37,3 +37,17 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 ## Development branches recorded at the original migration
 `setotau/sdm660-7.3-ipa2` and `setotau/qcom-sdm660-7.2.y-ipa2-wip2` (IPA, the modem data path), `qcom-sdm660-7.2.y-ath10k-patches` (Wi-Fi),
 `setotau/qcom-sdm660-7.1.y-clover-tas2557-speakers` (TAS2557 amplifier, which tulip also uses), fastrpc work-in-progress branches, `qcom-sdm660-7.2.15` (a 7.2 point release).
+
+## Linux 7.3.9 available (not yet integrated)
+
+2026-12-18: kernel.org published Linux 7.3.9 (2026-12-14). The delta `patch-7.3.9.xz` (7.3.8 -> 7.3.9, 2.2 MB, SHA-256 `de88e42186c6c93eef0a79ee6893fd3516c1094664be347a7cc04c323c66914c`) is saved in `patches/stable/` and recorded in its `SHA256SUMS`; `sha256sum -c` passes. It is NOT wired into `scripts/prepare-kernel.sh` yet on purpose:
+
+- It bumps `SUBLEVEL`, so `make -s kernelrelease` becomes `7.3.9-sdm660+`. The gates `scripts/analyze-tulip.sh:13` and `.github/workflows/bughunt-qemu.yml:150` assert `7.3.8-sdm660+` and would fail until updated together.
+- It touches `drivers/bluetooth/btqca.c`, the file the `patches/stable/msft-before.patch` / `msft-after.patch` rebase around. That rebase must be re-verified (or redone) against 7.3.9 before the series applies.
+- It carries a real SDM660 fix: `drivers/clk/qcom/mmcc-sdm660.c` corrects `csiphy_ahb2crif_clk.hwcg_reg` from `0x8a004` to `0x2308`, the camera-CSI clock gate. Relevant here, but it needs a build-host check.
+
+To integrate on a build host: add `patch-7.3.9` to the delta loop, update the two `7.3.8-sdm660+` gates to `7.3.9-sdm660+`, redo the msft rebase against 7.3.9, run `scripts/check-series.sh`, refresh `dtbs/`, re-run `scripts/select-modules.py`, and let CI build both GCC and Neutron. Nothing here was built.
+
+## ashmem port added (2026-12-18)
+
+Patches `0018-staging-android-add-ashmem-driver.patch` and `0019-mm-memfd-ashmem-ioctl-shim.patch` port the ashmem driver plus the memfd ioctl shim from user-why-red's android_kernel_xiaomi_sdm660_73 (commits 61106e1a, a2531fc1, 60b527ec; original author Santhosh, attributed in each file header). Both apply to and reverse from the pinned base `7932d6f4` cleanly in series order (verified with git apply / git apply --reverse in a scratch checkout of the exact pin). `configs/sdm660_android_defconfig` gains `CONFIG_ASHMEM=y` and `CONFIG_MEMFD_ASHMEM_SHIM=y` (STAGING already =y; SHMEM and MEMFD_CREATE dependencies exist at the pin). This follows the port-status report's #2 recommendation. Not built: a full kernel compile still needs the CI/build-host path; the pair is CI-gated and the kernelrelease remains 7.3.8-sdm660+.
