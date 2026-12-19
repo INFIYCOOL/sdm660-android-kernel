@@ -59,14 +59,14 @@ each produced the expected synthetic kernel-plus-DTB bytes without competing
 recipes. Unknown panels and missing DTBs failed without creating a kernel.
 The override remained unset for `tulip` and `tulip_demo`.
 
-Use an existing adequately provisioned LineageOS source/build host. No Android
-17 clone or sync was performed for this migration. In that existing tree, place
-the device files at `device/generic/sdm660`, prepare the
-[pinned Mesa package](../android/device/generic/sdm660/tulip/mesa/README.md), and
-stage the complete matching [v18 kernel artifact](RELEASE-NOTES-v18-testing.md).
-Apply [the init tracefs patch](../android/patches/0001-init-write-existing-tracefs-controls.patch)
-from `system/core` before building, using the pinned source base named in the patch.
-The reference Lineage vendor configuration selects release `cp2a`:
+The reference Lineage vendor configuration selects release `cp2a` and is now
+wired into the tree: `lineage_tulip` is registered in `AndroidProducts.mk` and
+`scripts/setup-lineage24-host.sh` performs the whole checkout, overlay, build
+and VINTF check in one run on an adequately provisioned host (see its header
+for the 400 GB / 32 GB requirements). Run it with the v18 kernel artifact,
+or follow the manual sequence below. The init tracefs patch documented earlier
+is not part of this repository; apply your local `system/core` patch with the
+`TRACEFS_PATCH` env var to the script or before the manual build.
 
 ```sh
 source build/envsetup.sh
@@ -160,10 +160,10 @@ override and required-module expansion functions were exercised with negative
 controls. Tulip also drops the unbacked `vndk-sp` aggregate; Whyred retains its
 legacy selections. No missing-module or ELF checks are disabled.
 
-The init tracefs patch in `android/patches/` is rebased to the pinned Lineage
-`system/core` snapshot. Strict apply/reverse and host syscall checks passed.
-It preserves missing-control errors and ordinary file creation; it is not yet
-built into a guest. The pinned fscrypt parser accepts the preserved policies.
+An init tracefs patch exercised during the migration (rebase and host syscall
+checks passed, not built into a guest) is not stored in this repository; it
+must be supplied locally. It preserves missing-control errors and ordinary
+file creation. The pinned fscrypt parser accepts the preserved policies.
 User-0 preparation proves DE setup only, and does not prove CE unlock. Required
 metadata encryption remains conditional on the installed vendor policy and
 requires production `dm-default-key` support; no policy downgrade is selected.
