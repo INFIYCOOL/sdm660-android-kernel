@@ -178,9 +178,17 @@ PRODUCT_COPY_FILES += \
 #     android.hardware.memtrack@1.0-impl
 
 # Keymaster
+# TEE-backed Keymaster (needs QSEECom/secure world). Default on; set
+# SDM660_SOFTWARE_KEYMASTER=true to boot without the secure world, matching the
+# known-booting whyred configuration (no lock screen / encrypted credentials).
+ifeq ($(SDM660_SOFTWARE_KEYMASTER),true)
+PRODUCT_PACKAGES += \
+    android.hardware.keymaster@4.0-service.software
+else
 PRODUCT_PACKAGES += \
     android.hardware.keymaster@3.0-impl \
     android.hardware.keymaster@3.0-service
+endif
 
 # Gatekeeper
 PRODUCT_PACKAGES += \
