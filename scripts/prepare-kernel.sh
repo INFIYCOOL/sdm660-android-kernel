@@ -80,7 +80,7 @@ for ((i=${#missing[@]}-1; i>=0; i--)); do
     git -C "$kdir" apply --cached "${missing[i]}"
 done
 git -C "$kdir" show :Makefile > "$work/Makefile"
-grep -Fxq 'SUBLEVEL = 8' "$work/Makefile"
+grep -Fxq 'SUBLEVEL = 9' "$work/Makefile"
 git -C "$kdir" diff --cached --no-renames --binary "$before" > "$work/changes"
 if [[ -s "$work/changes" ]]; then
     git -C "$kdir" apply "$work/changes"
