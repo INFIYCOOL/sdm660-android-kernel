@@ -34,7 +34,7 @@ trap 'rm -rf -- "$work"' EXIT
 # SDM660 has a short-event check in msft_vendor_evt. Rebase it around
 # stable's new hdev lock inside the private index so early exits unlock.
 patches=("$root/patches/stable/msft-before.patch")
-for delta in patch-7.3.6-7 patch-7.3.7-8; do
+for delta in patch-7.3.6-7 patch-7.3.7-8 patch-7.3.9; do
     xz -dc "$root/patches/stable/$delta.xz" > "$work/$delta"
     patches+=("$work/$delta")
 done

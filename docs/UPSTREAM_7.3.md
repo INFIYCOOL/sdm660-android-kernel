@@ -40,13 +40,11 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 
 ## Linux 7.3.9 available (not yet integrated)
 
-2026-12-18: kernel.org published Linux 7.3.9 (2026-12-14). The delta `patch-7.3.9.xz` (7.3.8 -> 7.3.9, 2.2 MB, SHA-256 `de88e42186c6c93eef0a79ee6893fd3516c1094664be347a7cc04c323c66914c`) is saved in `patches/stable/` and recorded in its `SHA256SUMS`; `sha256sum -c` passes. It is NOT wired into `scripts/prepare-kernel.sh` yet on purpose:
+2026-12-19: Linux 7.3.9 (published 2026-12-14) is now integrated. The delta `patch-7.3.9.xz` (7.3.8 -> 7.3.9, SHA-256 `de88e42186c6c93eef0a79ee6893fd3516c1094664be347a7cc04c323c66914c`) is in `patches/stable/` and recorded in `SHA256SUMS` (`sha256sum -c` passes). `scripts/prepare-kernel.sh` now applies 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9, and the `7.3.8-sdm660+` gates in `scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` were updated to `7.3.9-sdm660+`.
 
-- It bumps `SUBLEVEL`, so `make -s kernelrelease` becomes `7.3.9-sdm660+`. The gates `scripts/analyze-tulip.sh:13` and `.github/workflows/bughunt-qemu.yml:150` assert `7.3.8-sdm660+` and would fail until updated together.
-- It touches `drivers/bluetooth/btqca.c`, the file the `patches/stable/msft-before.patch` / `msft-after.patch` rebase around. That rebase must be re-verified (or redone) against 7.3.9 before the series applies.
-- It carries a real SDM660 fix: `drivers/clk/qcom/mmcc-sdm660.c` corrects `csiphy_ahb2crif_clk.hwcg_reg` from `0x8a004` to `0x2308`, the camera-CSI clock gate. Relevant here, but it needs a build-host check.
-
-To integrate on a build host: add `patch-7.3.9` to the delta loop, update the two `7.3.8-sdm660+` gates to `7.3.9-sdm660+`, redo the msft rebase against 7.3.9, run `scripts/check-series.sh`, refresh `dtbs/`, re-run `scripts/select-modules.py`, and let CI build both GCC and Neutron. Nothing here was built.
+- msft rebase re-verified, not redone: the full chain `msft-before → 7.3.6-7 → 7.3.7-8 → 7.3.9 → msft-after` applies cleanly in a private index on the pinned base. 7.3.9 does rework `msft_vendor_evt` (moves `hci_dev_lock` to the top, `return` becomes `goto unlock`), but `msft-after` still lands on matching context; no content conflict.
+- 7.3.9 also carries the SDM660 camera-CSI fix in `drivers/clk/qcom/mmcc-sdm660.c` (`csiphy_ahb2crif_clk.hwcg_reg` 0x8a004 → 0x2308, matching `mdss_ahb_clk`). Useful for the camera bring-up.
+- Still pending on a build host: `scripts/check-series.sh`, refresh `dtbs/`, re-run `scripts/select-modules.py`, and a CI build (GCC and Neutron). No kernel build was run here.
 
 ## ashmem port added (2026-12-18)
 

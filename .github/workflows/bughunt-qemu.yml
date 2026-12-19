@@ -147,7 +147,7 @@ jobs:
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
           done
           make -j"$(nproc)" Image.gz qcom/sdm636-xiaomi-tulip-shenchao.dtb
-          test "$(make -s kernelrelease)" = '7.3.8-sdm660+'
+          test "$(make -s kernelrelease)" = '7.3.9-sdm660+'
           mkdir -p ../out-qemu/current
           cp arch/arm64/boot/{Image.gz,dts/qcom/sdm636-xiaomi-tulip-shenchao.dtb} ../out-qemu/current/
           cd ..
