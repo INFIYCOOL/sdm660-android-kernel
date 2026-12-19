@@ -44,7 +44,7 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 
 - msft rebase re-verified, not redone: the full chain `msft-before → 7.3.6-7 → 7.3.7-8 → 7.3.9 → msft-after` applies cleanly in a private index on the pinned base. 7.3.9 does rework `msft_vendor_evt` (moves `hci_dev_lock` to the top, `return` becomes `goto unlock`), but `msft-after` still lands on matching context; no content conflict.
 - 7.3.9 also carries the SDM660 camera-CSI fix in `drivers/clk/qcom/mmcc-sdm660.c` (`csiphy_ahb2crif_clk.hwcg_reg` 0x8a004 → 0x2308, matching `mdss_ahb_clk`). Useful for the camera bring-up.
-- Still pending on a build host: `scripts/check-series.sh`, refresh `dtbs/`, re-run `scripts/select-modules.py`, and a CI build (GCC and Neutron). No kernel build was run here.
+- CI build-kernel run `50450099664` on `3ea1c1f` passed with GCC (prepare, build kernel/DTBs/modules, boot image pack and early transport check). The four produced DTBs byte-match the committed `dtbs/`, so no refresh was needed. `scripts/select-modules.py` re-run against the 7.3.9 build output is still pending.
 
 ## ashmem port added (2026-12-18)
 
