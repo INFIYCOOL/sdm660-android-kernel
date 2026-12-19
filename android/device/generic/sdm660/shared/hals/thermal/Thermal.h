@@ -33,12 +33,21 @@ class Thermal : public BnThermal {
         std::string tempPath;
     };
 
+    struct Cooling {
+        CoolingType type;
+        std::string name;
+        std::string curStatePath;
+        std::string maxStatePath;
+    };
+
     void scanZones();
+    void scanCooling();
     bool readCelsius(const std::string& path, float* out) const;
     ThrottlingSeverity severityFor(TemperatureType type, float celsius) const;
 
     std::mutex mutex_;
     std::vector<Sensor> sensors_;
+    std::vector<Cooling> cooling_;
 };
 
 }  // namespace aidl::android::hardware::thermal::implementation

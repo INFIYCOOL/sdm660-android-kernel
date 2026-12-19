@@ -13,6 +13,7 @@ namespace aidl::android::hardware::thermal::implementation {
 namespace {
 
 constexpr char kThermalClass[] = "/sys/class/thermal";
+constexpr char kCoolingClass[] = "/sys/class/thermal";
 
 // Linux thermal-zone names from the sdm636/qcom DT and their Android types.
 struct NameMap {
@@ -46,6 +47,7 @@ constexpr int kShutdownMilideg = 125000;
 
 Thermal::Thermal() {
     scanZones();
+    scanCooling();
 }
 
 void Thermal::scanZones() {
@@ -87,6 +89,41 @@ void Thermal::scanZones() {
         sensors_.push_back({type, name, base + "/temp"});
     }
     LOG(INFO) << "Thermal: found " << sensors_.size() << " zones";
+}
+
+void Thermal::scanCooling() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cooling_.clear();
+
+    DIR* dir = opendir(kCoolingClass);
+    if (dir == nullptr) return;
+
+    std::vector<std::string> entries;
+    while (dirent* ent = readdir(dir)) {
+        if (ent->d_name[0] != '.') entries.emplace_back(ent->d_name);
+    }
+    closedir(dir);
+    std::sort(entries.begin(), entries.end());
+
+    for (const auto& entry : entries) {
+        if (!android::base::StartsWith(entry, "cooling_device")) continue;
+        std::string base = std::string(kCoolingClass) + "/" + entry;
+
+        std::string name;
+        if (!android::base::ReadFileToString(base + "/type", &name)) continue;
+        name = android::base::Trim(name);
+
+        CoolingType type = CoolingType::CPU;
+        if (android::base::StartsWith(name, "gpu") ||
+            android::base::StartsWith(name, "kgsl")) {
+            type = CoolingType::GPU;
+        } else if (!android::base::StartsWith(name, "cpu")) {
+            type = CoolingType::UNKNOWN;
+        }
+
+        cooling_.push_back({type, name, base + "/cur_state", base + "/max_state"});
+    }
+    LOG(INFO) << "Thermal: found " << cooling_.size() << " cooling devices";
 }
 
 bool Thermal::readCelsius(const std::string& path, float* out) const {
@@ -135,15 +172,38 @@ ndk::ScopedAStatus Thermal::getTemperature(const TemperatureType& in_type,
 }
 
 ndk::ScopedAStatus Thermal::getCoolingDevices(std::vector<CoolingDevice>* out) {
-    // Cooling state is driven by the kernel thermal governor; no userspace
-    // cooling device is claimed until one is implemented and validated.
+    std::lock_guard<std::mutex> lock(mutex_);
     out->clear();
+    for (const auto& device : cooling_) {
+        std::string value;
+        long state = 0, maxState = 0;
+        if (android::base::ReadFileToString(device.curStatePath, &value)) {
+            android::base::ParseInt(android::base::Trim(value), &state);
+        }
+        if (android::base::ReadFileToString(device.maxStatePath, &value)) {
+            android::base::ParseInt(android::base::Trim(value), &maxState);
+        }
+        out->push_back({device.type, device.name, state, maxState});
+    }
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Thermal::getCoolingDevice(const CoolingType& in_type,
                                             std::vector<CoolingDevice>* out) {
+    std::lock_guard<std::mutex> lock(mutex_);
     out->clear();
+    for (const auto& device : cooling_) {
+        if (device.type != in_type) continue;
+        std::string value;
+        long state = 0, maxState = 0;
+        if (android::base::ReadFileToString(device.curStatePath, &value)) {
+            android::base::ParseInt(android::base::Trim(value), &state);
+        }
+        if (android::base::ReadFileToString(device.maxStatePath, &value)) {
+            android::base::ParseInt(android::base::Trim(value), &maxState);
+        }
+        out->push_back({device.type, device.name, state, maxState});
+    }
     return ndk::ScopedAStatus::ok();
 }
 
