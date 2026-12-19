@@ -1,12 +1,12 @@
 From: Claude Fable 5.2 <noreply@anthropic.com>
-Subject: [PATCH] hwrng: qcom: register the PRNG-EE hardware RNG
+Subject: [PATCH] hwrng: qcom: register the PRNG-EE hardware RNG on SDM660
 
-The qcom,prng-ee block on SDM660 (rng@793000) is a working ring oscillator
-fed by GCC_PRNG_AHB_CLK, and stock firmware relies on it for early entropy.
-The mainline match data marks it hwrng_support = false, so probe just logs
-"TRNG support not detected" and prng_seeder gets ENODEV for qcom,prng-ee.
-Enable registration for it, keeping the existing no-op bind for boards that
-depend on the driver only to keep GCC state.
+The qcom,prng-ee block on SDM660 (rng@793000) is clocked by GCC_PRNG_AHB_CLK
+and stock firmware uses it for early entropy, but the match data marks it
+hwrng_support = false so probe only logs "TRNG support not detected" and
+prng_seeder gets ENODEV. Enable registration and keep it fail-safe: a read
+that never sees data-ready returns -ETIMEDOUT from the existing poll instead
+of spinning, so a non-functional block only degrades to a failing hwrng.
 
 Signed-off-by: Claude Fable 5.2 <noreply@anthropic.com>
 
