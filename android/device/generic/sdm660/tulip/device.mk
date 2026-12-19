@@ -31,6 +31,12 @@ ifeq ($(TULIP_EXPERIMENTAL_THERMAL),true)
 PRODUCT_PACKAGES += android.hardware.thermal-service.sdm660
 endif
 
+# Experimental AIDL power HAL (android.hardware.power V4). Default off: it
+# advertises only no-op power modes until a userspace action is implemented.
+ifeq ($(TULIP_EXPERIMENTAL_POWER),true)
+PRODUCT_PACKAGES += android.hardware.power-service.sdm660
+endif
+
 # cfg80211 validates this database against the kernel's regulatory keys.
 PRODUCT_COPY_FILES += \
     device/generic/sdm660/tulip/wireless-regdb/regulatory.db:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db \
