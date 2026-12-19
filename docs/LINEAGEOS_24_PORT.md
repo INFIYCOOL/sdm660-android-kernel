@@ -4,10 +4,13 @@ The target is `lineage_tulip`, based on the official `lineage-24.0` manifest.
 This is an unofficial bring-up product. A completed Android 17 boot, encrypted
 credential unlock, rendering, audio and radios on Tulip have not been verified.
 The product now selects FCM 7, AIDL health v5 and Bluetooth Audio AIDL v6.
-A physical thermal telemetry/critical-trip provider is available behind an
-experimental opt-in; graded mitigation and skin policy remain incomplete. The
-physical power provider remains missing. The build commands below describe the
-integration target.
+A physical thermal telemetry/critical-trip provider with cooling-device
+reporting is available behind an experimental opt-in; graded mitigation and
+skin policy remain incomplete. An experimental `IPower` skeleton exposes only
+NORMAL, LOW_POWER and SUSTAINED_PERFORMANCE mode switches (no boost or hint
+sessions) behind `TULIP_EXPERIMENTAL_POWER=true`; it selects no real power
+policy. Both default products leave these HALs disabled. The build commands
+below describe the integration target.
 
 ## Source baseline
 
@@ -180,7 +183,7 @@ credential unlock still need validation with the matching complete image.
 | Area | Concrete missing work |
 | --- | --- |
 | Cellular | Supply an actual modem transport and Android Radio/RIL provider. Remoteproc, QRTR, IPA/rmnet and telephony apps do not implement Android radio requests. |
-| Power and thermal | Physical `IPower/default` remains absent. The [thermal V3 implementation](../android/device/generic/sdm660/tulip/thermal/README.md) reads the eleven DT zones and GPU cooling state behind `TULIP_EXPERIMENTAL_THERMAL=true`; default selection stays disabled pending calibrated severity/skin policy and target validation. Separate VTS presence requirements at FCM 7 remain unmet by the default product. |
+| Power and thermal | The experimental [power HAL](../android/device/generic/sdm660/shared/hals/power/README.md) (`TULIP_EXPERIMENTAL_POWER=true`) implements only mode switching; real boost, hint sessions and power policy remain absent. The [thermal V3 implementation](../android/device/generic/sdm660/shared/hals/thermal/README.md) reads the eleven DT zones plus cooling devices from sysfs behind `TULIP_EXPERIMENTAL_THERMAL=true`; default selection stays disabled pending calibrated severity/skin policy and target validation. Separate VTS presence requirements at FCM 7 remain unmet by the default product. |
 | Sensors | An Android SMGR/IIO backend, sensor discovery, axis/timestamp/calibration metadata, wakeup/FMQ integration and real sample validation. Kernel modules alone do not provide a sensor HAL. |
 | Camera | Both supplied DTBs disable CAMSS and CCI. Enable and validate actual sensor/pipeline graphs and provide a physical camera HAL. |
 | GNSS | Establish the modem/GNSS data transport and a physical Android provider. The default upstream service supplies mock positions. |
