@@ -1,0 +1,22 @@
+# Hardware provider gaps status
+
+Each area is verified against the saved Tulip DTB decode
+(`out/tulip-738/sdm636-xiaomi-tulip.decode`) and the Android product tree.
+None of these has been validated on a running Android image.
+
+| Area | Kernel/DTB state | Android provider state | Next concrete step |
+| --- | --- | --- | --- |
+| Wi-Fi | `wifi@18800000` (`qcom,wcn3990-wifi`) is `okay` with 12 IRQs and a memory-region. `CONFIG_ATH10K=m` is set but WCN3990 needs the `ath10k_snoc` path built against the DT node. | Upstream AIDL supplicant selected; a vendor `IWifi` backend is unverified. | Confirm `ath10k_snoc` binds to this DT node and the firmware files for WCN3990 are staged; then verify association on hardware. |
+| Bluetooth | `wcn3990` provides BT over SMD/UART; `CONFIG_BT_QCOMSMD=m`. No `brcm` firmware path applies. | Linux HCI service selected; no registered controller yet. | Stage `qca/` BT firmware and confirm the SMD channel probes; then verify HCI registration. |
+| Charging | `qcom,pm660-charger` and `qcom,pmi8998-fg` are `okay` in the DTB. | AIDL health v5 reads power supplies. | Verify the fuel-gauge/charger drivers bind and report real values on hardware. |
+| Audio | `sndcard` and `ti,tas2557` codec are present on I2C `c1b6000`. | Audio 7.0 HAL built against pinned headers. | Load the ALSA card and verify playback/capture on hardware. |
+| Suspend/resume | No dedicated DTB node. | n/a | Measure with `rtcwake`/`suspend` on a booting image; blocked until boot is demonstrated. |
+| Display | DSI panel nodes present (Shenchao/Tianma). | Composer3 v5 / MSM HIDL allocator selected. | Enforcing SP-HAL loading and DRM/EGL presentation on hardware. |
+| Cellular | Modem transport nodes exist (QRTR/IPA/rmnet). | Telephony packages present; no working Radio provider. | Implement a Radio/RIL provider; modem transport alone does not answer Android radio requests. |
+| GNSS | Modem transport shared with cellular. | Upstream mock service only. | Establish the GNSS data transport and a physical provider. |
+| Hardware codecs | Venus is `okay`; `firmware-name = qcom/venus-4.4/venus.mdt`. | No selected OMX/C2 Venus adapter. | Provide a C2/OMX Venus adapter and validate decode on hardware. |
+| Sensors | No IIO/sensor nodes in DTB; see `docs/SENSOR_GAP.md`. | No sensor HAL. | Requires sensor identification (I2C bus/address) first. |
+| Camera | CAMSS and CCI disabled; no sensor children; see `docs/CAMERA_GAP.md`. | No camera HAL. | Requires physical sensor identification first. |
+
+## Verification rule
+A kernel node marked `okay` only proves the DT describes hardware. It does not prove the driver binds, the firmware loads, or Android receives data. Each row needs a running-image observation before it can be marked complete.
