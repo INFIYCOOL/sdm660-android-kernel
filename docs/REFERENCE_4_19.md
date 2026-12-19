@@ -21,7 +21,14 @@ Only read, never copied into the mainline tree. Compared by reading and by scrip
 1. **Panel reset timing.** 4.19 uses reset high 1 ms, low 5 ms, high 15 ms. Mainline holds 200 ms / 200 ms; the driver comment says it was raised because of "white screen sometimes" on AOSP. A workaround, not a bug.
 2. **Touch address.** The downstream DT declares `novatek@62`. Its driver explicitly sends touch-report reads to firmware address `0x01` and uses `0x62` for hardware commands. Mainline reads reports through its I²C client, so Tulip's `touchscreen@1` matches this path. Input events on the handset still need verification. [Vendor address definitions](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/input/touchscreen/nt36xxx/nt36xxx.h) · [Vendor touch-report read](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/input/touchscreen/nt36xxx/nt36xxx.c#L504)
 3. **Tulip panel variants.** 4.19 has three E7T panels:
-   - Tianma NT36672A: supported by mainline.
+   - Tianma NT36672A (`tianma,tl063fvmc43-02`): supported by mainline. Verified in
+     the fully applied tree: `panel_nt36672a_match[]` carries
+     `{ .compatible = "tianma,tl063fvmc43-02", .data = &tianmaplus_e7t_tulip_panel_desc }`
+     in `drivers/gpu/drm/panel/panel-novatek-nt36672a.c`. The `tl063fvmc43-02`
+     compatible ships in the mainline 7.x base source, not as a port patch
+     (`grep tl063fvmc43 patches/*.patch` is empty); the Shenchao variant is the one
+     added by patch 0007 (`shenchao,e7t-nt36672a`). `lavender_tulip_init_cmds` keys
+     the Tulip brightness path on `of_device_is_compatible(node, "tianma,tl063fvmc43-02")`.
    - Shenchao NT36672A: same timings and reset as Tianma, but only 12 init commands: it lacks the 17 register writes in the 0xff20 / 0xff24 / 0xff26 pages. Patch 0007 adds the Tulip-specific sequence and a separate Shenchao DTB.
    - BOE FT8719 (FocalTech): different IC. Timings h 124/4/60, v 115/4/12; reset 1/4, 0/1, 1/11 ms; different init (starts `ff 87 19 01`); touch is a FocalTech at i2c 0x38 (reset gpio 66, irq gpio 67). No mainline driver in this tree. Not supported.
    The bootloader's framebuffer can show the early test screen independently of mainline panel initialization.
