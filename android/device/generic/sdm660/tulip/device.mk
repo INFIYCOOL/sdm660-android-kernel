@@ -24,6 +24,13 @@ PRODUCT_COPY_FILES += \
 # Android 16 toolbox installs /system/bin/modprobe for init.modules.rc.
 PRODUCT_PACKAGES += toolbox
 
+# Experimental AIDL thermal HAL (android.hardware.thermal V2). Default off:
+# it reads the DT thermal zones, but severity thresholds and skin policy are
+# uncalibrated and no cooling device is implemented until validated.
+ifeq ($(TULIP_EXPERIMENTAL_THERMAL),true)
+PRODUCT_PACKAGES += android.hardware.thermal-service.sdm660
+endif
+
 # cfg80211 validates this database against the kernel's regulatory keys.
 PRODUCT_COPY_FILES += \
     device/generic/sdm660/tulip/wireless-regdb/regulatory.db:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db \
