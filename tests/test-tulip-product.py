@@ -83,6 +83,24 @@ all:
             for fields in sysfs:
                 self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
 
+    def test_keymaster_selection(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES)'
+'''
+        def packages(*extra):
+            return subprocess.run(['make', '-s', '-f', '-', *extra], input=src,
+                                  cwd=ANDROID, text=True, capture_output=True,
+                                  check=True).stdout.split()
+        tee = packages()
+        self.assertIn('android.hardware.keymaster@3.0-service', tee)
+        self.assertNotIn('android.hardware.keymaster@4.0-service.software', tee)
+        soft = packages('SDM660_SOFTWARE_KEYMASTER=true')
+        self.assertIn('android.hardware.keymaster@4.0-service.software', soft)
+        self.assertNotIn('android.hardware.keymaster@3.0-service', soft)
+        self.assertIn('android.hardware.gatekeeper@1.0-service.software', soft)
+
     def test_pmic_paths(self):
         root = ANDROID.parent
         tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']
