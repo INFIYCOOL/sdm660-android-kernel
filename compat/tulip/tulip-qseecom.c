@@ -18,6 +18,7 @@
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/stddef.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/user_namespace.h>
 
@@ -148,6 +149,10 @@ static struct tulip_resident *tulip_resident_get(struct tulip_qsee_device *dev, 
 static void tulip_resident_put(struct tulip_qsee_device *dev, struct tulip_resident *app)
 {
 	mutex_lock(&dev->lock);
+	if (WARN_ON_ONCE(!app->clients)) {
+		mutex_unlock(&dev->lock);
+		return;
+	}
 	if (!--app->clients)
 		app->id = 0;
 	mutex_unlock(&dev->lock);
@@ -163,7 +168,7 @@ static void tulip_drop_client(struct tulip_qsee_file *ctx)
 	if (ctx->resident)
 		tulip_resident_put(ctx->dev, ctx->resident);
 	ctx->resident = NULL;
-	ctx->name[0] = '\0';
+	memzero_explicit(ctx->name, sizeof(ctx->name));
 	ctx->version_read = false;
 }
 
@@ -367,7 +372,7 @@ static int tulip_send(struct tulip_qsee_file *ctx, unsigned int cmd,
 		ret = -ENODEV;
 	} else {
 		ret = qcom_scm_qseecom_app_get_id(ctx->name, &id);
-		if (!ret && id != ctx->resident->id)
+		if (!ret && id != READ_ONCE(ctx->resident->id))
 			ret = -ESTALE;
 		if (!ret) {
 			ret = dev->ops.version(id, request, offsets.request_len, reply);
@@ -400,7 +405,7 @@ static int tulip_dispatch(struct tulip_qsee_file *ctx, unsigned int cmd, void __
 	if (cmd == TULIP_QSEE_QUERY || cmd == TULIP_QSEE_LOAD)
 		return tulip_lookup(ctx, cmd, arg);
 	if (cmd == TULIP_QSEE_UNLOAD) {
-		if (!ctx->resident || !ctx->resident->id)
+		if (!ctx->resident || !READ_ONCE(ctx->resident->id))
 			return -EINVAL;
 		if (!tulip_keymaster(ctx->name))
 			return -EOPNOTSUPP;
