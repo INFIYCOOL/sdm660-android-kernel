@@ -1,0 +1,21 @@
+From: INFIYOP port <noreply@example.invalid>
+Subject: [PATCH 0023] arm64: dts: qcom: provide WCN3990 BT susclk on Tulip
+
+The WCN3990 Bluetooth block on SDM660 is clocked by the RPM RF clock
+(RPM_SMD_RF_CLK1_PIN, id 22) in downstream (bt_wcn3990 in sdm660.dtsi).
+Mainline hci_qca enables the WCN3990 clock via devm_clk_get_optional
+using clock-names, so the node must carry a clocks property plus the
+"susclk" name or the reference clock stays unmanaged. Add the existing
+rpmcc clock and name to the Tulip node.
+index 196a86e..47440f6 100644
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -221,6 +221,8 @@
+ 		vddrf-supply = <&vreg_l6a_1p3>; // vdd-pa-supply
+ 		vddch0-supply = <&vreg_l19a_3p3>; // vdd-ldo-supply
+ 		vddio-supply = <&vreg_l13a_1p8>; // chip-pwd-supply ? // TODO: check
++		clocks = <&rpmcc RPM_SMD_RF_CLK1_PIN>;
++		clock-names = "susclk";
+ 		max-speed = <3200000>;
+ 	};
+ };
