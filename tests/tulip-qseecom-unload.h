@@ -47,6 +47,7 @@ static void tulip_buffer_put(struct tulip_buffer *shared)
 /* A no-argument release must never copy, look up, bind or send anything. */
 #define __user
 #define READ_ONCE(x) (x)
+#define memzero_explicit(p, n) memset((p), 0, (n))
 #define tulip_authorized(file) ((file)->allowed)
 #define in_compat_syscall() (sizeof(void *) == 4)
 #define sizeof_field(type, member) sizeof(((type *)0)->member)
@@ -105,5 +106,20 @@ static void test_unload(void)
 	expected_put = &other;
 	assert(!tulip_ioctl(&another, unload, 0));
 	assert(!expected_put && second.puts == 1 && !peer.resident && !peer.shared && !peer.version_read);
+
+	/* Two files share one resident slot: the first unload keeps the slot. */
+	struct tulip_resident shared = { .id = 7, .clients = 2 };
+	struct tulip_qsee_file first = { .dev = &dev, .resident = &shared };
+	struct tulip_qsee_file second_file = { .dev = &dev, .resident = &shared };
+	struct file a = { &first, true }, b = { &second_file, true };
+
+	memcpy(first.name, "keymaster", sizeof("keymaster"));
+	memcpy(second_file.name, "keymaster64", sizeof("keymaster64"));
+	expected_put = &shared;
+	assert(!tulip_ioctl(&a, unload, 0));
+	assert(shared.id == 7 && shared.clients == 1 && !first.resident);
+	expected_put = &shared;
+	assert(tulip_ioctl(&b, unload, 0) == 0);
+	assert(!shared.id && !shared.clients && !second_file.resident);
 	printf("PASS Xiaomi 4.19 %zu-bit UNLOAD_APP local client release\n", sizeof(void *) * 8);
 }
