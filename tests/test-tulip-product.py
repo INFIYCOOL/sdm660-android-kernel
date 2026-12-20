@@ -51,6 +51,8 @@ class Product(unittest.TestCase):
                       (device / 'ir/ir.tulip.rc').read_text())
         self.assertIn('gpio-ir-tx', (device / 'modules.all').read_text().split())
         self.assertRegex((device / 'ueventd.rc').read_text(), r'/dev/lirc0\s+0200 system system')
+        self.assertRegex((device / 'ueventd.rc').read_text(),
+                         r'/dev/qseecom\s+0660 system drmrpc')
         tree = runpy.run_path(str(ANDROID.parent / 'scripts/tulip-vendor-dtb.py'))['tree']
         for panel in ('', '-shenchao'):
             dt = tree((ANDROID.parent / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
