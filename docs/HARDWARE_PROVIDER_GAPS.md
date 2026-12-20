@@ -67,3 +67,13 @@ booting image on the handset.
   to the Bluetooth node is the plausible fix, but it changes a hardware
   DT without a handset observation. Verify which clock the vendor BT driver
   enables before applying it.
+
+### BT configuration cross-check
+
+The defconfig already provides the BT stack pieces this node needs:
+`CONFIG_BT_HCIUART_QCA=y`, `CONFIG_BT_QCOMSMD=m`, `CONFIG_BT_QCA=m`,
+`CONFIG_SERIAL_MSM=y` for the `qcom,msm-uartdm` UART, and
+`CONFIG_SERIAL_DEV_BUS=y` for the serdev child. The CI module tree also carries
+`btqca.ko` and `hci_uart.ko`, so the WCN3990 firmware download path is built.
+Remaining BT work is therefore runtime-observable only: regulator/clock
+bring-up, ROM-version match and HCI registration on the handset.
