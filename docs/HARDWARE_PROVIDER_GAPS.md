@@ -20,3 +20,31 @@ None of these has been validated on a running Android image.
 
 ## Verification rule
 A kernel node marked `okay` only proves the DT describes hardware. It does not prove the driver binds, the firmware loads, or Android receives data. Each row needs a running-image observation before it can be marked complete.
+
+## Bluetooth supply cross-check (2026-12-20)
+
+The `qcom,wcn3990-bt` node sits on `&blsp2_uart1` in the Tulip DTS
+(`out/tulip-738/dt/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts:219-224`).
+The downstream vendor node is `qca,wcn3990` in `sdm660.dtsi:480-492`, and
+its supplies map to the mainline node as follows:
+
+| Downstream | Mainline |
+| --- | --- |
+| `qca,bt-vdd-core-supply = <&pm660_l9>` | `vddxo-supply = <&vreg_l9a_1p8>` |
+| `qca,bt-vdd-pa-supply = <&pm660_l6>` | `vddrf-supply = <&vreg_l6a_1p3>` |
+| `qca,bt-vdd-ldo-supply = <&pm660_l19>` | `vddch0-supply = <&vreg_l19a_3p3>` |
+| `qca,bt-chip-pwd-supply = <&pm660l_bob_pin1>` | `vddio-supply = <&vreg_l13a_1p8>` |
+
+Three of the four names agree. The fourth does not: downstream powers the
+chip with BOB pin 1 (3.6 V), while the mainline node uses L13A (1.78-1.95 V),
+which `tulip-base.dtsi:78-83` also marks `regulator-always-on` and which the
+Tulip DTS comments describe as the LPDDR4 rail. The mainline dts line even
+carries `// chip-pwd-supply ? // TODO: check`. That is a likely regulator
+mismatch for the chip-power input, and it cannot be resolved without the
+handset or a clearer schematic. Do not change the supply without evidence:
+unbinding L13A could remove an always-on rail that other hardware needs.
+
+`CONFIG_BT_QCOMSMD=m` and `CONFIG_BT=m` are enabled, and the WCN3990
+`crbtfw<rom>.tlv`/`crnv<rom>.bin` pair is matched and staged. The remaining
+kernel-side gap is the runtime probe and ROM-version match, which needs a
+booting image on the handset.
