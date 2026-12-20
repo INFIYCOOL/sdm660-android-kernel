@@ -4,9 +4,12 @@
  */
 #include <stdlib.h>
 
+typedef uint32_t u32;
+
 struct mutex { bool held; };
-struct tulip_qsee_device { bool offline; };
+struct tulip_qsee_device { bool offline; struct mutex lock; };
 struct tulip_buffer { unsigned int puts; };
+struct tulip_resident { u32 id; u32 clients; };
 struct file { void *private_data; bool allowed; };
 
 static bool mutex_trylock(struct mutex *lock)
@@ -23,12 +26,16 @@ static void mutex_unlock(struct mutex *lock)
 	lock->held = false;
 }
 
-static struct tulip_qsee_query *expected_free;
+static struct tulip_resident *expected_put;
 
-static void kfree(void *record)
+static void tulip_resident_put(struct tulip_qsee_device *dev, struct tulip_resident *app)
 {
-	assert(record && record == expected_free);
-	expected_free = NULL;
+	(void)dev;
+	assert(app && app == expected_put);
+	assert(app->clients);
+	if (!--app->clients)
+		app->id = 0;
+	expected_put = NULL;
 }
 
 static void tulip_buffer_put(struct tulip_buffer *shared)
@@ -42,36 +49,39 @@ static void tulip_buffer_put(struct tulip_buffer *shared)
 #define READ_ONCE(x) (x)
 #define tulip_authorized(file) ((file)->allowed)
 #define in_compat_syscall() (sizeof(void *) == 4)
+#define sizeof_field(type, member) sizeof(((type *)0)->member)
 #define put_user(value, arg) ((void)(arg), abort(), 0)
 #define copy_from_user(dst, src, size) ((void)(dst), (void)(src), abort(), 0)
 #define tulip_lookup(ctx, cmd, arg) ((void)(arg), abort(), 0)
 #define tulip_set_mem(ctx, cmd, in) (abort(), 0)
 #define tulip_send(ctx, cmd, in) (abort(), 0)
-typedef uint32_t u32;
 #include "tulip-dispatch.h"
 
 static void test_unload(void)
 {
 	const unsigned int unload = QSEECOM_IOCTL_UNLOAD_APP_REQ;
 	struct tulip_qsee_device dev = {};
-	struct tulip_qsee_query app = { .name = "keymaster" };
-	struct tulip_qsee_query other = { .name = "keymaster64", .id = 7 };
+	struct tulip_resident app = { .id = 7, .clients = 1 };
+	struct tulip_resident other = { .id = 9, .clients = 1 };
 	struct tulip_buffer buffer = {}, second = {};
 	struct tulip_qsee_file ctx = { .dev = &dev };
 	struct tulip_qsee_file peer = {
 		.dev = &dev, .resident = &other, .shared = &second, .version_read = true,
 	};
+
+	memcpy(peer.name, "keymaster64", sizeof("keymaster64"));
 	struct file file = { &ctx, true }, another = { &peer, true };
 
 	assert(tulip_ioctl(&file, unload, 0) == -EINVAL);
 	ctx.resident = &app;
 	ctx.shared = &buffer;
 	ctx.version_read = true;
+	app.id = 0;
 	assert(tulip_ioctl(&file, unload, 0) == -EINVAL);
+	memcpy(ctx.name, "other", sizeof("other"));
 	app.id = 7;
-	strcpy(app.name, "other");
 	assert(tulip_ioctl(&file, unload, 0) == -EOPNOTSUPP);
-	strcpy(app.name, "keymaster");
+	memcpy(ctx.name, "keymaster", sizeof("keymaster"));
 	assert(tulip_ioctl(&file, QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ, 0) == -ENOTTY);
 	assert(tulip_ioctl(&file, _IOW(QSEECOM_IOC_MAGIC, 9, u32), 0) == -ENOTTY);
 	file.allowed = false;
@@ -83,16 +93,17 @@ static void test_unload(void)
 	ctx.lock.held = true;
 	assert(tulip_ioctl(&file, unload, 0) == -EBUSY && ctx.lock.held);
 	ctx.lock.held = false;
+	app.id = 7;
 	assert(ctx.resident == &app && ctx.shared == &buffer && ctx.version_read && !buffer.puts);
 
-	expected_free = &app;
+	expected_put = &app;
 	assert(!tulip_ioctl(&file, unload, 0));
 	assert(!ctx.resident && !ctx.shared && !ctx.version_read && !ctx.lock.held);
-	assert(!expected_free && buffer.puts == 1);
+	assert(!ctx.name[0] && !expected_put && buffer.puts == 1);
 	assert(tulip_ioctl(&file, unload, 0) == -EINVAL && buffer.puts == 1);
 	assert(peer.resident == &other && peer.shared == &second && peer.version_read && !second.puts);
-	expected_free = &other;
+	expected_put = &other;
 	assert(!tulip_ioctl(&another, unload, 0));
-	assert(!expected_free && second.puts == 1 && !peer.resident && !peer.shared && !peer.version_read);
+	assert(!expected_put && second.puts == 1 && !peer.resident && !peer.shared && !peer.version_read);
 	printf("PASS Xiaomi 4.19 %zu-bit UNLOAD_APP local client release\n", sizeof(void *) * 8);
 }
