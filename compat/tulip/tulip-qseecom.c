@@ -7,6 +7,7 @@
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/fs.h>
 #include <linux/iosys-map.h>
+#include <linux/kernel.h>
 #include <linux/kref.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
@@ -16,11 +17,17 @@
 #include <linux/scatterlist.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
+#include <linux/stddef.h>
 #include <linux/uaccess.h>
 #include <linux/user_namespace.h>
 
 #include "qseecom-buffer.h"
 #include "qseecom-modfd.h"
+
+struct tulip_resident {
+	u32 id;
+	u32 clients;
+};
 
 struct tulip_qsee_device {
 	struct miscdevice misc;
@@ -28,6 +35,8 @@ struct tulip_qsee_device {
 	struct mutex lock;
 	struct device *scm;
 	struct qcom_scm_tulip_ops ops;
+	/* Two allowed names. Aliases with the same SCM ID share a slot. */
+	struct tulip_resident apps[2];
 	bool offline;
 };
 
@@ -40,8 +49,9 @@ struct tulip_buffer {
 struct tulip_qsee_file {
 	struct tulip_qsee_device *dev;
 	struct mutex lock;
-	/* File-owned record only. SCM lookup does not confer unload rights. */
-	struct tulip_qsee_query *resident;
+	/* The ID is stable while referenced. Recheck this file's exact name. */
+	struct tulip_resident *resident;
+	char name[sizeof_field(struct tulip_qsee_query, name)];
 	struct tulip_buffer *shared;
 	bool version_read;
 };
@@ -106,6 +116,43 @@ static void tulip_buffer_put(struct tulip_buffer *b)
 	kfree(b);
 }
 
+/* dev->lock covers the SCM lookup and this reservation. A full table can
+ * contain stale IDs still held by clients. Never recycle a live slot.
+ */
+static struct tulip_resident *tulip_resident_get(struct tulip_qsee_device *dev, u32 id)
+{
+	struct tulip_resident *empty = NULL;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(dev->apps); i++) {
+		struct tulip_resident *app = &dev->apps[i];
+
+		if (!app->clients) {
+			empty = app;
+			continue;
+		}
+		if (app->id == id) {
+			if (app->clients == U32_MAX)
+				return ERR_PTR(-EOVERFLOW);
+			app->clients++;
+			return app;
+		}
+	}
+	if (!empty)
+		return ERR_PTR(-EBUSY);
+	empty->id = id;
+	empty->clients = 1;
+	return empty;
+}
+
+static void tulip_resident_put(struct tulip_qsee_device *dev, struct tulip_resident *app)
+{
+	mutex_lock(&dev->lock);
+	if (!--app->clients)
+		app->id = 0;
+	mutex_unlock(&dev->lock);
+}
+
 /* Xiaomi leaves Keymaster resident. Drop only this client's resources.
  * Called under ctx->lock or at final file release, never from SCM.
  */
@@ -113,8 +160,10 @@ static void tulip_drop_client(struct tulip_qsee_file *ctx)
 {
 	tulip_buffer_put(ctx->shared);
 	ctx->shared = NULL;
-	kfree(ctx->resident);
+	if (ctx->resident)
+		tulip_resident_put(ctx->dev, ctx->resident);
 	ctx->resident = NULL;
+	ctx->name[0] = '\0';
 	ctx->version_read = false;
 }
 
@@ -135,7 +184,8 @@ static bool tulip_keymaster(const char *name)
 
 static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
 {
-	struct tulip_qsee_query query = {}, *record;
+	struct tulip_qsee_query query = {};
+	struct tulip_resident *record = NULL;
 	struct tulip_qsee_load load = {};
 	struct tulip_qsee_app app;
 	const void *output;
@@ -162,34 +212,35 @@ static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __us
 		ret = -ENODEV;
 	else
 		ret = qcom_scm_qseecom_app_get_id(app.name, &id);
-	mutex_unlock(&ctx->dev->lock);
-
 	/* Boot-loaded apps have unknown ELF class, independent of caller ABI. */
 	ret = tulip_qsee_query_result(&query, ret, id, 0);
+	if (ret == -EEXIST)
+		record = tulip_resident_get(ctx->dev, id);
+	mutex_unlock(&ctx->dev->lock);
 	/* Like Xiaomi, recheck for a competing loader before touching the fd.
 	 * A miss needs an authenticated image and common library transport.
 	 */
 	if (!ret && cmd == TULIP_QSEE_LOAD)
 		return -EOPNOTSUPP;
-	if (ret != -EEXIST)
-		return ret;
-	memcpy(query.name, app.name, sizeof(query.name));
-	record = kmemdup(&query, sizeof(query), GFP_KERNEL);
 	if (!record)
-		return -ENOMEM;
+		return ret;
+	if (IS_ERR(record))
+		return PTR_ERR(record);
+	memcpy(query.name, app.name, sizeof(query.name));
 	if (cmd == TULIP_QSEE_LOAD) {
 		load.id = id;
 		output = &load;
 		size = sizeof(load);
 		ret = 0;
 	} else {
-		output = record;
-		size = sizeof(*record);
+		output = &query;
+		size = sizeof(query);
 	}
 	if (copy_to_user(arg, output, size)) {
-		kfree(record);
+		tulip_resident_put(ctx->dev, record);
 		return -EFAULT;
 	}
+	memcpy(ctx->name, app.name, sizeof(ctx->name));
 	ctx->resident = record;
 	return ret;
 }
@@ -315,7 +366,7 @@ static int tulip_send(struct tulip_qsee_file *ctx, unsigned int cmd,
 	if (dev->offline) {
 		ret = -ENODEV;
 	} else {
-		ret = qcom_scm_qseecom_app_get_id(ctx->resident->name, &id);
+		ret = qcom_scm_qseecom_app_get_id(ctx->name, &id);
 		if (!ret && id != ctx->resident->id)
 			ret = -ESTALE;
 		if (!ret) {
@@ -351,7 +402,7 @@ static int tulip_dispatch(struct tulip_qsee_file *ctx, unsigned int cmd, void __
 	if (cmd == TULIP_QSEE_UNLOAD) {
 		if (!ctx->resident || !ctx->resident->id)
 			return -EINVAL;
-		if (!tulip_keymaster(ctx->resident->name))
+		if (!tulip_keymaster(ctx->name))
 			return -EOPNOTSUPP;
 		tulip_drop_client(ctx);
 		return 0;
