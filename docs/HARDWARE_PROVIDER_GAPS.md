@@ -48,3 +48,22 @@ unbinding L13A could remove an always-on rail that other hardware needs.
 `crbtfw<rom>.tlv`/`crnv<rom>.bin` pair is matched and staged. The remaining
 kernel-side gap is the runtime probe and ROM-version match, which needs a
 booting image on the handset.
+
+## Bluetooth clock and driver match (2026-12-20)
+
+- The pinned `hci_qca` (`out/tulip-738/hci_qca.c:2788`) matches
+  `qcom,wcn3990-bt`, so the DT node binds to the WCN3990 data.
+- The UART pinmux in `sdm630.dtsi:690-718` maps GPIO16-19 to `blsp_uart5`
+  with pull-up on RX and pull-down on CTS, matching the module. The Tulip
+  DTS only flips `&blsp2_uart1` to `okay` and adds the child node.
+- The driver enables an optional `susclk` with the regulators
+  (`hci_qca.c:2322-2366`) and reads `max-speed` (`:2415`). The Bluetooth
+  node has `max-speed = <3200000>` but no `clocks` property, while the
+  vendor `bt_wcn3990` node drives `RPM_SMD_RF_CLK1_PIN` (`sdm660.dtsi:486-487`).
+  The WCN3990 reference clock may therefore be unmanaged on mainline.
+  The WiFi node already consumes the same RPM clock
+  (`sdm630.dtsi:2656`), so the clock provider exists in the mainline DT.
+- Adding `clocks = <&rpmcc RPM_SMD_RF_CLK1_PIN>; clock-names = "susclk";`
+  to the Bluetooth node is the plausible fix, but it changes a hardware
+  DT without a handset observation. Verify which clock the vendor BT driver
+  enables before applying it.
