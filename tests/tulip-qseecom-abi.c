@@ -28,6 +28,12 @@ SAME(TULIP_QSEE_UNREGISTER, QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ);
 SAME(TULIP_QSEE_RECEIVE, QSEECOM_IOCTL_RECEIVE_REQ);
 SAME(TULIP_QSEE_RESPOND, QSEECOM_IOCTL_SEND_RESP_REQ);
 SAME(TULIP_QSEE_UNLOAD, QSEECOM_IOCTL_UNLOAD_APP_REQ);
+_Static_assert(_IOC_TYPE(TULIP_QSEE_UNLOAD) == QSEECOM_IOC_MAGIC &&
+	       _IOC_NR(TULIP_QSEE_UNLOAD) == 9, "wrong UNLOAD_APP command");
+_Static_assert(_IOC_DIR(TULIP_QSEE_UNLOAD) == _IOC_NONE &&
+	       _IOC_SIZE(TULIP_QSEE_UNLOAD) == 0, "UNLOAD_APP takes no payload");
+_Static_assert(TULIP_QSEE_UNLOAD != QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ,
+	       "UNLOAD_APP must be distinct from UNLOAD_EXTERNAL_ELF");
 FIELD(ABI(tulip_qsee_listener), base, qseecom_register_listener_req, virt_sb_base);
 FIELD(ABI(tulip_qsee_listener), length, qseecom_register_listener_req, sb_size);
 FIELD(ABI(tulip_qsee_mem), base, qseecom_set_sb_mem_param_req, virt_sb_base);
@@ -151,8 +157,16 @@ static void test_apps(void)
 	assert(out.elf_class == 1);
 	load.fd = -1;
 	assert(tulip_qsee_app_request(&out, TULIP_QSEE_LOAD, &load, NULL, 4096) == -EINVAL);
+	/* UNLOAD belongs to dispatch, never to the load/query decoder. */
+	struct tulip_qsee_app saved = out;
 	assert(tulip_qsee_app_request(&out, TULIP_QSEE_UNLOAD, &load, NULL, 4096) == -ENOTTY);
+	assert(tulip_qsee_app_request(&out, QSEECOM_IOCTL_UNLOAD_APP_REQ, NULL, NULL, 0) == -ENOTTY);
+	assert(!memcmp(&out, &saved, sizeof(out)));
 }
+
+#ifdef TULIP_TEST_DISPATCH
+#include "tulip-qseecom-unload.h"
+#endif
 
 int main(void)
 {
@@ -166,6 +180,9 @@ int main(void)
 	test_dma_span();
 	test_query_result();
 	test_apps();
+#ifdef TULIP_TEST_DISPATCH
+	test_unload();
+#endif
 	in.ABI(mem) = mem;
 	assert(tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4095) == -EINVAL);
 	assert(!tulip_qsee_window_init(&w, ABI(TULIP_QSEE_MEM), &in, 4096));
