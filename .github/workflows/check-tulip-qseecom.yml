@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/prepare-kernel.sh linux-clang
-          for file in tulip-qseecom.c qseecom-{abi,buffer,modfd}.h; do
+          for file in tulip-qseecom.c qseecom-{abi,buffer,listener-map,listener,modfd}.h; do
             cmp "compat/tulip/$file" "linux-clang/drivers/misc/$file"
           done
           grep -Fx '#ifdef CONFIG_TULIP_QSEECOM' linux-clang/drivers/firmware/qcom/qcom_scm.c

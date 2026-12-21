@@ -56,7 +56,31 @@ static void tulip_buffer_put(struct tulip_buffer *shared)
 #define tulip_lookup(ctx, cmd, arg) ((void)(arg), abort(), 0)
 #define tulip_set_mem(ctx, cmd, in) (abort(), 0)
 #define tulip_send(ctx, cmd, in) (abort(), 0)
+/* The listener transport has its own host and QEMU guest tests. The ABI
+ * model only needs the map type and a dispatch stub that must not be hit.
+ */
+enum { TULIP_MAP_EMPTY, TULIP_MAP_LOCAL, TULIP_MAP_REGISTERING, TULIP_MAP_ACTIVE,
+       TULIP_MAP_DRAINING, TULIP_MAP_RETIRED };
+struct tulip_listener { u32 id; };
+struct tulip_listener_map {
+	struct tulip_listener *owner;
+	int state;
+	bool in_flight;
+	bool cpu_access;
+};
+struct tulip_qsee_file;
+static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
+			       void __user *arg);
 #include "tulip-dispatch.h"
+
+static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
+			       void __user *arg)
+{
+	(void)ctx;
+	(void)cmd;
+	(void)arg;
+	abort();
+}
 
 static void test_unload(void)
 {

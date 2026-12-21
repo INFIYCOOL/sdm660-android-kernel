@@ -1,0 +1,115 @@
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index f50191b..0505e6d 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -111,6 +111,7 @@ enum qcom_scm_qseecom_tz_owner {
+ enum qcom_scm_qseecom_tz_svc {
+ 	QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER	= 0,
+ 	QSEECOM_TZ_SVC_APP_MGR			= 1,
++	QSEECOM_TZ_SVC_LISTENER			= 2,
+ 	QSEECOM_TZ_SVC_INFO			= 6,
+ };
+ 
+@@ -2462,8 +2463,87 @@ out:
+ 	return ret > 0 ? -EIO : ret;
+ }
+ 
++/* Listener transport. The IDs come from the vendor's qseecomi.h:
++ * register 0x01 (smcinvoke 0x06), deregister 0x02, response 0x03,
++ * continue-blocked 0x04 (smcinvoke 0x07), all on owner 50, svc 2.
++ * The secure buffer stays mapped for the listener's whole lifetime.
++ */
++static int tulip_listener_scm(u32 fn, u32 arginfo, u32 a0, u32 a1, u32 a2)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {
++		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
++		.svc = QSEECOM_TZ_SVC_LISTENER,
++		.cmd = fn,
++	};
++	int ret;
++
++	desc.arginfo = arginfo;
++	desc.args[0] = a0;
++	desc.args[1] = a1;
++	desc.args[2] = a2;
++	mutex_lock(&qcom_scm_qseecom_call_lock);
++	ret = __qcom_scm_qseecom_call(&desc, &res);
++	mutex_unlock(&qcom_scm_qseecom_call_lock);
++	if (ret)
++		return ret;
++	if (res.result == QSEECOM_RESULT_SUCCESS)
++		return 0;
++	if (res.result == QSEECOM_RESULT_FAILURE)
++		return -EIO;
++	/* BLOCKED: a client is waiting; INCOMPLETE: a listener request is
++	 * outstanding. Both are retryable after the listener responds.
++	 */
++	if (res.result == QSEECOM_RESULT_BLOCKED_ON_LISTENER)
++		return -EAGAIN;
++	if (res.result == QSEECOM_RESULT_INCOMPLETE)
++		return -EINPROGRESS;
++	return -EPERM;
++}
++
++static int tulip_listener_register(u32 id, phys_addr_t pa, size_t len)
++{
++	int ret;
++
++	if (!id || !pa || !len || pa > U32_MAX || len > U32_MAX - pa)
++		return -EINVAL;
++	/* smcinvoke form first, as the vendor does; 3 args, second is RW. */
++	ret = tulip_listener_scm(0x06, QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
++				 id, pa, len);
++	if (ret == -EOPNOTSUPP)
++		ret = tulip_listener_scm(0x01, QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
++					 id, pa, len);
++	return ret;
++}
++
++static int tulip_listener_deregister(u32 id)
++{
++	if (!id)
++		return -EINVAL;
++	return tulip_listener_scm(0x02, QCOM_SCM_ARGS(1, QCOM_SCM_VAL), id, 0, 0);
++}
++
++static int tulip_listener_response(u32 id, u32 status)
++{
++	if (!id)
++		return -EINVAL;
++	return tulip_listener_scm(0x03, QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
++				  id, status, 0);
++}
++
++static int tulip_continue_blocked(u32 id)
++{
++	if (!id)
++		return -EINVAL;
++	return tulip_listener_scm(0x07, QCOM_SCM_ARGS(1, QCOM_SCM_VAL), id, 0, 0);
++}
++
+ static const struct qcom_scm_tulip_ops tulip_ops = {
+ 	.version = tulip_km_version,
++	.listener_register = tulip_listener_register,
++	.listener_deregister = tulip_listener_deregister,
++	.listener_response = tulip_listener_response,
++	.continue_blocked = tulip_continue_blocked,
+ };
+ #endif
+ 
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index c323d32..587279d 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -174,6 +174,10 @@ int qcom_scm_shm_bridge_delete(u64 handle);
+ #define TULIP_KM_WINDOW 0xa000U
+ struct qcom_scm_tulip_ops {
+ 	int (*version)(u32 app_id, const void *request, size_t size, void *reply);
++	int (*listener_register)(u32 id, phys_addr_t pa, size_t len);
++	int (*listener_deregister)(u32 id);
++	int (*listener_response)(u32 id, u32 status);
++	int (*continue_blocked)(u32 id);
+ };
+ #endif
+ 

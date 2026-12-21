@@ -23,6 +23,7 @@
 #include <linux/user_namespace.h>
 
 #include "qseecom-buffer.h"
+#include "qseecom-listener-map.h"
 #include "qseecom-modfd.h"
 
 struct tulip_resident {
@@ -38,6 +39,8 @@ struct tulip_qsee_device {
 	struct qcom_scm_tulip_ops ops;
 	/* Two allowed names. Aliases with the same SCM ID share a slot. */
 	struct tulip_resident apps[2];
+	/* One registered listener per file, keyed by its TZ listener ID. */
+	struct xarray listeners;
 	bool offline;
 };
 
@@ -54,6 +57,8 @@ struct tulip_qsee_file {
 	struct tulip_resident *resident;
 	char name[sizeof_field(struct tulip_qsee_query, name)];
 	struct tulip_buffer *shared;
+	/* Set after a successful register; receive/respond/unregister use it. */
+	struct tulip_listener_map map;
 	bool version_read;
 };
 
@@ -62,6 +67,7 @@ static void tulip_device_free(struct kref *refs)
 	struct tulip_qsee_device *dev = container_of(refs, struct tulip_qsee_device, refs);
 
 	put_device(dev->scm);
+	xa_destroy(&dev->listeners);
 	kfree(dev);
 }
 
@@ -172,11 +178,23 @@ static void tulip_drop_client(struct tulip_qsee_file *ctx)
 	ctx->version_read = false;
 }
 
+static bool tulip_listener_release(struct tulip_qsee_file *ctx);
+
 static int tulip_release(struct inode *inode, struct file *file)
 {
 	struct tulip_qsee_file *ctx = file->private_data;
 
 	tulip_drop_client(ctx);
+	if (!tulip_listener_release(ctx)) {
+		/* Deregistration unconfirmed. Keeping the context (and the
+		 * device reference it holds) is the only safe choice: TZ may
+		 * still write the buffer. Bounded by the number of wedged
+		 * listeners, and reported loudly.
+		 */
+		pr_warn("tulip-qseecom: listener %u retained after close\n",
+			ctx->map.owner ? ctx->map.owner->id : 0);
+		return 0;
+	}
 	kref_put(&ctx->dev->refs, tulip_device_free);
 	kfree(ctx);
 	return 0;
@@ -185,6 +203,155 @@ static int tulip_release(struct inode *inode, struct file *file)
 static bool tulip_keymaster(const char *name)
 {
 	return !strcmp(name, "keymaster") || !strcmp(name, "keymaster64");
+}
+
+/* Listener ioctls run without ctx->lock: receive blocks until TZ delivers,
+ * and the same file must be able to respond while it waits. The atomic
+ * listener state machine serializes the transitions instead.
+ */
+static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
+				void __user *arg);
+
+static int tulip_listener_register(struct tulip_qsee_file *ctx, unsigned int cmd,
+				   void __user *arg)
+{
+	union tulip_qsee_request in = {};
+	struct tulip_listener_map *m = &ctx->map;
+	struct tulip_qsee_device *dev = ctx->dev;
+	phys_addr_t pa;
+	int ret;
+
+	if (m->state != TULIP_MAP_EMPTY)
+		return -EBUSY;
+	if (copy_from_user(&in, arg, _IOC_SIZE(cmd)))
+		return -EFAULT;
+	ret = tulip_map_prepare(m, &dev->listeners, dev->scm, cmd, &in);
+	if (ret)
+		return ret;
+	ret = tulip_map_begin_register(m);
+	if (ret)
+		goto stop;
+	pa = sg_dma_address(m->sgt->sgl);
+	ret = dev->ops.listener_register(m->owner->id, pa,
+					 m->owner->slot.window.length);
+	if (ret) {
+		/* A lost response keeps the registration pinned: TZ may have
+		 * accepted it. Only a definitive rejection rolls it back.
+		 */
+		if (ret == -ETIMEDOUT || ret == -EINTR)
+			return ret;
+		tulip_map_registered(m, false);
+		return ret;
+	}
+	return tulip_map_registered(m, true);
+stop:
+	tulip_map_stop(m);
+	return ret;
+}
+
+static int tulip_listener_receive(struct tulip_qsee_file *ctx)
+{
+	struct tulip_listener_map *m = &ctx->map;
+	int ret;
+
+	ret = tulip_map_post(m);
+	if (ret)
+		return ret;
+	ret = tulip_listener_wait(m->owner, false);
+	if (ret)
+		return ret;
+	return 0;
+}
+
+static int tulip_listener_respond(struct tulip_qsee_file *ctx)
+{
+	struct tulip_listener_map *m = &ctx->map;
+	u32 id;
+	int ret;
+
+	if (!m->owner || !m->in_flight)
+		return -EINVAL;
+	id = m->owner->id;
+	ret = tulip_listener_reply(m->owner);
+	if (ret)
+		return ret;
+	ret = tulip_map_take_reply(m);
+	if (ret)
+		return ret;
+	ret = ctx->dev->ops.listener_response(id, 0);
+	if (ret) {
+		/* TZ did not record the reply: suppress resume and drain. */
+		m->state = TULIP_MAP_DRAINING;
+		return ret;
+	}
+	return tulip_map_complete(m);
+}
+
+static int tulip_listener_unregister(struct tulip_qsee_file *ctx)
+{
+	struct tulip_listener_map *m = &ctx->map;
+	u32 id;
+	int ret;
+
+	if (!m->owner)
+		return -EINVAL;
+	id = m->owner->id;
+	ret = tulip_map_stop(m);
+	if (ret)
+		return ret;
+	if (m->state == TULIP_MAP_RETIRED)
+		return 0;
+	ret = ctx->dev->ops.listener_deregister(id);
+	return tulip_map_deregistered(m, ret);
+}
+
+static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
+				void __user *arg)
+{
+	bool compat = in_compat_syscall();
+
+	if (cmd == (compat ? TULIP_QSEE_LISTENER32 : TULIP_QSEE_LISTENER64))
+		return tulip_listener_register(ctx, cmd, arg);
+	if (cmd == TULIP_QSEE_RECEIVE)
+		return tulip_listener_receive(ctx);
+	if (cmd == TULIP_QSEE_RESPOND)
+		return tulip_listener_respond(ctx);
+	if (cmd == TULIP_QSEE_UNREGISTER)
+		return tulip_listener_unregister(ctx);
+	return -EOPNOTSUPP;
+}
+
+/* Called at final close only: no ioctl on this file can run concurrently.
+ * If TZ might still own the buffer, retain the whole context rather than
+ * free memory the secure world can still write (REMAINING.md: retain while
+ * secure ownership is uncertain). The retained context holds its device
+ * reference, so the leak is bounded by wedged listeners and is logged.
+ */
+static bool tulip_listener_release(struct tulip_qsee_file *ctx)
+{
+	struct tulip_listener_map *m = &ctx->map;
+	int ret;
+
+	if (!m->owner)
+		return true;
+	if (m->state == TULIP_MAP_LOCAL) {
+		tulip_map_stop(m);
+		return true;
+	}
+	if (m->state == TULIP_MAP_RETIRED)
+		return true;
+	tulip_listener_cancel(m->owner);
+	/* Outstanding DMA, an unanswered request or an unconfirmed
+	 * registration all mean TZ may still use the dropped window.
+	 */
+	if (m->in_flight || m->cpu_access || m->state == TULIP_MAP_REGISTERING)
+		return false;
+	m->state = TULIP_MAP_DRAINING;
+	ret = ctx->dev->ops.listener_deregister(m->owner->id);
+	if (ret)
+		return false;
+	tulip_map_deregistered(m, 0);
+	return true;
 }
 
 static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
@@ -421,12 +588,13 @@ static int tulip_dispatch(struct tulip_qsee_file *ctx, unsigned int cmd, void __
 		return tulip_send(ctx, cmd, &in);
 	}
 	if (cmd == (compat ? TULIP_QSEE_LISTENER32 : TULIP_QSEE_LISTENER64) ||
-	    cmd == (compat ? TULIP_QSEE_MODCMD32(4) : TULIP_QSEE_MODCMD64(4)) ||
-	    cmd == (compat ? TULIP_QSEE_MODCMD32(35) : TULIP_QSEE_MODCMD64(35)) ||
-	    cmd == (compat ? TULIP_QSEE_MODREPLY32(21) : TULIP_QSEE_MODREPLY64(21)) ||
-	    cmd == (compat ? TULIP_QSEE_MODREPLY32(36) : TULIP_QSEE_MODREPLY64(36)) ||
 	    cmd == TULIP_QSEE_RECEIVE || cmd == TULIP_QSEE_RESPOND ||
 	    cmd == TULIP_QSEE_UNREGISTER)
+		return tulip_listener_ioctl(ctx, cmd, arg);
+	if (cmd == (compat ? TULIP_QSEE_MODCMD32(4) : TULIP_QSEE_MODCMD64(4)) ||
+	    cmd == (compat ? TULIP_QSEE_MODCMD32(35) : TULIP_QSEE_MODCMD64(35)) ||
+	    cmd == (compat ? TULIP_QSEE_MODREPLY32(21) : TULIP_QSEE_MODREPLY64(21)) ||
+	    cmd == (compat ? TULIP_QSEE_MODREPLY32(36) : TULIP_QSEE_MODREPLY64(36)))
 		return -EOPNOTSUPP;
 	return -ENOTTY;
 }
@@ -443,6 +611,14 @@ static long tulip_ioctl(struct file *file, unsigned int cmd, unsigned long value
 		return -ENODEV;
 	if (cmd == TULIP_QSEE_VERSION)
 		return put_user(TULIP_QSEOS_VERSION_14, (u32 __user *)arg);
+	/* Blocking listener commands are serialized by the listener state
+	 * machine, not ctx->lock, so receive and respond can overlap.
+	 */
+	if (cmd == TULIP_QSEE_RECEIVE || cmd == TULIP_QSEE_RESPOND ||
+	    cmd == TULIP_QSEE_UNREGISTER) {
+		ret = tulip_dispatch(ctx, cmd, arg);
+		return ret > 0 ? -EIO : ret;
+	}
 	if (!mutex_trylock(&ctx->lock))
 		return -EBUSY;
 	ret = tulip_dispatch(ctx, cmd, arg);
@@ -478,6 +654,7 @@ static int tulip_probe(struct platform_device *pdev)
 	dev->scm = get_device(pdev->dev.parent);
 	dev->ops = *ops;
 	mutex_init(&dev->lock);
+	xa_init(&dev->listeners);
 	dev->misc.minor = MISC_DYNAMIC_MINOR;
 	dev->misc.name = "qseecom";
 	dev->misc.fops = &tulip_fops;
