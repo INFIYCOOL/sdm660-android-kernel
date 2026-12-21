@@ -135,3 +135,27 @@ See [current kernel status and audit response](CURRENT_STATUS.md) for the active
 [Current images, build IDs and boot milestones](handoff/tulip-7.3.8/README.md) · [Changes since 65f0092](handoff/tulip-2026-12-11/kernel-progress.md)
 
 Both compilers passed after refreshing the two Tulip DTBs. The debug guest passed all 29 checks and three partition layouts. The Android 16 SDK reached second-stage init under enforcing SELinux and then reported a coldboot property denial. The two Shenchao images remain handset-untested. Scope remains emulator only.
+
+## 21 December 2026 · TZ listener transport, suspended transactions, cold staging
+
+Three kernel-side QSEECom pieces landed on `mainline-android-port`, each
+verified by the `bughunt-qemu` QSEECom gate (CI only, no local kernel build):
+
+- **TZ listener transport** (`0024`, gate 50717749421): register,
+  deregister, response and continue-blocked SCM calls using the invoke IDs
+  recovered from the vendor `qseecomi.h` and documented in
+  [TZ_LISTENER_IDS](docs/TZ_LISTENER_IDS.md). The driver routes the listener
+  ioctls through the listener map helper; blocking commands bypass the
+  per-file lock so one file can receive and respond concurrently.
+- **Suspended-transaction completion** (`0025`, gate 50723900010): the
+  blocked send's TZ buffer is retained (fail closed) and released only after
+  the listener response handler and a confirmed continue-blocked call.
+- **Cold image staging** (gate 50728481383): a cold LOAD miss copies the
+  supplied DMA-BUF once under exporter synchronization and parses only the
+  private snapshot under a provisional 4 MiB budget. Framing success still
+  returns `-EOPNOTSUPP`: no authenticated library transport yet.
+
+Host evidence: ABI test 5/5 PASS, listener map fixture (gcc/clang,
+native/compat) PASS, cold image fixture PASS. Remaining QSEECom paths need
+vendor definitions not in the reference (heap 27, feature 15). Handset boot,
+Keymaster/Gatekeeper HAL aborts and entropy `ENODEV` still need the phone.
