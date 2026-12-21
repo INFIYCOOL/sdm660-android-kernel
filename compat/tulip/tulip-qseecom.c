@@ -23,6 +23,7 @@
 #include <linux/user_namespace.h>
 
 #include "qseecom-buffer.h"
+#include "qseecom-image.h"
 #include "qseecom-listener-map.h"
 #include "qseecom-modfd.h"
 
@@ -354,6 +355,57 @@ static bool tulip_listener_release(struct tulip_qsee_file *ctx)
 	return true;
 }
 
+/* Provisional staging budget. A valid frame alone cannot authorize a load.
+ * Copy once, drop the exporter and parse only the private snapshot. Never
+ * hold the SCM device lock while waiting for an exporter or its fences.
+ */
+static int tulip_stage_image(const struct tulip_qsee_load *load)
+{
+	struct tulip_qsee_app app;
+	struct iosys_map map = {};
+	struct dma_buf *buf;
+	unsigned char *image;
+	const char *library;
+	int ret;
+
+	if (load->image_len > SZ_4M)
+		return -E2BIG;
+	buf = tulip_qsee_import_image(&app, load);
+	if (IS_ERR(buf))
+		return PTR_ERR(buf);
+	/* Exporters can vmap the entire backing store for a small image. */
+	if (buf->size > SZ_4M) {
+		dma_buf_put(buf);
+		return -E2BIG;
+	}
+	if (!(buf->file->f_mode & FMODE_READ)) {
+		dma_buf_put(buf);
+		return -EACCES;
+	}
+	image = kvmalloc(app.image_len, GFP_KERNEL_ACCOUNT);
+	if (!image) {
+		dma_buf_put(buf);
+		return -ENOMEM;
+	}
+	/* Keep the vmap live for both exporter cache maintenance hooks. */
+	ret = dma_buf_vmap_unlocked(buf, &map);
+	if (!ret) {
+		ret = dma_buf_begin_cpu_access(buf, DMA_FROM_DEVICE);
+		if (!ret) {
+			iosys_map_memcpy_from(image, &map, 0, app.image_len);
+			ret = dma_buf_end_cpu_access(buf, DMA_FROM_DEVICE);
+		}
+		dma_buf_vunmap_unlocked(buf, &map);
+	}
+	dma_buf_put(buf);
+	if (!ret)
+		ret = tulip_image_library(image, app.image_len, app.mdt_len,
+					  app.image_len, app.elf_class, &library);
+	/* No authenticated library or application transport yet. */
+	kvfree_sensitive(image, app.image_len);
+	return ret ?: -EOPNOTSUPP;
+}
+
 static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __user *arg)
 {
 	struct tulip_qsee_query query = {};
@@ -393,7 +445,7 @@ static int tulip_lookup(struct tulip_qsee_file *ctx, unsigned int cmd, void __us
 	 * A miss needs an authenticated image and common library transport.
 	 */
 	if (!ret && cmd == TULIP_QSEE_LOAD)
-		return -EOPNOTSUPP;
+		return tulip_stage_image(&load);
 	if (!record)
 		return ret;
 	if (IS_ERR(record))

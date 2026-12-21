@@ -42,7 +42,7 @@ patches+=("$root/patches/stable/msft-after.patch")
 patches+=("$root"/patches/[0-9][0-9][0-9][0-9]-*.patch)
 # Stage the reviewed Tulip sources through the same reversible index as
 # the numbered patches. Refuse to overwrite a different existing file.
-for src in "$root"/compat/tulip/{tulip-qseecom.c,qseecom-abi.h,qseecom-buffer.h,qseecom-listener-map.h,qseecom-listener.h,qseecom-modfd.h}; do
+for src in "$root"/compat/tulip/{tulip-qseecom.c,qseecom-abi.h,qseecom-buffer.h,qseecom-image.h,qseecom-listener-map.h,qseecom-listener.h,qseecom-modfd.h}; do
     name="drivers/misc/${src##*/}"
     patch="$work/${src##*/}.patch"
     {
