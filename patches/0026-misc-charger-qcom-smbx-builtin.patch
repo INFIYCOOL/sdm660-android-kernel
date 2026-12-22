@@ -1,0 +1,17 @@
+From: Juniper <juniper@tulip.local>
+Subject: [PATCH 0026] misc: charger: build qcom_smbx driver built-in for pm660 charger binding
+
+The Tulip DTB defines charger@1000 with compatible "qcom,pm660-charger".
+CONFIG_CHARGER_QCOM_SMB2=m builds qcom_smbx as a module, but no userspace
+ever insmods it before charging is needed, so the charger never binds and
+the PM660 never starts charge current. This is why the phone reports "doesn't
+charge" even though the battery node (qcom,pmi8998-fg) and SMBB driver both
+probe fine.
+
+Build qcom_smbx (= y) so it binds to charger@1000 during early boot and
+drives charge current on the PM660 immediately.
+
+Signed-off-by: Juniper <juniper@tulip.local>
+---
+ configs/sdm660_android_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
