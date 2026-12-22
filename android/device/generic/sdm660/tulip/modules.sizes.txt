@@ -10,7 +10,7 @@
     211927  qmi_helpers                      (dependency)
     109045  qcom_common                      (dependency)
      96403  qcom_stats                       qcom,rpm-stats
-    114720  qcom_smbx                        qcom,pm660-charger
+    
     105321  qcom_spmi_temp_alarm             qcom,spmi-temp-alarm
     110826  qcom_spmi_adc5                   qcom,spmi-adc-rev2
      65740  qcom_vadc_common                 (dependency)

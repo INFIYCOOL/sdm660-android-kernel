@@ -10,7 +10,6 @@ qcom_sysmon
 qmi_helpers
 qcom_common
 qcom_stats
-qcom_smbx
 qcom-spmi-temp-alarm
 qcom-spmi-adc5
 qcom-vadc-common
