@@ -15,7 +15,6 @@
     110826  qcom_spmi_adc5                   qcom,spmi-adc-rev2
      65740  qcom_vadc_common                 (dependency)
     113090  pmi8998_fg                       qcom,pmi8998-fg
-    105049  qcom_spmi_rradc                  qcom,pm660-rradc
     112832  qcom_pmi8998_haptics             qcom,pmi8998-haptics
     130090  leds_qcom_lpg                    qcom,pm660l-lpg
      97387  qcom_pbs                         (dependency)
