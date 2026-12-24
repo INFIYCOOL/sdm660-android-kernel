@@ -1,0 +1,67 @@
+Subject: [PATCH 0034] net: ipa: expect the downlink checksum trailer only where IPA added one
+
+Port of commit 5510edea ("net: ipa: Expect the downlink checksum trailer only
+where IPA added one") from user-why-red's android_kernel_xiaomi_sdm660_73,
+branch sdm660-7.3.y.
+
+ipa_endpoint_status_parse() unconditionally reserved space for the MAP
+checksum trailer whenever checksum offload was enabled on the endpoint.  On
+IPA v2.x the engine only appends that trailer to packets it actually ran the
+checksum engine on, and reports that per packet in the status mask.  Reserving
+the bytes unconditionally made the parser see a short packet and drop valid
+frames, and where it did copy the packet it trimmed the trailer off.
+
+Only count the trailer when the firmware says it was added, and copy it out
+with the packet so rmnet can validate the checksum.
+
+Skip a commit reference for IPA_VERSION_2_6L: our tree keeps the v2.6L AP
+modem endpoints at checksum = false, so this is the downlink-side half of the
+offload work and is inert until those endpoints are turned on.
+diff --git a/drivers/net/ipa/ipa_endpoint.c b/drivers/net/ipa/ipa_endpoint.c
+index 9a0f3a4..dbcdf81 100644
+--- a/drivers/net/ipa/ipa_endpoint.c
++++ b/drivers/net/ipa/ipa_endpoint.c
+@@ -1685,6 +1685,7 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
+ 	u32 resid = total_len;
+ 
+ 	while (resid) {
++		u32 trailer;
+ 		u32 length;
+ 		u32 align;
+ 		u32 len;
+@@ -1716,8 +1717,18 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
+ 		 */
+ 		align = endpoint->config.rx.pad_align ? : 1;
+ 		len = IPA_STATUS_SIZE + ALIGN(length, align);
+-		if (endpoint->config.checksum)
+-			len += sizeof(struct rmnet_map_dl_csum_trailer);
++		trailer = 0;
++		if (endpoint->config.checksum) {
++			/* IPA v2.x appends the trailer only to packets it
++			 * ran the checksum engine on, and says so in the
++			 * status mask.
++			 */
++			if (ipa->version > IPA_VERSION_2_6L ||
++			    (ipa_status_extract(ipa, data, STATUS_MASK) &
++			     IPA_STATUS_MASK_CKSUM_PROCESS))
++				trailer = sizeof(struct rmnet_map_dl_csum_trailer);
++			len += trailer;
++		}
+ 
+ 		if (ipa->version <= IPA_VERSION_2_6L &&
+ 		    (len > resid || length > buffer_size)) {
+@@ -1742,7 +1753,13 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
+ 			 * buffer.
+ 			 */
+ 			extra = DIV_ROUND_CLOSEST(unused * len, total_len);
+-			ipa_endpoint_skb_copy(endpoint, data2, length, extra);
++
++			/* The checksum trailer belongs to the packet: rmnet
++			 * reads it after the data the MAP header covers.
++			 * Status length does not include it.
++			 */
++			ipa_endpoint_skb_copy(endpoint, data2, length + trailer,
++					      extra);
+ 		}
+ 
+ 		/* Consume status and the full packet it describes */
