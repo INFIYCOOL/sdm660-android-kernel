@@ -3,14 +3,14 @@
 > **AI disclosure:** this document was prepared by an AI agent (OpenHands) on behalf of INFIYOP. Verify anything before acting on it.
 
 
-This branch ports mainline Linux **7.3.8** to Android on the Snapdragon 636 Redmi Note 6 Pro (Tulip).
+This branch ports mainline Linux **7.3.11** to Android on the Snapdragon 636 Redmi Note 6 Pro (Tulip).
 
 | Device | Codename | Status |
 |---|---|---|
 | Redmi Note 6 Pro | `tulip` | primary target |
 | Redmi Note 5 Pro | `whyred` | second target (tianma / shenchao panel variants) |
 
-The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies two kernel.org stable updates, applies them and then applies the 15 numbered patches. Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
+The build starts from [sdm660-mainline/linux at 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). It verifies five kernel.org stable updates (7.3.6 → 7.3.11), applies them and then applies the 42 numbered patches (0001–0041 and 0043; 0042 was retired because its SLIMbus fixes are part of Linux 7.3.10). Use `scripts/prepare-kernel.sh` to reproduce the complete series. [Upgrade notes](docs/UPSTREAM_7.3.md)
 
 ## Tulip status
 
@@ -57,7 +57,8 @@ docs/CHAT-TRANSCRIPT.md      condensed transcript of the working session
 docs/COMPILE-AGENT-REPORT.md results of the v5 task list: lint, fetch, modules, checkpatch
 docs/FIRMWARE.md             firmware the mainline drivers ask for, and how to stage it
 docs/LK_IDS.md               bootloader IDs (blocked on a stock boot.img)
-patches/0001..0003           xt_quota2 (+LOG), uid_sys_stats, fsync counter
+patches/                     numbered port patches (0001-0041, 0043); 0042 retired into 7.3.10
+patches/stable/              kernel.org incremental deltas 7.3.6 -> 7.3.11 and MSFT rebase patches
 configs/                     sdm660_android_defconfig, android-base-6.12, android-mainline.fragment
 dtbs/                        prebuilt DTBs for tulip / whyred
 android/device/generic/sdm660 AOSP device tree for tulip/whyred (source only, never built)

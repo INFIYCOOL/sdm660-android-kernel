@@ -1,6 +1,14 @@
 # Tulip kernel status · 24 December 2026
 
-Linux **7.3.9-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+Linux **7.3.11-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+
+## Base update: Linux 7.3.11 (24 December 2026)
+
+- Added official kernel.org incremental deltas `patch-7.3.9-10.xz` (7.3.9 → 7.3.10) and `patch-7.3.10-11.xz` (7.3.10 → 7.3.11) to `patches/stable/`, recorded in `SHA256SUMS`. `scripts/prepare-kernel.sh` now runs 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9 → 7.3.10 → 7.3.11 and checks `SUBLEVEL = 11`; the version gates in `scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` expect `7.3.11-sdm660+`.
+- **Patch 0042 retired**: both SLIMbus fixes it carried (`eff2a564` DMA teardown leak, `c7230296` messaging `txn_lock`) are part of stable 7.3.10. The series is now 42 numbered patches: 0001–0041 plus 0043.
+- On a fresh `7932d6f4` checkout `scripts/prepare-kernel.sh` applies the whole series; all four DTBs regenerate byte-identical to committed `dtbs/`; `tests/test-tulip-memory.py`, `tests/test-tulip-product.py`, `tests/test-stage-firmware.sh`, `tests/test-boot-diagnostics.sh`, `tests/test-tulip-vendor-dtb.py` and `scripts/check-tulip-storage.sh` pass; `make -s kernelrelease` reports `7.3.11-sdm660+`.
+- CI on `f1484f6`: GCC run `51643734371`, Neutron run `51643734501` (pending). `v25-testing` pre-release pending (see release notes).
+- Repo default branch: `main` now merges `mainline-android-port` (`ff8875c`) so the GitHub landing page shows the current source, while keeping the earlier report commits `6161ddc` / `c3f1464`.
 
 ## Landed since 14 December
 
@@ -18,6 +26,10 @@ Linux **7.3.9-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `ma
 - **Patch 0041** `arm64: dts: tulip: enable the WCN3990 SLIMbus and Bluetooth SCO links` (the upstream whyred hunk `df819b8e` re-derived for tulip, which is the sound card this port boots).
 - **SLIMbus module registration**: `snd-soc-wcn3990-slim`, `slimbus`, `slim-qcom-ngd-ctrl` added to `tulip/modules.all` (99 total) and `tulip/init.modules.rc`.
 - CI green: `0031` (runs 51488668924/51488674021), `0032` (51491526235/51491531575), `0033` (51495273207/51495278217), `0036`+`0037`+`0038`+`0039` together on commit `80d67df` (51528544256/51528562577), `0040` (51531180492/51531185433), `0041` (51534725539/51534731417).
+- **Patch 0042** `slimbus: qcom-ngd-ctrl DMA teardown leak + messaging txn_lock` (upstream `eff2a564`, `c7230296`; landed v24, now retired into stable 7.3.10).
+- **Patch 0043** `soc: qcom: add the memshare QMI service and whyred memshare DT` (upstream `a0ee9196`, `9e7057cb`, `c2748408`, `58a86a82`, `c3187f6d`; `CONFIG_QCOM_MEMSHARE_QMI_SERVICE=m`): the modem requests GPS/diag/FTM shared memory over QMI QRTR; `memshare.c` allocates the reserved-memory region per client and assigns it to the requesting VM via `qcom_scm_assign_mem`. whyred gains the `memshare` node and reserved memory; tulip DT is unchanged.
+- **Config parity with the friend's known-booting config pair**: `CONFIG_SYSVIPC=y`, `CONFIG_IP6_NF_NAT=y`, `CONFIG_IP6_NF_TARGET_MASQUERADE=y`, `CONFIG_QCOM_MEMSHARE_QMI_SERVICE=m`. `CONFIG_CRYPTO_DEV_QCE` remains off (BROKEN on this base), `CONFIG_TULIP_QSEECOM` stays off pending vendor-userspace evidence.
+- **whyred DTBs refreshed** (`sdm636-xiaomi-whyred-shenchao.dtb`, `-tianma.dtb`); all 99 Tulip modules verified in the v24 modules.tar; v24-testing pre-release published at commit `eec0dc2` with CI runs 51584397839 (GCC) / 51584405394 (Neutron).
 
 ## Skipped upstream change
 
