@@ -78,3 +78,23 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 ## ashmem port added (2026-12-18)
 
 Patches `0018-staging-android-add-ashmem-driver.patch` and `0019-mm-memfd-ashmem-ioctl-shim.patch` port the ashmem driver plus the memfd ioctl shim from user-why-red's android_kernel_xiaomi_sdm660_73 (commits 61106e1a, a2531fc1, 60b527ec; original author Santhosh, attributed in each file header). Both apply to and reverse from the pinned base `7932d6f4` cleanly in series order (verified with git apply / git apply --reverse in a scratch checkout of the exact pin). `configs/sdm660_android_defconfig` gains `CONFIG_ASHMEM=y` and `CONFIG_MEMFD_ASHMEM_SHIM=y` (STAGING already =y; SHMEM and MEMFD_CREATE dependencies exist at the pin). This follows the port-status report's #2 recommendation. Not built: a full kernel compile still needs the CI/build-host path; the pair is CI-gated and the kernelrelease remains 7.3.8-sdm660+.
+
+# v23-testing port set (24 December 2026)
+
+Patches 0036-0041 bring our tree to the SDM660-specific tail of user-why-red's
+`sdm660-7.3.y` as of `f1544490` (excluding the v7.3.11 stable merge, which we do not
+take because the base stays pinned to 7.3.9):
+
+- 0036 haptics full-range rumble (`92236b9f`), 0037 ledtrig-pattern endless repeat (`b1ce8a06`).
+- 0038 Q6Voice follow-ups `6105ce48`..`a2b87f10` (14 commits) plus tulip voice DAI links.
+- 0039 WCN3990 SLIMbus SCO audio (`86c7a28c`, `e7cc1073`, `d9aef48a`, `89c82ed8`,
+  `d0e8da07`, `dfbca075`, `2948f706`, `3d45a8ac`, `816134aa`, `1fdae05c`, `3b815bcb`,
+  `46d7d406`, `c2c40ed3`, `77e73c16`); `CONFIG_SND_SOC_WCN3990_SLIM=m` lives in
+  `configs/sdm660_android_defconfig`.
+- 0040 WCN3990 FM radio over HCI Drv (`210e7fd8`, `3ca95e7c`).
+- 0041 tulip SLIMbus + Bluetooth SCO DAI links (re-derived from `df819b8e`; whyred-only upstream).
+
+Not ported after the reference point: `eff2a564` (slimbus DMA teardown leak) and
+`c7230296` (slimbus messaging lock) were checked and both apply cleanly on our tree;
+they are stable-bound fixes that the 7.3.9 pin does not carry, candidate for 0042.
+`f1544490` is the "San-Kernel" rename, not ported.

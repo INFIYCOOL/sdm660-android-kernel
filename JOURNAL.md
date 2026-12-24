@@ -199,3 +199,37 @@ Modules.tar and defconfig built with Neutron Clang. Both compilers verified on
 patches 0031–0033. Call audio, modem data, charging and battery remain unvalidated
 on the physical handset. QSEECom cold image returns `-EOPNOTSUPP` (heap 27, feature 15;
 no vendor definitions in the reference).
+
+## 2026-12-24 (later) - v23-testing: haptics/LED fixes, Q6Voice follow-ups, WCN3990 SLIMbus SCO, FM over HCI Drv
+
+Ported the rest of what user-why-red's `sdm660-7.3.y` added after the 0033 Q6Voice
+import, and packaged it as numbered patches 0036-0041:
+
+- 0036/0037: upstream `92236b9f` (pmi8998-haptics full-range rumble) and `b1ce8a06`
+  (ledtrig-pattern starts endless).
+- 0038: 14 Q6Voice follow-ups `6105ce48`..`a2b87f10`. Three hunks needed re-deriving
+  against our tree because upstream had intermediate Q6Voice commits we never imported
+  (`6105ce48`, `81072cb5`, `d1141670`, `a13920d8`, `9aa27891`, `6b7ede24`, `fe3e8a8a`,
+  `bd02b282`, `3cad1f5e`, `be20b539`, `384561da`, `241f94bd`, `6779aa8d`, `a2b87f10`).
+  `a2b87f10` applied by hand (context had `return ret` where upstream had moved the
+  running-call re-route). The `q6mvm`/`q6cvs`/`q6cvp`/`q6voicedai` DT nodes went
+  into shared `sdm630.dtsi`; the CS-Voice / voice-record links went into the tulip
+  sound card because our whyred-common.dtsi has no `&sound` node.
+- 0039: WCN3990 SLIMbus SCO stack (`86c7a28c`, `e7cc1073`, `d9aef48a`, `89c82ed8`,
+  `d0e8da07`, `dfbca075`, `2948f706`, `3d45a8ac`, `816134aa`, `1fdae05c`, `3b815bcb`,
+  `46d7d406`, `c2c40ed3`, `77e73c16`). All applied cleanly once the Q6Voice follow-ups
+  were in place; `dfbca075`/`3d45a8ac`/`3b815bcb` were context-drift failures without 0038.
+  `CONFIG_SND_SOC_WCN3990_SLIM=m` folded into configs; `snd-soc-wcn3990-slim`, `slimbus`,
+  `slim-qcom-ngd-ctrl` added to tulip modules.all (99) and init.modules.rc.
+- 0040: `210e7fd8`+`3ca95e7c`, WCN3990 FM radio packets carried over HCI Drv (no config change).
+- 0041: `df819b8e` re-derived for tulip: `&slim_qca`/`&slimbam_qca` enabled with the
+  `wcn3990_ifd`/`wcn3990_slim` devices and the slim7 playback/capture DAI links.
+- DTBs refreshed: tulip and tulip-shenchao rebuilt and copied to `dtbs/`, Shenchao vendor
+  DTB regenerated, `tests/test-tulip-memory.py` and `tests/test-tulip-product.py` OK.
+
+CI green: 51528544256/51528562577 (0038/0039), 51531180492/51531185433 (0040),
+51534725539/51534731417 (0041). Artifacts verified: `sha256sum -c` 11/11 OK,
+DTBs byte-identical to `dtbs/`, `check-tulip-modules.py` 99 modules OK,
+`verify-bootimg.py` PASS on all three test images, built defconfig has
+`CONFIG_SND_SOC_WCN3990_SLIM=m` and `CONFIG_SND_SOC_QDSP6_Q6VOICE=m`.
+Published v23-testing pre-release from run 51534731417.

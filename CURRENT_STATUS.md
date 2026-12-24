@@ -10,7 +10,14 @@ Linux **7.3.9-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `ma
 - **Patch 0034** `net: ipa: expect the downlink checksum trailer only where IPA added one` (`IPA_STATUS_MASK_CKSUM_PROCESS` gating).
 - **Patch 0035** `net: qualcomm: rmnet: add MAPv3 uplink checksum offload` (`RMNET_FLAGS_EGRESS_MAP_CKSUMV3`, MAPv3 shares the uplink header without MAPv4's complement).
 - **Q6Voice module registration**: `q6voice-common`, `q6mvm`, `q6cvs`, `q6cvp`, `q6voice`, `q6voice-dai` added to `android/device/generic/sdm660/tulip/modules.all` and loaded post-fs from `tulip/init.modules.rc`; `scripts/check-tulip-modules.py` reports all 96 Tulip modules match their init load list.
-- CI green: `0031` (runs 51488668924/51488674021), `0032` (51491526235/51491531575), `0033` (51495273207/51495278217).
+- **Patch 0036** `haptics: full-range rumble` (`strong_magnitude` raw, weak `>>2`, `vmax` scaled by `U16_MAX`; upstream `92236b9f`).
+- **Patch 0037** `leds: pattern trigger starts endless` (`data->last_repeat = data->repeat = -1`; upstream `b1ce8a06`).
+- **Patch 0038** `asoc: qcom: qdsp6: q6voice follow-ups` (14 upstream commits `6105ce48`..`a2b87f10`: session naming by VSID, LPI MI2S ports, per-path runtime, moving a running call to new ports, TX mute control, constify DAI ops, call recording, voice record pseudo ports/DAIs/routes, codec-less back end; adds `q6mvm`/`q6cvs`/`q6cvp`/`q6voicedai` nodes to `sdm630.dtsi` and the `CS-Voice` + voice record links to the tulip sound card).
+- **Patch 0039** `slimbus: WCN3990 Bluetooth SCO audio over the SDM660 SLIMbus` (upstream `86c7a28c`, `e7cc1073`, `d9aef48a`, `89c82ed8`, `d0e8da07`, `dfbca075`, `2948f706`, `3d45a8ac`, `816134aa`, `1fdae05c`, `3b815bcb`, `46d7d406`, `c2c40ed3`, `77e73c16`: qcom-ngd-ctrl NGD base fix, SDM660 slim-ngd + BAM nodes, SLIMBUS_7/8 LPI ports, `wcn3990-slim` codec driver, sm8250 card SLIMbus support; `CONFIG_SND_SOC_WCN3990_SLIM=m`).
+- **Patch 0040** `Bluetooth: hci_qca: carry the WCN3990 FM radio packets over HCI Drv` (upstream `210e7fd8`, `3ca95e7c`).
+- **Patch 0041** `arm64: dts: tulip: enable the WCN3990 SLIMbus and Bluetooth SCO links` (the upstream whyred hunk `df819b8e` re-derived for tulip, which is the sound card this port boots).
+- **SLIMbus module registration**: `snd-soc-wcn3990-slim`, `slimbus`, `slim-qcom-ngd-ctrl` added to `tulip/modules.all` (99 total) and `tulip/init.modules.rc`.
+- CI green: `0031` (runs 51488668924/51488674021), `0032` (51491526235/51491531575), `0033` (51495273207/51495278217), `0036`+`0037`+`0038`+`0039` together on commit `80d67df` (51528544256/51528562577), `0040` (51531180492/51531185433), `0041` (51534725539/51534731417).
 
 ## Skipped upstream change
 
