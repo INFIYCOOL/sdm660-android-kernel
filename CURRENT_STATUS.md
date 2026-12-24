@@ -1,6 +1,25 @@
-# Tulip kernel status · 14 December 2026
+# Tulip kernel status · 24 December 2026
 
-Linux **7.3.8-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+Linux **7.3.9-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
+
+## Landed since 14 December
+
+- **Patch 0031** `ipa: add the downstream rmnet_ipa ioctl interface` (devices: CI green).
+- **Patch 0032** `asoc: tas2557 play over ASI1 at the stream word length` (devices: CI green).
+- **Patch 0033** `asoc: qcom: qdsp6: add the Q6Voice driver and bindings` (`sound/soc/qcom/qdsp6/q6voice.c`, `q6mvm.c`, `q6cvs.c`, `q6cvp.c`, `q6voice-common.c`, `q6voice-dai.c`, `include/dt-bindings/sound/qcom,q6voice.h`, Kconfig/Makefile, four DT bindings; `CONFIG_SND_SOC_QDSP6_Q6VOICE=m`).
+- **Patch 0034** `net: ipa: expect the downlink checksum trailer only where IPA added one` (`IPA_STATUS_MASK_CKSUM_PROCESS` gating).
+- **Patch 0035** `net: qualcomm: rmnet: add MAPv3 uplink checksum offload` (`RMNET_FLAGS_EGRESS_MAP_CKSUMV3`, MAPv3 shares the uplink header without MAPv4's complement).
+- **Q6Voice module registration**: `q6voice-common`, `q6mvm`, `q6cvs`, `q6cvp`, `q6voice`, `q6voice-dai` added to `android/device/generic/sdm660/tulip/modules.all` and loaded post-fs from `tulip/init.modules.rc`; `scripts/check-tulip-modules.py` reports all 96 Tulip modules match their init load list.
+- CI green: `0031` (runs 51488668924/51488674021), `0032` (51491526235/51491531575), `0033` (51495273207/51495278217).
+
+## Skipped upstream change
+
+- `f6d0c18a` ("net: ipa: Enable checksum offload on the IPA v2.6L modem endpoints") is **not applied**: our `drivers/net/ipa/data/ipa_data-v2.6L.c` deliberately keeps both AP↔modem endpoints at `.checksum = false`; the in-tree comment notes v2.x firmware asserts "Unsupported" on QMAPv3 uplink and plain QMAP downlink carries no trailer, so flipping them would regress IPA bring-up until the modem firmware is validated on hardware.
+
+## Open
+
+- Handset validation of charger (`CONFIG_QCOM_SPMI_RRADC=y`, built-in), cpufreq (`CONFIG_ARM_QCOM_CPUFREQ_HW=y`, `CONFIG_QCOM_CPR3=y`, built-in), tas2557 audio, Q6Voice call audio, Keymaster/Gatekeeper aborts, and entropy (`ENODEV`) all require the phone, which is not available; nothing in this repo is hardware-proven.
+- QSEECom cold image still returns `-EOPNOTSUPP` (heap 27, feature 15; no vendor definitions in the reference).
 
 [Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/b863606/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [57 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49152377259). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
 

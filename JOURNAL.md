@@ -159,3 +159,43 @@ Host evidence: ABI test 5/5 PASS, listener map fixture (gcc/clang,
 native/compat) PASS, cold image fixture PASS. Remaining QSEECom paths need
 vendor definitions not in the reference (heap 27, feature 15). Handset boot,
 Keymaster/Gatekeeper HAL aborts and entropy `ENODEV` still need the phone.
+## 24 December 2026 · v22-testing: Q6Voice, IPA checksum offload, Q6Voice module registration
+
+**Q6Voice call audio driver**
+
+Patch 0033 ports the Q6Voice driver (`bf5a027`, `24e1c0c`) from user-why-red's sdm660-7.3.y.
+Six kernel modules are built: `q6voice-common`, `q6mvm`, `q6cvs`, `q6cvp`, `q6voice`, `q6voice-dai`.
+`CONFIG_SND_SOC_QDSP6_Q6VOICE=m` (modular, matches the QDSP6 stack).
+DT bindings for q6mvm, q6cvp and q6voice-dais landed. CI green: runs 51495273207, 51495278217.
+
+**IPA checksum offload**
+
+- Patch 0034 (`5510edea`): expect the MAP downlink checksum trailer only on frames where
+  `IPA_STATUS_MASK_CKSUM_PROCESS` is set in the status word. IPA v2.x only appends
+  the trailer to packets the checksum engine touched; unconditional reservation caused
+  short-packet drops and trailer truncation in `ipa_endpoint_status_parse`.
+- Patch 0035 (`1e3f92d0`): rmnet MAPv3 uplink checksum offload. IPA v2.x uses MAPv3
+  rather than MAPv4; only difference is MAPv3 does not complement the transport
+  checksum before the hardware. Added `RMNET_FLAGS_EGRESS_MAP_CKSUMV3` so userspace
+  can enable it on a per-port basis.
+- Commit `f6d0c18a` ("Enable checksum offload on IPA v2.6L modem endpoints") is
+  **not applied**: our `drivers/net/ipa/data/ipa_data-v2.6L.c` keeps both AP↔modem
+  endpoints at `.checksum = false` with an in-tree comment noting v2.x firmware
+  asserts "Unsupported" on checksummed QMAP uplink. Enabling checksum on those
+  endpoints awaits handset firmware validation.
+
+**Q6Voice module registration**
+
+The six Q6Voice modules were absent from the initramfs load list — they would have built
+but never loaded at boot. Commit 5952965 registers `q6voice-common q6mvm q6cvs q6cvp
+q6voice q6voice-dai` in `tulip/modules.all` (now 96 modules total) and inserts them
+in `tulip/init.modules.rc` between q6asm and fastrpc. `scripts/check-tulip-modules.py`
+reports all 96 Tulip vendor modules match their init load list. CI green:
+run 51499641319 (neutron). Represents 5952965.
+
+**Scope**
+
+Modules.tar and defconfig built with Neutron Clang. Both compilers verified on
+patches 0031–0033. Call audio, modem data, charging and battery remain unvalidated
+on the physical handset. QSEECom cold image returns `-EOPNOTSUPP` (heap 27, feature 15;
+no vendor definitions in the reference).

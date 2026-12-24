@@ -1,3 +1,32 @@
+# Tulip kernel update, 24 December 2026
+
+## Port additions 0031-0035
+
+- **0031** `ipa: add the downstream rmnet_ipa ioctl interface`: brings in the vendor data
+  stack's rmnet_ipa ioctl ABI (`drivers/net/ipa/ipa_rmnet_ioctl.c`) on top of the IPA
+  modem netdev. `CONFIG_QCOM_IPA_RMNET_IOCTL=y`.
+- **0032** `asoc: tas2557 play over ASI1 at the stream word length`: the tas2557 codec
+  and the tulip/jasmine DTS now route playback over `ASI1` / `Primary MI2S Playback`.
+  The whyred-common hunk was dropped (our `sdm636-xiaomi-whyred-common.dtsi` has no
+  tas2557 node).
+- **0033** `asoc: qcom: qdsp6: add the Q6Voice driver and bindings`: port of upstream
+  `bf5a027` + `24e1c0c`. Adds `q6voice.c`, `q6voice-common.c`, `q6voice-dai.c`,
+  `q6mvm.c`, `q6cvs.c`, `q6cvp.c`, `include/dt-bindings/sound/qcom,q6voice.h`, the
+  Kconfig/Makefile entries and three YAML bindings. `CONFIG_SND_SOC_QDSP6_Q6VOICE=m`.
+- **0034** `net: ipa: expect the downlink checksum trailer only where IPA added one`
+  (upstream `5510edea`): gate the trailer reservation on `IPA_STATUS_MASK_CKSUM_PROCESS`
+  for IPA v2.x and copy the trailer out with the data.
+- **0035** `net: qualcomm: rmnet: add MAPv3 uplink checksum offload` (upstream `1e3f92d0`):
+  `RMNET_FLAGS_EGRESS_MAP_CKSUMV3` plus the complement flag for the MAPv3 uplink header.
+- **Skipped**: upstream `f6d0c18a` (enable checksum offload on the v2.6L modem endpoints).
+  Our `ipa_data-v2.6L.c` deliberately keeps both AP↔modem endpoints at `.checksum = false`;
+  the in-tree comment records that v2.x firmware asserts "Unsupported" on checksummed
+  QMAP uplink, and plain QMAP downlink carries no trailer. Revisit only with handset
+  firmware validation.
+- **Q6Voice module registration** (commit `5952965`): the six Q6Voice modules are in
+  `tulip/modules.all` and `tulip/init.modules.rc`; `scripts/check-tulip-modules.py`
+  reports all 96 modules consistent with their init load list.
+
 # Tulip kernel update, 12 December 2026
 
 The current base is [SDM660 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). This updates ath10k feature support, ADSP power votes and SMP2P reset handling on the 7.3.6 tree. Linux 7.3.8 is the stable release selected for this port. The kernel.org mainline release at the time of the check was 7.4-rc6.

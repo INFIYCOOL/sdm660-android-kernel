@@ -14,8 +14,8 @@
 | Wi-Fi | untested | The guest registered cfg80211 without regulatory database errors. Tulip includes signed wireless-regdb 2026.09.03. WCN3990 conversion passed a 25-entry comparison. Board selection, MAC persistence and association need hardware evidence. [Firmware](docs/FIRMWARE.md) |
 | Bluetooth | untested | QEMU registered Bluetooth. Staging pairs WCN3990 patch and NVM by ROM version. A phone connection remains untested. |
 | Audio (speaker/headphones/mic) | untested | QEMU registered ALSA. Staging includes TAS2557 DSP firmware if available. No physical playback or recording test. |
-| Modem voice/SMS | untested | Host fixtures verified MSS selection, shared-memory ranges and RAM-only modem storage writes. QEMU exercised bidirectional QRTR file transfers and a synthetic modem-storage QMI sector round trip. Actual MSS startup, calls and SMS remain open. |
-| Modem data (IPA) | untested | Patches 0013 and 0014 add IPA v2.6L and enable BAM. The Tulip vendor list includes IPA and RMNET. QMI registration and mobile data are unverified. [Driver provenance](docs/UPSTREAM_7.3.md) |
+| Modem voice/SMS | untested | Patch 0033 adds Q6Voice (MVM, CVS, CVP) for call audio routing; Q6Voice modules are in the initramfs load list and the kernel build is CI-verified. Physical MSS startup, actual calls and SMS need hardware. |
+| Modem data (IPA) | partial | Patches 0013–0014 add IPA v2.6L; patch 0034 fixes downlink checksum trailer parsing; patch 0035 adds MAPv3 uplink offload (RMNET_FLAGS_EGRESS_MAP_CKSUMV3). `f6d0c18a` endpoint-checksum-on was skipped: our v2.6L AP↔modem endpoints stay at checksum=false per in-tree firmware warning. Mobile data QMI registration is unverified. |
 | GPS | untested | |
 | Sensors | partial | [QEMU](handoff/tulip-7.3.8/be09c0d/qemu-results.txt) registered the sensor manager, five IIO drivers, registry and PD mapper. Staging handles the board registry. Physical discovery, Android sensor HAL integration and samples remain open. |
 | Backlight and notification LED | untested | Host fixtures exercised brightness scaling, white LED flashing and cancellation. Both sysfs paths require handset confirmation. |
