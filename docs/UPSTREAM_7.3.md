@@ -1,5 +1,41 @@
 # Tulip kernel update, 24 December 2026
 
+## Linux 7.3.11 base update (24 December 2026)
+
+The stable base moved from 7.3.9 to **7.3.11** while staying on the pinned sdm660-mainline
+`7932d6f404de` (7.3.6). Two more official kernel.org incremental deltas were added to
+`patches/stable/` and recorded in `SHA256SUMS` (`sha256sum -c` passes; hashes match
+kernel.org's incremental sums):
+
+| Delta | SHA-256 | Size |
+|---|---|---|
+| `patch-7.3.9-10.xz` | `1a55c4819aab58b0dc07c1db5f2962f8a0c8ce009dae945064b1bd6252040a50` | 382,420 B |
+| `patch-7.3.10-11.xz` | `1271a036fd88a3afdc3fd4fbeadddba02f04117e2cb3b0046d470a0d59e2ba4f` | 124,504 B |
+
+`scripts/prepare-kernel.sh` now applies 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9 → 7.3.10 → 7.3.11
+and checks `SUBLEVEL = 11`. The `7.3.11-sdm660+` gates in
+`scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` were updated.
+
+- **Patch 0042 retired**: the SLIMbus `qcom-ngd-ctrl` DMA teardown leak fix
+  (`eff2a564`, upstream `177918ccb90a`) and the `messaging` `txn_lock` fix
+  (`c7230296`, upstream `f71224d54dde`) are both part of stable 7.3.10
+  (`patch-7.3.9-10.xz`). Our 0042 patch became identical to the stable hunks and no
+  longer applies; the series is now 0001–0041 plus 0043 (42 patches).
+- **Patch 0043** (`soc: qcom: add the memshare QMI service and whyred memshare DT`)
+  still applies unchanged on 7.3.11.
+- DTB check on the prepared 7.3.11 tree: `sdm636-xiaomi-tulip`,
+  `sdm636-xiaomi-tulip-shenchao`, `sdm636-xiaomi-whyred-shenchao` and
+  `sdm636-xiaomi-whyred-tianma` regenerate byte-identical to the committed `dtbs/`,
+  so no refresh was needed.
+- Local checks pass on the prepared tree: `tests/test-tulip-memory.py`,
+  `tests/test-tulip-product.py`, `tests/test-stage-firmware.sh`,
+  `tests/test-boot-diagnostics.sh`, `tests/test-tulip-vendor-dtb.py` and
+  `scripts/check-tulip-storage.sh`. `make -s kernelrelease` reports
+  `7.3.11-sdm660+`; `scripts/check-tulip-modules.py` on the v24 modules.tar still
+  reports all 99 Tulip modules consistent (config unchanged).
+- CI on commit `f1484f6`: build-kernel run `51643734371` (GCC) and
+  build-kernel-neutron run `51643734501` (Neutron); status to be recorded below.
+
 ## Port additions 0031-0035
 
 - **0031** `ipa: add the downstream rmnet_ipa ioctl interface`: brings in the vendor data
@@ -94,7 +130,7 @@ take because the base stays pinned to 7.3.9):
 - 0040 WCN3990 FM radio over HCI Drv (`210e7fd8`, `3ca95e7c`).
 - 0041 tulip SLIMbus + Bluetooth SCO DAI links (re-derived from `df819b8e`; whyred-only upstream).
 
-Not ported after the reference point: `eff2a564` (slimbus DMA teardown leak) and
-`c7230296` (slimbus messaging lock) were checked and both apply cleanly on our tree;
-they are stable-bound fixes that the 7.3.9 pin does not carry, candidate for 0042.
-`f1544490` is the "San-Kernel" rename, not ported.
+Not ported after that reference point: `f1544490` is the "San-Kernel" rename, not ported.
+The two SLIMbus fixes (`eff2a564`, `c7230296`) were queued as 0042, then arrived through
+stable 7.3.10, so the patch was retired on the 7.3.11 update above. `f6d0c18a` (IPA v2.6L
+endpoint checksum on) remains skipped.
