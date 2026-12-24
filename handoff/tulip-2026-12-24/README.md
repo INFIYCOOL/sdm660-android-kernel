@@ -80,7 +80,10 @@ the handset.
 
 ## What is in the backup zip (no kernel source tree)
 
-- This `HANDOFF.md` and `kernel-dev-2026-12-25/` with release notes, `UPSTREAM_7.3.md`,
+- `HANDOFF.md` / `PORT-PROGRESS.md` at the zip root, plus copies in
+  `kernel-dev-2026-12-25/`. `PORT-PROGRESS.md` includes the progress estimate
+  and the prioritized list of what remains for a full port.
+- `kernel-dev-2026-12-25/` with release notes, `UPSTREAM_7.3.md`,
   `SHA256SUMS`, built defconfig and CI snapshot information (patch diffs are left out
   of the zip per the "no source code" request; they remain in the GitHub repo).
 - `ci-green-f1484f6/` once the 7.3.11 CI runs finish (README, Neutron SHA256SUMS,
