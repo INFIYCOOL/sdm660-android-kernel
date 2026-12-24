@@ -8,7 +8,22 @@ Nothing here has booted to the Android homescreen on a handset in this cycle. No
 
 ## What is published
 
-- **v24-testing** (pre-release): Linux `7.3.9-sdm660+`, commit `eec0dc2`, 12 assets.
+- **v25-testing** (pre-release, latest): Linux `7.3.11-sdm660+`, commit `f1484f6`
+  (plus docs-only commits), 12 assets —
+  https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v25-testing
+  CI green: `51643734371` (GCC), `51643734501` (Neutron).
+  Inside: Linux 7.3.11 base (pin `7932d6f404de` + kernel.org deltas 7.3.6 → 7.3.11),
+  42 numbered patches (0001–0041 + 0043; 0042 retired because its SLIMbus fixes are
+  in stable 7.3.10), patch `0043` memshare QMI service + whyred memshare DT, config
+  parity (`CONFIG_SYSVIPC=y`, `CONFIG_IP6_NF_NAT=y`,
+  `CONFIG_IP6_NF_TARGET_MASQUERADE=y`, `CONFIG_QCOM_MEMSHARE_QMI_SERVICE=m`),
+  regenerated DTBs.
+  Artifacts verified for both toolchains: `SHA256SUMS` 11/11 OK, all four DTBs
+  byte-identical to `dtbs/`, 99 Tulip modules consistent
+  (`scripts/check-tulip-modules.py`), three boot-test images PASS
+  `scripts/verify-bootimg.py`, built defconfig gates OK (only compiler-identity
+  lines differ between GCC and Neutron configs).
+- **v24-testing** (pre-release, previous): Linux `7.3.9-sdm660+`, commit `eec0dc2`, 12 assets.
   CI green: `51584397839` (GCC), `51584405394` (Neutron).
   Inside: patch `0042` (SLIMbus DMA teardown leak + messaging `txn_lock`) and patch `0043`
   (memshare QMI service + whyred memshare DT), config parity (`CONFIG_SYSVIPC=y`,
@@ -33,23 +48,30 @@ Nothing here has booted to the Android homescreen on a handset in this cycle. No
   (also on a repeat run), all four DTBs regenerate byte-identical to `dtbs/`,
   memory/product/stage-firmware/boot-diagnostics/vendor-dtb/storage checks pass,
   `make -s kernelrelease` reports `7.3.11-sdm660+`.
-- CI on `f1484f6`: GCC run `51643734371`, Neutron run `51643734501` (in progress at
-  the time of writing). A `v25-testing` pre-release is not published yet.
+- CI on `f1484f6`: GCC run `51643734371` and Neutron run `51643734501` both
+  **SUCCEEDED** (2026-12-24 UTC). Artifacts downloaded and verified; published as
+  **v25-testing** pre-release with 12 assets.
 - **How to revert the base update**: it is one commit on `mainline-android-port`.
   Run `git revert f1484f6` (or reset a private branch to its parent `eec0dc2`).
   `f1484f6` is not a merge and touches no other work. `main` at `ff8875c` only
   merges `mainline-android-port` and adds the two earlier docs commits `6161ddc`
   and `c3f1464`; the pre-update `main` is `6161ddc`.
-- **Zip reversibility**: the previous 22,253,206-byte zip (with the requested
-  session export and member dirs) is preserved as
-  `/home/infiycool-013/Projects/Codex/backup-tulip-team-2026-12-16.zip.bak-v24`
-  before this handoff rebuild. The pre-v24 17,693,278-byte zip from before the
-  session update is preserved as `/tmp/opencode/backup-tulip-team-2026-12-16.zip.old`.
+- **Zip reversibility**: the live zip has been rebuilt as an
+  **information/evidence-only** archive (docs, reports, logs, session exports,
+  checksums, built configs; no source, patches, scripts, binaries or boot images —
+  see `SNAPSHOT-MANIFEST.md` inside and the closing chat message for its final
+  size/SHA-256). Previous zips kept beside it:
+  `backup-tulip-team-2026-12-16.zip.bak-progress` (1,369 files, 21,945,715 B,
+  SHA-256 `7899535afcfeaa2726864a31238288a41d2afb6c0387b57559468b3039fc7a43`),
+  `.bak-handoff` (1,367 files, 21,935,618 B,
+  SHA-256 `12a8bbb0c3a049dfe830e4f0dbd78c18de90235b26b111e1bfd8867672e5d3d4`),
+  `.bak-v24` (22,253,206 B, SHA-256 `e5b0bf03...`); the pre-v24 17,693,278-byte
+  zip is at `/tmp/opencode/backup-tulip-team-2026-12-16.zip.old`.
 
 ## Latest image and handset capture
 
-- Boot image for the known Shenchao panel unit (from v24-testing release assets or
-  `out/tulip-boot-images/`):
+- Boot image for the known Shenchao panel unit (from the v25-testing release assets or
+  `out/tulip-boot-images/`, refreshed from the verified v25 Neutron artifacts):
   - `boot-tulip-shenchao-test.img` — flash with
     `fastboot flash boot boot-tulip-shenchao-test.img`
   - `boot-tulip-test.img` — generic Tulip DTB test image.

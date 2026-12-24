@@ -2,7 +2,8 @@
 
 Snapshot: 25 December 2026 (IST; 24 December UTC). Repo:
 https://github.com/INFIYCOOL/sdm660-android-kernel · active branch
-`mainline-android-port` · default branch `main` (merged to `d6574d3`).
+`mainline-android-port` · default branch `main` (docs merged from
+`mainline-android-port`).
 
 **Nothing here has been validated to boot to the Android homescreen on the
 handset in this cycle. No image is a verified daily driver.** Percentages below
@@ -10,17 +11,23 @@ are rough planning estimates, not measurements.
 
 ## Where things stand
 
-- **Latest published release: v24-testing** (pre-release), Linux
-  `7.3.9-sdm660+`, commit `eec0dc2` on `mainline-android-port`, 12 assets:
-  `Image.gz`, `Image.gz-dtb-tulip`, four DTBs (`tulip`, `tulip-shenchao`,
-  `whyred-shenchao`, `whyred-tianma`), `modules.tar`,
+- **Latest published release: v25-testing** (pre-release), Linux
+  `7.3.11-sdm660+`, commit `f1484f6` on `mainline-android-port` (plus docs-only
+  commits), 12 assets: `Image.gz`, `Image.gz-dtb-tulip`, four DTBs (`tulip`,
+  `tulip-shenchao`, `whyred-shenchao`, `whyred-tianma`), `modules.tar`,
   `sdm660_android_defconfig.built`, `SHA256SUMS`, `boot-tulip-test.img`,
   `boot-tulip-shenchao-test.img`, `boot-whyred-test.img`.
-  CI green: GCC run `51584397839`, Neutron run `51584405394`.
-  Verified: SHA256SUMS OK, all DTBs byte-identical to `dtbs/`, all 99 Tulip
-  modules consistent with `modules.tar` and init load list, three boot images
-  PASS `verify-bootimg.py`.
-- **7.3.11 base update committed but not released yet**: commit `f1484f6` on
+  https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v25-testing
+  CI green: GCC run `51643734371`, Neutron run `51643734501`.
+  Verified for both toolchains: SHA256SUMS 11/11 OK, all DTBs byte-identical to
+  `dtbs/`, all 99 Tulip modules consistent with `modules.tar` and init load list,
+  three boot images PASS `verify-bootimg.py`, built defconfig keeps the config
+  parity gates (`SYSVIPC`, `IP6_NF_NAT`, `IP6_NF_TARGET_MASQUERADE`,
+  `QCOM_MEMSHARE_QMI_SERVICE=m`, plus cpufreq/CPR3/RRADC/WCN3990 SLIM as
+  configured, `QCOM_QSEECOM=y`, `TULIP_QSEECOM` off).
+- **Previous release: v24-testing** (pre-release), Linux `7.3.9-sdm660+`, commit
+  `eec0dc2`, same 12-asset layout, CI green `51584397839` / `51584405394`.
+- **7.3.11 base update (released in v25-testing)**: commit `f1484f6` on
   `mainline-android-port` (parent `eec0dc2`) updates stable from 7.3.9 to
   **7.3.11** on the same sdm660-mainline `7932d6f404de` (7.3.6) pin by adding
   official kernel.org deltas `patch-7.3.9-10.xz` and `patch-7.3.10-11.xz`.
@@ -28,10 +35,7 @@ are rough planning estimates, not measurements.
   the series is now 42 numbered patches (0001–0041 + 0043). Verified locally:
   prepare applies cleanly (also on a repeat run), all four DTBs regenerate
   byte-identical to `dtbs/`, memory/product/stage-firmware/boot-diagnostics/
-  vendor-dtb/storage checks pass, `make -s kernelrelease` is
-  `7.3.11-sdm660+`.
-  CI on `f1484f6`: GCC run `51643734371`, Neutron run `51643734501` — both were
-  still in progress when this snapshot was written. No `v25-testing` release yet.
+  vendor-dtb/storage checks pass, `make -s kernelrelease` is `7.3.11-sdm660+`.
 - **Handset boot state (last capture, older than current release):** reached
   Android second-stage init, mounted five logical volumes and metadata, then
   stalled at `vdc keymaster earlyBootEnded`; Keymaster and Gatekeeper aborted
@@ -42,22 +46,25 @@ are rough planning estimates, not measurements.
   `-EOPNOTSUPP` (heap 27, feature 15; vendor definitions absent from the
   reference). Entropy read returned `ENODEV` on the older image; patch 0022
   (PRNG-EE hwrng) is unvalidated on hardware.
-- **Backup zip at time of writing:** updated with handoff/info docs, no new
-  source or patch files. Before this `PORT-PROGRESS.md` was added it had 1,367
-  files, 21,935,618 bytes, SHA-256
-  `12a8bbb0c3a049dfe830e4f0dbd78c18de90235b26b111e1bfd8867672e5d3d4`.
-  The pre-handoff zip (with the requested session export and member dirs) is
-  preserved at `backup-tulip-team-2026-12-16.zip.bak-v24`: 22,253,206 bytes,
-  SHA-256 `e5b0bf03dda3c27b91597cde61f3f79c7f0ce1a73bbc212f90795e00a9b62b5b`.
-  The pre-v24 zip is at `/tmp/opencode/backup-tulip-team-2026-12-16.zip.old`
-  (17,693,278 bytes). Adding this document changes the live zip's file count,
-  size and SHA-256; the final values are in the closing chat message.
+- **Backup zip:** `/home/infiycool-013/Projects/Codex/backup-tulip-team-2026-12-16.zip`
+  refreshed 25 December 2026 (IST) as an **information/evidence-only** archive:
+  docs, reports, chat/session exports, handset/build logs, checksums, built
+  configs, release notes and CI snapshots. It contains **no kernel or project
+  source code, patches, scripts, compiled binaries or boot images**. The staging
+  directory has the same name; inside the zip, `SNAPSHOT-MANIFEST.md` lists
+  contents and exclusions. Previous zips kept next to it: `.bak-progress`
+  (1,369 files, 21,945,715 B, SHA-256 `7899535a...fc7a43`), `.bak-handoff`
+  (21,935,618 B, SHA-256 `12a8bbb0...`), `.bak-v24` (22,253,206 B, SHA-256
+  `e5b0bf03...`); pre-v24 copy at
+  `/tmp/opencode/backup-tulip-team-2026-12-16.zip.old` (17,693,278 B). The
+  refreshed zip's final file count, size and SHA-256 are reported in the closing
+  chat message.
 
 ## Completion estimate (rough planning numbers)
 
 | Area | Estimate | Basis |
 |---|---|---|
-| Linux 7.3.11 base update + patch series | ~95% | Code committed/pushed; local checks pass; GCC + Neutron CI runs in flight; `v25-testing` not yet published |
+| Linux 7.3.11 base update + patch series | 100% | Committed/pushed; GCC + Neutron CI green; artifacts verified; v25-testing published (hardware validation separate below) |
 | Kernel driver coverage for Tulip | ~85% | Drivers/config build for display/touch/storage/IPA/Q6Voice/audio/WCN3990/sensors/charger/cpufreq etc.; most lack handset validation |
 | Android boot chain (kernel → second-stage init) | ~65–70% | Reaches second-stage init and mounts logical volumes; blocked by Keymaster/Gatekeeper/QSEECom/entropy before Zygote |
 | Handset hardware validation on current images | ~10–15% | Only older serial evidence (eMMC, USB, DRM binding, input4 registration); current images untested on hardware |
@@ -123,14 +130,15 @@ are rough planning estimates, not measurements.
      acceleration (a530 firmware diagnostic loaded pm4/pfp but no workload),
      haptics (0017/0036, registered as input5 on an old boot), LED pattern
      (0037), SD card, buttons.
-6. **Release and housekeeping once 7.3.11 CI finishes:**
-   - If both CI runs pass: publish `v25-testing` pre-release at `f1484f6`
-     (12 standard assets), update release notes/provenance/CI IDs, and refresh
-     this snapshot/zip if wanted. If CI fails: fix forward in a new commit or
-     revert `f1484f6`; do not describe 7.3.11 as verified until green.
+6. **Later base bumps / release housekeeping:**
+   - 7.3.11 release work is done: both CI runs passed, artifacts verified,
+     `v25-testing` pre-release published at `f1484f6` with 12 standard assets,
+     release notes v22–v25 added to `docs/`, handoff docs updated and the backup
+     zip refreshed as information-only.
    - Linux 7.4.0 (upstream sdm660-mainline default branch, released 24 Dec) was
      offered but deferred; 7.3.11 stable was chosen to match the friend's
-     reportedly booting tree.
+     reportedly booting tree. Rebase onto 7.4 later as its own reversible commit
+     if wanted, ideally after handset validation of 7.3.11.
 
 ## Reversibility
 
@@ -138,9 +146,11 @@ are rough planning estimates, not measurements.
   (parent `eec0dc2`, the v24 state). `git revert f1484f6` restores the 7.3.9
   base and the 43-patch v24 series; no history was rewritten or force-pushed. The
   `main` branch merge `d6574d3` only merges the port branch and docs.
-- **Docs**: commit `1bc3c71` and the follow-up commit adding this file contain
+- **Docs**: commits `1bc3c71`, `1122276`, the follow-up docs commit adding
+  v22–v25 release notes under `docs/` and the v25 status update contain
   documentation only, no kernel source changes.
-- **Zip**: previous versions kept alongside the live zip as
-  `backup-tulip-team-2026-12-16.zip.bak-v24` (22,253,206 B) and the pre-v24
-  `.old` copy under `/tmp/opencode` (17,693,278 B); the directory
-  `backup-tulip-team-2026-12-16/` is the source for rebuilding the zip.
+- **Zip**: previous versions kept alongside the live zip as `.bak-progress`
+  (1,369 files, 21,945,715 B), `.bak-handoff` (21,935,618 B) and `.bak-v24`
+  (22,253,206 B); the pre-v24 `.old` copy stays under `/tmp/opencode`
+  (17,693,278 B). The directory `backup-tulip-team-2026-12-16/` is the staging
+  tree used to rebuild the zip.
