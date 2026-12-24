@@ -1,0 +1,1138 @@
+Subject: [PATCH 0039] ASoC/slimbus: WCN3990 Bluetooth SCO audio over the SDM660 SLIMbus
+
+Port of the WCN3990 SLIMbus SCO audio stack from user-why-red's
+android_kernel_xiaomi_sdm660_73 branch sdm660-7.3.y:
+
+- 86c7a28c q6afe: Wait for the ADSP before probing
+- e7cc1073 slimbus: qcom-ngd-ctrl: Fix the register base of even and later NGDs
+- d9aef48a arm64: dts: sdm630: Add the WCN3990 SLIMbus controller
+- 89c82ed8 dt-bindings: slimbus: qcom,slim-ngd: Add SDM660 and describe the NGD number
+- d0e8da07 slimbus: core: Let drivers get the logical address when they use the device
+- dfbca075 dt-bindings: sound: qcom,q6dsp-lpass-ports: Add SLIMBUS_7 and SLIMBUS_8
+- 2948f706 q6afe-dai: Take the SLIMbus channel direction from the DAI
+- 3d45a8ac qdsp6: Add the SLIMBUS_7 and SLIMBUS_8 ports
+- 816134aa dt-bindings: qcom,q6dsp-lpass-ports: Add qcom,slimbus-dev-id
+- 1fdae05c q6afe: Start SLIMbus ports on the controller that DT names
+- 3b815bcb q6voice-dai: Add SLIMBUS_7 to the voice routing
+- 46d7d406 ASoC: codecs: Add a driver for the WCN3990 Bluetooth SCO audio on SLIMbus
+- c2c40ed3 qcom: sm8250: Support SLIMbus codecs and Bluetooth SCO on SDM660
+- 77e73c16 arm64: dts: sdm630: Run SLIMBUS_7 and SLIMBUS_8 on the WCN3990 SLIMbus
+
+refactor of 3d45a8ac+816134aa: 3d45a8ac changes LPASS_MAX_PORT in
+sound/soc/qcom/common.h to (SLIMBUS_8_TX + 1) and the q6dsp-lpass-ports
+driver relies on the new port ids; both are included above.
+
+Not included: 10af398c (sdm660_defconfig) and df819b8e (whyred sound card
+SCO links), the former is folded into configs/sdm660_android_defconfig as
+CONFIG_SND_SOC_WCN3990_SLIM=m; the latter targets the whyred &sound node that
+does not exist in this tree.
+diff --git a/Documentation/devicetree/bindings/slimbus/qcom,slim-ngd.yaml b/Documentation/devicetree/bindings/slimbus/qcom,slim-ngd.yaml
+index 27a92b79c..fe9976bfa 100644
+--- a/Documentation/devicetree/bindings/slimbus/qcom,slim-ngd.yaml
++++ b/Documentation/devicetree/bindings/slimbus/qcom,slim-ngd.yaml
+@@ -18,9 +18,13 @@ description:
+ 
+ properties:
+   compatible:
+-    enum:
+-      - qcom,slim-ngd-v1.5.0        # for MSM8996
+-      - qcom,slim-ngd-v2.1.0        # for SDM845
++    oneOf:
++      - enum:
++          - qcom,slim-ngd-v1.5.0        # for MSM8996
++          - qcom,slim-ngd-v2.1.0        # for SDM845
++      - items:
++          - const: qcom,sdm660-slim-ngd
++          - const: qcom,slim-ngd-v1.5.0
+ 
+   reg:
+     maxItems: 1
+@@ -55,6 +59,10 @@ patternProperties:
+     properties:
+       reg:
+         maxItems: 1
++        description:
++          NGD number, counted across the SoC's SLIMbus controllers with
++          two NGDs to each, from 1. Odd numbers are the first NGD of a
++          controller, and the second controller's first NGD is 3.
+ 
+     unevaluatedProperties: false
+ 
+diff --git a/Documentation/devicetree/bindings/sound/qcom,q6dsp-lpass-ports.yaml b/Documentation/devicetree/bindings/sound/qcom,q6dsp-lpass-ports.yaml
+index 3b03e2acd..e88c352fa 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,q6dsp-lpass-ports.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,q6dsp-lpass-ports.yaml
+@@ -49,6 +49,16 @@ patternProperties:
+           minimum: 0
+           maximum: 3
+ 
++      qcom,slimbus-dev-id:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        enum: [0, 1]
++        default: 0
++        description:
++          SLIMbus controller of the DSP that a SLIMbus dai runs on, for
++          SoCs with more than one.
++            0 = First SLIMbus controller
++            1 = Second SLIMbus controller
++
+       qcom,tdm-sync-mode:
+         $ref: /schemas/types.yaml#/definitions/uint32
+         enum: [0, 1, 2]
+diff --git a/arch/arm64/boot/dts/qcom/sdm630.dtsi b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+index d00f7f267..ee9c0d7d9 100644
+--- a/arch/arm64/boot/dts/qcom/sdm630.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+@@ -2421,6 +2421,29 @@ dmic2-data-pins {
+ 			};
+ 		};
+ 
++		slimbam_qca: dma-controller@15204000 {
++			compatible = "qcom,bam-v1.7.0";
++			qcom,controlled-remotely;
++			reg = <0x15204000 0x20000>;
++			num-channels = <13>;
++			interrupts = <GIC_SPI 292 IRQ_TYPE_LEVEL_HIGH>;
++			#dma-cells = <1>;
++			qcom,ee = <1>;
++			qcom,num-ees = <4>;
++			status = "disabled";
++		};
++
++		slim_qca: slim-ngd@15240000 {
++			compatible = "qcom,sdm660-slim-ngd", "qcom,slim-ngd-v1.5.0";
++			reg = <0x15240000 0x2c000>;
++			interrupts = <GIC_SPI 291 IRQ_TYPE_LEVEL_HIGH>;
++			dmas = <&slimbam_qca 3>, <&slimbam_qca 4>;
++			dma-names = "rx", "tx";
++			#address-cells = <1>;
++			#size-cells = <0>;
++			status = "disabled";
++		};
++
+ 		lpass_codec: audio-codec@152c0000 {
+ 			compatible = "qcom,msm8916-wcd-digital-codec";
+ 			reg = <0x152c0000 0x400>;
+@@ -2495,6 +2518,27 @@ q6afedai: dais {
+ 							#address-cells = <1>;
+ 							#size-cells = <0>;
+ 							#sound-dai-cells = <1>;
++
++							/* On the WCN3990 SLIMbus, slim_qca */
++							dai@155 {
++								reg = <SLIMBUS_7_RX>;
++								qcom,slimbus-dev-id = <1>;
++							};
++
++							dai@156 {
++								reg = <SLIMBUS_7_TX>;
++								qcom,slimbus-dev-id = <1>;
++							};
++
++							dai@157 {
++								reg = <SLIMBUS_8_RX>;
++								qcom,slimbus-dev-id = <1>;
++							};
++
++							dai@158 {
++								reg = <SLIMBUS_8_TX>;
++								qcom,slimbus-dev-id = <1>;
++							};
+ 						};
+ 					};
+ 
+diff --git a/drivers/slimbus/core.c b/drivers/slimbus/core.c
+index ee6318e24..e04b81b7b 100644
+--- a/drivers/slimbus/core.c
++++ b/drivers/slimbus/core.c
+@@ -69,6 +69,9 @@ static int slim_device_probe(struct device *dev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (sbdrv->laddr_on_use)
++		return 0;
++
+ 	/* try getting the logical address after probe */
+ 	ret = slim_get_logical_addr(sbdev);
+ 	if (!ret) {
+diff --git a/drivers/slimbus/qcom-ngd-ctrl.c b/drivers/slimbus/qcom-ngd-ctrl.c
+index 6e8941571..710307370 100644
+--- a/drivers/slimbus/qcom-ngd-ctrl.c
++++ b/drivers/slimbus/qcom-ngd-ctrl.c
+@@ -1548,8 +1548,13 @@ static int of_qcom_slim_ngd_register(struct device *parent,
+ 			kfree(ngd);
+ 			return ret;
+ 		}
+-		ngd->base = ctrl->base + ngd->id * data->offset +
+-					(ngd->id - 1) * data->size;
++		/*
++		 * NGDs are numbered across controllers, two to each: odd
++		 * numbers are the first NGD of a controller, even ones the
++		 * second, and id >> 1 is the controller's hardware instance.
++		 */
++		ngd->base = ctrl->base + data->offset +
++			    ((ngd->id - 1) % 2) * data->size;
+ 
+ 		return 0;
+ 	}
+diff --git a/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h b/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
+index 50d20ae08..cd28a7996 100644
+--- a/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
++++ b/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
+@@ -158,6 +158,10 @@
+ #define LPI_MI2S_TX_6		152
+ #define VOICE_RECORD_RX		153
+ #define VOICE_RECORD_TX		154
++#define SLIMBUS_7_RX		155
++#define SLIMBUS_7_TX		156
++#define SLIMBUS_8_RX		157
++#define SLIMBUS_8_TX		158
+ 
+ #define LPASS_CLK_ID_PRI_MI2S_IBIT	1
+ #define LPASS_CLK_ID_PRI_MI2S_EBIT	2
+diff --git a/include/linux/slimbus.h b/include/linux/slimbus.h
+index ca6f1da4b..0c409a634 100644
+--- a/include/linux/slimbus.h
++++ b/include/linux/slimbus.h
+@@ -80,6 +80,10 @@ struct slim_device {
+  * @driver: SLIMbus device drivers should initialize name and owner field of
+  *	    this structure
+  * @id_table: List of SLIMbus devices supported by this driver
++ * @laddr_on_use: The device is only on the bus while something outside the
++ *		  driver powers it up, so do not get its logical address at
++ *		  probe: the driver calls slim_get_logical_addr() itself
++ *		  before it talks to the device.
+  */
+ 
+ struct slim_driver {
+@@ -90,6 +94,7 @@ struct slim_driver {
+ 				 enum slim_device_status s);
+ 	struct device_driver		driver;
+ 	const struct slim_device_id	*id_table;
++	bool				laddr_on_use;
+ };
+ #define to_slim_driver(d) container_of_const(d, struct slim_driver, driver)
+ 
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+index 299a3a21a..98c76b79b 100644
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -2535,6 +2535,18 @@ config SND_SOC_WCD939X_SDW
+ 	  The WCD9390/9395 is a audio codec IC Integrated in
+ 	  Qualcomm SoCs like SM8650.
+ 
++config SND_SOC_WCN3990_SLIM
++	tristate "WCN3990 Bluetooth SCO audio over SLIMbus"
++	depends on SLIMBUS
++	help
++	  Enable support for the Bluetooth SCO audio of the Qualcomm
++	  WCN3990, which it carries to the ADSP on SLIMbus on SoCs like
++	  SDM660. It lets a sound card run Bluetooth calls in the ADSP
++	  instead of over the HCI transport.
++
++	  To compile this driver as a module, choose M here: the module
++	  will be called snd-soc-wcn3990-slim.
++
+ config SND_SOC_WM0010
+ 	tristate
+ 	depends on SPI_MASTER
+diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
+index 4ce1ad780..e9d5afb71 100644
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -366,6 +366,7 @@ snd-soc-wcd938x-y := wcd938x.o
+ snd-soc-wcd938x-sdw-y := wcd938x-sdw.o
+ snd-soc-wcd939x-y := wcd939x.o
+ snd-soc-wcd939x-sdw-y := wcd939x-sdw.o
++snd-soc-wcn3990-slim-y := wcn3990-slim.o
+ snd-soc-wm-adsp-y := wm_adsp.o
+ snd-soc-wm-adsp-test-y := wm_adsp_fw_find_test.o
+ snd-soc-wm0010-y := wm0010.o
+@@ -821,6 +822,7 @@ ifdef CONFIG_SND_SOC_WCD939X_SDW
+ # avoid link failure by forcing sdw code built-in when needed
+ obj-$(CONFIG_SND_SOC_WCD939X) += snd-soc-wcd939x-sdw.o
+ endif
++obj-$(CONFIG_SND_SOC_WCN3990_SLIM)	+= snd-soc-wcn3990-slim.o
+ obj-$(CONFIG_SND_SOC_WM0010)	+= snd-soc-wm0010.o
+ obj-$(CONFIG_SND_SOC_WM1250_EV1) += snd-soc-wm1250-ev1.o
+ obj-$(CONFIG_SND_SOC_WM2000)	+= snd-soc-wm2000.o
+diff --git a/sound/soc/codecs/wcn3990-slim.c b/sound/soc/codecs/wcn3990-slim.c
+new file mode 100644
+index 000000000..d062b781b
+--- /dev/null
++++ b/sound/soc/codecs/wcn3990-slim.c
+@@ -0,0 +1,328 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Bluetooth SCO audio of the Qualcomm WCN3990 over SLIMbus
++ *
++ * Copyright (c) 2026, Santhosh <santhosh.user.why.red@gmail.com>
++ *
++ * The port registers, port numbers and channels follow the downstream
++ * btfm SLIMbus driver for this chip.
++ *
++ * The WCN3990 carries SCO voice to and from the ADSP on SLIMbus, the ADSP
++ * being the bus manager. The chip only takes part in the bus while its
++ * Bluetooth side is powered, so the streams can only run while Bluetooth
++ * is on, which is the only time there is SCO audio.
++ */
++
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/slimbus.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++#define SLIM_MANF_ID_QCOM		0x217
++#define SLIM_PROD_CODE_WCN3990		0x220
++
++/* The slave registers are value elements past the user area offset */
++#define WCN3990_REG(r)			(0x800 + (r))
++#define WCN3990_RX_PORT_CFG(n)		WCN3990_REG(0x40 + (n))
++#define WCN3990_TX_PORT_CFG(n)		WCN3990_REG(0x50 + (n))
++#define WCN3990_PORT_EN			BIT(0)
++#define WCN3990_PORT_WM(n)		((n) << 1)
++#define WCN3990_TX_PORT_MULTI_CHNL_0(n)	WCN3990_REG(0x100 + 4 * (n))
++#define WCN3990_RX_PORT_MULTI_CHNL_0(n)	WCN3990_REG(0x180 + 4 * (n))
++#define WCN3990_TX_PORT_OR_UR_CFG(n)	WCN3990_REG(0x1f0 + (n))
++#define WCN3990_OVERRUN_RECOVERY	BIT(1)
++#define WCN3990_UNDERRUN_RECOVERY	BIT(0)
++
++/* Receive ports are numbered after the 16 transmit ones */
++#define WCN3990_SCO_TX_PORT		0
++#define WCN3990_SCO_RX_PORT		16
++
++/*
++ * Data channels of the SCO streams; the ADSP side of each stream is set
++ * up on the same channel, which the machine driver passes on.
++ */
++#define WCN3990_SCO_RX_CH		157
++#define WCN3990_SCO_TX_CH		159
++
++enum {
++	WCN3990_SCO_RX,
++	WCN3990_SCO_TX,
++	WCN3990_NUM_DAIS,
++};
++
++struct wcn3990_dai {
++	struct slim_stream_runtime *sruntime;
++	struct slim_stream_config sconfig;
++	unsigned int ch;
++	bool prepared;
++};
++
++struct wcn3990_slim {
++	struct slim_device *sdev;
++	struct slim_device *ifd;
++	struct wcn3990_dai dai[WCN3990_NUM_DAIS];
++};
++
++static int wcn3990_port_enable(struct wcn3990_slim *wcn, int id, bool enable)
++{
++	struct slim_device *ifd = wcn->ifd;
++	int ret;
++
++	if (id == WCN3990_SCO_RX) {
++		unsigned int n = WCN3990_SCO_RX_PORT - 16;
++
++		if (!enable)
++			return slim_writeb(ifd, WCN3990_RX_PORT_CFG(n), 0);
++
++		ret = slim_writeb(ifd, WCN3990_RX_PORT_MULTI_CHNL_0(n), BIT(n));
++		if (ret)
++			return ret;
++
++		return slim_writeb(ifd, WCN3990_RX_PORT_CFG(n),
++				   WCN3990_PORT_EN | WCN3990_PORT_WM(0xb));
++	}
++
++	if (!enable)
++		return slim_writeb(ifd, WCN3990_TX_PORT_CFG(WCN3990_SCO_TX_PORT), 0);
++
++	ret = slim_writeb(ifd, WCN3990_TX_PORT_MULTI_CHNL_0(WCN3990_SCO_TX_PORT),
++			  BIT(WCN3990_SCO_TX_PORT));
++	if (ret)
++		return ret;
++
++	ret = slim_writeb(ifd, WCN3990_TX_PORT_OR_UR_CFG(WCN3990_SCO_TX_PORT),
++			  WCN3990_OVERRUN_RECOVERY | WCN3990_UNDERRUN_RECOVERY);
++	if (ret)
++		return ret;
++
++	return slim_writeb(ifd, WCN3990_TX_PORT_CFG(WCN3990_SCO_TX_PORT),
++			   WCN3990_PORT_EN | WCN3990_PORT_WM(1));
++}
++
++static int wcn3990_hw_params(struct snd_pcm_substream *substream,
++			     struct snd_pcm_hw_params *params,
++			     struct snd_soc_dai *dai)
++{
++	struct wcn3990_slim *wcn = snd_soc_component_get_drvdata(dai->component);
++	struct wcn3990_dai *d = &wcn->dai[dai->id];
++	struct slim_stream_config *cfg = &d->sconfig;
++	int ret;
++
++	/* The ADSP gives both devices their addresses once they are present */
++	ret = slim_get_logical_addr(wcn->sdev);
++	if (!ret)
++		ret = slim_get_logical_addr(wcn->ifd);
++	if (ret) {
++		dev_err(dai->dev, "not on the bus, is Bluetooth on? %d\n", ret);
++		return -ENODEV;
++	}
++
++	if (d->prepared) {
++		slim_stream_unprepare(d->sruntime);
++		d->prepared = false;
++	}
++
++	ret = wcn3990_port_enable(wcn, dai->id, true);
++	if (ret) {
++		dev_err(dai->dev, "failed to set up the port: %d\n", ret);
++		return ret;
++	}
++
++	cfg->rate = params_rate(params);
++	cfg->bps = params_width(params);
++	cfg->ch_count = 1;
++	cfg->chs = &d->ch;
++	cfg->direction = substream->stream;
++	cfg->port_mask = BIT(dai->id == WCN3990_SCO_RX ? WCN3990_SCO_RX_PORT :
++						    WCN3990_SCO_TX_PORT);
++
++	ret = slim_stream_prepare(d->sruntime, cfg);
++	if (ret) {
++		dev_err(dai->dev, "failed to prepare the stream: %d\n", ret);
++		wcn3990_port_enable(wcn, dai->id, false);
++		return ret;
++	}
++	d->prepared = true;
++
++	return 0;
++}
++
++static int wcn3990_hw_free(struct snd_pcm_substream *substream,
++			   struct snd_soc_dai *dai)
++{
++	struct wcn3990_slim *wcn = snd_soc_component_get_drvdata(dai->component);
++	struct wcn3990_dai *d = &wcn->dai[dai->id];
++
++	if (!d->prepared)
++		return 0;
++
++	slim_stream_unprepare(d->sruntime);
++	d->prepared = false;
++
++	return wcn3990_port_enable(wcn, dai->id, false);
++}
++
++static int wcn3990_trigger(struct snd_pcm_substream *substream, int cmd,
++			   struct snd_soc_dai *dai)
++{
++	struct wcn3990_slim *wcn = snd_soc_component_get_drvdata(dai->component);
++	struct wcn3990_dai *d = &wcn->dai[dai->id];
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		return slim_stream_enable(d->sruntime);
++	case SNDRV_PCM_TRIGGER_STOP:
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		return slim_stream_disable(d->sruntime);
++	default:
++		return 0;
++	}
++}
++
++static int wcn3990_get_channel_map(const struct snd_soc_dai *dai,
++				   unsigned int *tx_num, unsigned int *tx_slot,
++				   unsigned int *rx_num, unsigned int *rx_slot)
++{
++	struct wcn3990_slim *wcn = snd_soc_component_get_drvdata(dai->component);
++
++	switch (dai->id) {
++	case WCN3990_SCO_RX:
++		if (!rx_num || !rx_slot)
++			return -EINVAL;
++		rx_slot[0] = wcn->dai[dai->id].ch;
++		*rx_num = 1;
++		break;
++	case WCN3990_SCO_TX:
++		if (!tx_num || !tx_slot)
++			return -EINVAL;
++		tx_slot[0] = wcn->dai[dai->id].ch;
++		*tx_num = 1;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops wcn3990_dai_ops = {
++	.hw_params = wcn3990_hw_params,
++	.hw_free = wcn3990_hw_free,
++	.trigger = wcn3990_trigger,
++	.get_channel_map = wcn3990_get_channel_map,
++};
++
++static struct snd_soc_dai_driver wcn3990_dais[] = {
++	[WCN3990_SCO_RX] = {
++		.name = "wcn3990-sco-rx",
++		.id = WCN3990_SCO_RX,
++		.playback = {
++			.stream_name = "SCO Playback",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++			.channels_min = 1,
++			.channels_max = 1,
++		},
++		.ops = &wcn3990_dai_ops,
++	},
++	[WCN3990_SCO_TX] = {
++		.name = "wcn3990-sco-tx",
++		.id = WCN3990_SCO_TX,
++		.capture = {
++			.stream_name = "SCO Capture",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++			.channels_min = 1,
++			.channels_max = 1,
++		},
++		.ops = &wcn3990_dai_ops,
++	},
++};
++
++static const struct snd_soc_component_driver wcn3990_component = {
++	.name = "wcn3990-slim",
++	.endianness = 1,
++};
++
++static void wcn3990_put_ifd(void *data)
++{
++	put_device(data);
++}
++
++static void wcn3990_free_stream(void *data)
++{
++	slim_stream_free(data);
++}
++
++static int wcn3990_slim_probe(struct slim_device *sdev)
++{
++	struct device *dev = &sdev->dev;
++	struct device_node *ifd_np;
++	struct wcn3990_slim *wcn;
++	int i, ret;
++
++	wcn = devm_kzalloc(dev, sizeof(*wcn), GFP_KERNEL);
++	if (!wcn)
++		return -ENOMEM;
++
++	wcn->sdev = sdev;
++
++	ifd_np = of_parse_phandle(dev->of_node, "slim-ifc-dev", 0);
++	if (!ifd_np)
++		return dev_err_probe(dev, -EINVAL, "no interface device\n");
++
++	wcn->ifd = of_slim_get_device(sdev->ctrl, ifd_np);
++	of_node_put(ifd_np);
++	if (!wcn->ifd)
++		return dev_err_probe(dev, -EINVAL, "interface device not found\n");
++
++	ret = devm_add_action_or_reset(dev, wcn3990_put_ifd, &wcn->ifd->dev);
++	if (ret)
++		return ret;
++
++	wcn->dai[WCN3990_SCO_RX].ch = WCN3990_SCO_RX_CH;
++	wcn->dai[WCN3990_SCO_TX].ch = WCN3990_SCO_TX_CH;
++	for (i = 0; i < WCN3990_NUM_DAIS; i++) {
++		struct slim_stream_runtime *rt;
++
++		rt = slim_stream_allocate(sdev, wcn3990_dais[i].name);
++		if (IS_ERR(rt))
++			return PTR_ERR(rt);
++
++		ret = devm_add_action_or_reset(dev, wcn3990_free_stream, rt);
++		if (ret)
++			return ret;
++
++		wcn->dai[i].sruntime = rt;
++	}
++
++	dev_set_drvdata(dev, wcn);
++
++	return devm_snd_soc_register_component(dev, &wcn3990_component,
++					       wcn3990_dais,
++					       ARRAY_SIZE(wcn3990_dais));
++}
++
++static const struct slim_device_id wcn3990_slim_id[] = {
++	{ SLIM_MANF_ID_QCOM, SLIM_PROD_CODE_WCN3990, 1, 0 },
++	{}
++};
++MODULE_DEVICE_TABLE(slim, wcn3990_slim_id);
++
++static struct slim_driver wcn3990_slim_driver = {
++	.driver = {
++		.name = "wcn3990-slim",
++	},
++	.probe = wcn3990_slim_probe,
++	.id_table = wcn3990_slim_id,
++	/* The chip is only on the bus while Bluetooth is on */
++	.laddr_on_use = true,
++};
++module_slim_driver(wcn3990_slim_driver);
++
++MODULE_DESCRIPTION("Qualcomm WCN3990 SLIMbus SCO audio driver");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/common.h b/sound/soc/qcom/common.h
+index 92c3d9f1f..6b5d5fbb8 100644
+--- a/sound/soc/qcom/common.h
++++ b/sound/soc/qcom/common.h
+@@ -7,7 +7,7 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <sound/soc.h>
+ 
+-#define LPASS_MAX_PORT			(VOICE_RECORD_TX + 1)
++#define LPASS_MAX_PORT			(SLIMBUS_8_TX + 1)
+ 
+ struct qcom_snd_tdm_slot_cfg {
+ 	unsigned int tx_mask;
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index 8d49e3d5e..ddc7cccf1 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -25,6 +25,7 @@ struct q6afe_dai_priv_data {
+ 	uint32_t invert_sync;
+ 	uint32_t data_delay;
+ 	uint32_t data_align;
++	uint32_t slim_dev_id;
+ };
+ 
+ struct q6afe_dai_data {
+@@ -42,6 +43,7 @@ static int q6slim_hw_params(struct snd_pcm_substream *substream,
+ 	struct q6afe_dai_data *dai_data = dev_get_drvdata(dai->dev);
+ 	struct q6afe_slim_cfg *slim = &dai_data->port_config[dai->id].slim;
+ 
++	slim->dev_id = dai_data->priv[dai->id].slim_dev_id;
+ 	slim->sample_rate = params_rate(params);
+ 
+ 	switch (params_format(params)) {
+@@ -420,6 +422,7 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 					&dai_data->port_config[dai->id].hdmi);
+ 		break;
+ 	case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++	case SLIMBUS_7_RX ... SLIMBUS_8_TX:
+ 		q6afe_slim_port_prepare(dai_data->port[dai->id],
+ 					&dai_data->port_config[dai->id].slim);
+ 		break;
+@@ -477,7 +480,8 @@ static int q6slim_set_channel_map(struct snd_soc_dai *dai,
+ 	struct q6afe_port_config *pcfg = &dai_data->port_config[dai->id];
+ 	int i;
+ 
+-	if (dai->id & 0x1) {
++	/* Port IDs past SLIMBUS_6 no longer alternate RX and TX */
++	if (snd_soc_dai_get_pcm_stream(dai, SNDRV_PCM_STREAM_CAPTURE)->channels_min) {
+ 		/* TX */
+ 		if (!tx_slot) {
+ 			pr_err("%s: tx slot not found\n", __func__);
+@@ -548,6 +552,8 @@ static const struct snd_soc_dapm_route q6afe_dapm_routes[] = {
+ 	{"Slimbus4 Playback", NULL, "SLIMBUS_4_RX"},
+ 	{"Slimbus5 Playback", NULL, "SLIMBUS_5_RX"},
+ 	{"Slimbus6 Playback", NULL, "SLIMBUS_6_RX"},
++	{"Slimbus7 Playback", NULL, "SLIMBUS_7_RX"},
++	{"Slimbus8 Playback", NULL, "SLIMBUS_8_RX"},
+ 
+ 	{"SLIMBUS_0_TX", NULL, "Slimbus Capture"},
+ 	{"SLIMBUS_1_TX", NULL, "Slimbus1 Capture"},
+@@ -556,6 +562,8 @@ static const struct snd_soc_dapm_route q6afe_dapm_routes[] = {
+ 	{"SLIMBUS_4_TX", NULL, "Slimbus4 Capture"},
+ 	{"SLIMBUS_5_TX", NULL, "Slimbus5 Capture"},
+ 	{"SLIMBUS_6_TX", NULL, "Slimbus6 Capture"},
++	{"SLIMBUS_7_TX", NULL, "Slimbus7 Capture"},
++	{"SLIMBUS_8_TX", NULL, "Slimbus8 Capture"},
+ 
+ 	{"Primary MI2S Playback", NULL, "PRI_MI2S_RX"},
+ 	{"Secondary MI2S Playback", NULL, "SEC_MI2S_RX"},
+@@ -812,6 +820,8 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_4_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_5_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_6_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("SLIMBUS_7_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("SLIMBUS_8_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_0_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_1_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_2_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+@@ -819,6 +829,8 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_4_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_5_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_6_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_OUT("SLIMBUS_7_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_OUT("SLIMBUS_8_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SEN_MI2S_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SEN_MI2S_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("QUIN_MI2S_RX", NULL,
+@@ -1181,6 +1193,12 @@ static void of_q6afe_parse_dai_data(struct device *dev,
+ 				break;
+ 			}
+ 			break;
++		case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++		case SLIMBUS_7_RX ... SLIMBUS_8_TX:
++			/* The first SLIMbus controller unless DT says otherwise */
++			of_property_read_u32(node, "qcom,slimbus-dev-id",
++					     &data->priv[id].slim_dev_id);
++			break;
+ 		default:
+ 			break;
+ 		}
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index a6d045597..eb7349497 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -126,6 +126,10 @@
+ #define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_RX      0x400c
+ /* SLIMbus Tx port on channel 6. */
+ #define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX      0x400d
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX      0x400e
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX      0x400f
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_RX      0x4010
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_TX      0x4011
+ #define AFE_PORT_ID_PRIMARY_MI2S_RX         0x1000
+ #define AFE_PORT_ID_PRIMARY_MI2S_TX         0x1001
+ #define AFE_PORT_ID_SECONDARY_MI2S_RX       0x1002
+@@ -717,6 +721,10 @@ static struct afe_port_map port_maps[AFE_PORT_MAX] = {
+ 				SLIMBUS_5_RX, 1, 1},
+ 	[SLIMBUS_6_RX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_RX,
+ 				SLIMBUS_6_RX, 1, 1},
++	[SLIMBUS_7_RX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX,
++				SLIMBUS_7_RX, 1, 1},
++	[SLIMBUS_8_RX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_RX,
++				SLIMBUS_8_RX, 1, 1},
+ 	[SLIMBUS_0_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_0_TX,
+ 				SLIMBUS_0_TX, 0, 1},
+ 	[SLIMBUS_1_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_1_TX,
+@@ -731,6 +739,10 @@ static struct afe_port_map port_maps[AFE_PORT_MAX] = {
+ 				SLIMBUS_5_TX, 0, 1},
+ 	[SLIMBUS_6_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX,
+ 				SLIMBUS_6_TX, 0, 1},
++	[SLIMBUS_7_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX,
++				SLIMBUS_7_TX, 0, 1},
++	[SLIMBUS_8_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_TX,
++				SLIMBUS_8_TX, 0, 1},
+ 	[PRIMARY_MI2S_RX] = { AFE_PORT_ID_PRIMARY_MI2S_RX,
+ 				PRIMARY_MI2S_RX, 1, 1},
+ 	[PRIMARY_MI2S_TX] = { AFE_PORT_ID_PRIMARY_MI2S_TX,
+@@ -1396,6 +1408,7 @@ void q6afe_slim_port_prepare(struct q6afe_port *port,
+ 	union afe_port_config *pcfg = &port->port_cfg;
+ 
+ 	pcfg->slim_cfg.sb_cfg_minor_version = AFE_API_VERSION_SLIMBUS_CONFIG;
++	pcfg->slim_cfg.slimbus_dev_id = cfg->dev_id;
+ 	pcfg->slim_cfg.sample_rate = cfg->sample_rate;
+ 	pcfg->slim_cfg.bit_width = cfg->bit_width;
+ 	pcfg->slim_cfg.num_channels = cfg->num_channels;
+@@ -1850,6 +1863,8 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_4_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_5_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_0_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_1_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_2_RX:
+@@ -1857,6 +1872,8 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_4_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_5_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_RX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_8_RX:
+ 		cfg_type = AFE_PARAM_ID_SLIMBUS_CONFIG;
+ 		break;
+ 
+@@ -2016,6 +2033,13 @@ static int q6afe_probe(struct apr_device *adev)
+ 	struct q6afe *afe;
+ 	struct device *dev = &adev->dev;
+ 
++	/*
++	 * The AFE service shows up as soon as the audio PD announces it, but
++	 * it rejects commands until the DSP reports all its services up.
++	 */
++	if (!q6core_is_adsp_ready())
++		return dev_err_probe(dev, -EPROBE_DEFER, "ADSP not ready\n");
++
+ 	afe = devm_kzalloc(dev, sizeof(*afe), GFP_KERNEL);
+ 	if (!afe)
+ 		return -ENOMEM;
+diff --git a/sound/soc/qcom/qdsp6/q6afe.h b/sound/soc/qcom/qdsp6/q6afe.h
+index fb1c98296..ec7881d16 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -167,6 +167,7 @@ struct q6afe_hdmi_cfg {
+ 
+ struct q6afe_slim_cfg {
+ 	u32	sample_rate;
++	u16	dev_id;
+ 	u16	bit_width;
+ 	u16	data_format;
+ 	u16	num_channels;
+diff --git a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+index 180642392..8e76f4e40 100644
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+@@ -383,6 +383,68 @@ static struct snd_soc_dai_driver q6dsp_audio_fe_dais[] = {
+ 			.rate_min = 8000,
+ 			.rate_max = 192000,
+ 		},
++	}, {
++		.playback = {
++			.stream_name = "Slimbus7 Playback",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_96000 |
++				 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++				   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 2,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
++		.name = "SLIMBUS_7_RX",
++		.id = SLIMBUS_7_RX,
++
++	}, {
++		.name = "SLIMBUS_7_TX",
++		.id = SLIMBUS_7_TX,
++		.capture = {
++			.stream_name = "Slimbus7 Capture",
++			.rates = SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_8000 |
++				 SNDRV_PCM_RATE_16000 | SNDRV_PCM_RATE_96000 |
++				 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++				   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 8,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
++	}, {
++		.playback = {
++			.stream_name = "Slimbus8 Playback",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_96000 |
++				 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++				   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 2,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
++		.name = "SLIMBUS_8_RX",
++		.id = SLIMBUS_8_RX,
++
++	}, {
++		.name = "SLIMBUS_8_TX",
++		.id = SLIMBUS_8_TX,
++		.capture = {
++			.stream_name = "Slimbus8 Capture",
++			.rates = SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_8000 |
++				 SNDRV_PCM_RATE_16000 | SNDRV_PCM_RATE_96000 |
++				 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++				   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 8,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
+ 	}, {
+ 		.playback = {
+ 			.stream_name = "Primary MI2S Playback",
+@@ -737,6 +799,7 @@ struct snd_soc_dai_driver *q6dsp_audio_ports_set_config(struct device *dev,
+ 			q6dsp_audio_fe_dais[i].ops = cfg->q6hdmi_ops;
+ 			break;
+ 		case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++		case SLIMBUS_7_RX ... SLIMBUS_8_TX:
+ 			q6dsp_audio_fe_dais[i].ops = cfg->q6slim_ops;
+ 			break;
+ 		case SENARY_MI2S_RX ... SENARY_MI2S_TX:
+diff --git a/sound/soc/qcom/qdsp6/q6routing.c b/sound/soc/qcom/qdsp6/q6routing.c
+index de7c04e98..e16f6766c 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -76,6 +76,8 @@
+ 	{ mix_name, "SLIMBUS_4_TX", "SLIMBUS_4_TX" },		\
+ 	{ mix_name, "SLIMBUS_5_TX", "SLIMBUS_5_TX" },		\
+ 	{ mix_name, "SLIMBUS_6_TX", "SLIMBUS_6_TX" },		\
++	{ mix_name, "SLIMBUS_7_TX", "SLIMBUS_7_TX" },		\
++	{ mix_name, "SLIMBUS_8_TX", "SLIMBUS_8_TX" },		\
+ 	{ mix_name, "PRIMARY_TDM_TX_0", "PRIMARY_TDM_TX_0"},	\
+ 	{ mix_name, "PRIMARY_TDM_TX_1", "PRIMARY_TDM_TX_1"},	\
+ 	{ mix_name, "PRIMARY_TDM_TX_2", "PRIMARY_TDM_TX_2"},	\
+@@ -175,6 +177,12 @@
+ 	SOC_SINGLE_EXT("SLIMBUS_6_TX", SLIMBUS_6_TX,			\
+ 		id, 1, 0, msm_routing_get_audio_mixer,			\
+ 		msm_routing_put_audio_mixer),				\
++	SOC_SINGLE_EXT("SLIMBUS_7_TX", SLIMBUS_7_TX,			\
++		id, 1, 0, msm_routing_get_audio_mixer,			\
++		msm_routing_put_audio_mixer),				\
++	SOC_SINGLE_EXT("SLIMBUS_8_TX", SLIMBUS_8_TX,			\
++		id, 1, 0, msm_routing_get_audio_mixer,			\
++		msm_routing_put_audio_mixer),				\
+ 	SOC_SINGLE_EXT("PRIMARY_TDM_TX_0", PRIMARY_TDM_TX_0,		\
+ 		id, 1, 0, msm_routing_get_audio_mixer,			\
+ 		msm_routing_put_audio_mixer),				\
+@@ -595,6 +603,12 @@ static const struct snd_kcontrol_new slimbus_5_rx_mixer_controls[] = {
+ static const struct snd_kcontrol_new slimbus_6_rx_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(SLIMBUS_6_RX) };
+ 
++static const struct snd_kcontrol_new slimbus_7_rx_mixer_controls[] = {
++	Q6ROUTING_RX_MIXERS(SLIMBUS_7_RX) };
++
++static const struct snd_kcontrol_new slimbus_8_rx_mixer_controls[] = {
++	Q6ROUTING_RX_MIXERS(SLIMBUS_8_RX) };
++
+ static const struct snd_kcontrol_new pri_tdm_rx_0_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(PRIMARY_TDM_RX_0) };
+ 
+@@ -821,6 +835,12 @@ static const struct snd_soc_dapm_widget msm_qdsp6_widgets[] = {
+ 	SND_SOC_DAPM_MIXER("SLIMBUS_6_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
+ 			   slimbus_6_rx_mixer_controls,
+ 			   ARRAY_SIZE(slimbus_6_rx_mixer_controls)),
++	SND_SOC_DAPM_MIXER("SLIMBUS_7_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
++			   slimbus_7_rx_mixer_controls,
++			   ARRAY_SIZE(slimbus_7_rx_mixer_controls)),
++	SND_SOC_DAPM_MIXER("SLIMBUS_8_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
++			   slimbus_8_rx_mixer_controls,
++			   ARRAY_SIZE(slimbus_8_rx_mixer_controls)),
+ 	SND_SOC_DAPM_MIXER("PRI_MI2S_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
+ 			   primary_mi2s_rx_mixer_controls,
+ 			   ARRAY_SIZE(primary_mi2s_rx_mixer_controls)),
+@@ -1044,6 +1064,8 @@ static const struct snd_soc_dapm_route intercon[] = {
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_4_RX Audio Mixer", "SLIMBUS_4_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_5_RX Audio Mixer", "SLIMBUS_5_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_6_RX Audio Mixer", "SLIMBUS_6_RX"),
++	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_7_RX Audio Mixer", "SLIMBUS_7_RX"),
++	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_8_RX Audio Mixer", "SLIMBUS_8_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUAT_MI2S_RX Audio Mixer", "QUAT_MI2S_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUIN_MI2S_RX Audio Mixer", "QUIN_MI2S_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("TERT_MI2S_RX Audio Mixer", "TERT_MI2S_RX"),
+diff --git a/sound/soc/qcom/qdsp6/q6voice-dai.c b/sound/soc/qcom/qdsp6/q6voice-dai.c
+index 24c1bec84..84be61466 100644
+--- a/sound/soc/qcom/qdsp6/q6voice-dai.c
++++ b/sound/soc/qcom/qdsp6/q6voice-dai.c
+@@ -188,6 +188,8 @@ static const struct snd_kcontrol_new voice_tx_mixer_controls[] = {
+ 		       q6voice_get_mixer, q6voice_put_mixer),
+ 	SOC_SINGLE_EXT("LPI_MI2S_TX_3", LPI_MI2S_TX_3, 1, 1, 0,
+ 		       q6voice_get_mixer, q6voice_put_mixer),
++	SOC_SINGLE_EXT("SLIMBUS_7_TX", SLIMBUS_7_TX, 1, 1, 0,
++		       q6voice_get_mixer, q6voice_put_mixer),
+ };
+ 
+ static const struct snd_kcontrol_new primary_mi2s_rx_mixer_controls[] = {
+@@ -220,6 +222,11 @@ static const struct snd_kcontrol_new lpi_mi2s_rx_0_mixer_controls[] = {
+ 		       q6voice_get_mixer, q6voice_put_mixer)
+ };
+ 
++static const struct snd_kcontrol_new slimbus_7_rx_mixer_controls[] = {
++	SOC_SINGLE_EXT("CS-Voice", SLIMBUS_7_RX, 0, 1, 0,
++		       q6voice_get_mixer, q6voice_put_mixer)
++};
++
+ static const struct snd_soc_dapm_widget q6voice_dapm_widgets[] = {
+ 	SND_SOC_DAPM_AIF_IN("CS-VOICE_DL1", "CS-VOICE Playback", 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("CS-VOICE_UL1", "CS-VOICE Capture", 0, SND_SOC_NOPM, 0, 0),
+@@ -244,6 +251,9 @@ static const struct snd_soc_dapm_widget q6voice_dapm_widgets[] = {
+ 	SND_SOC_DAPM_MIXER("LPI_MI2S_RX_0 Voice Mixer", SND_SOC_NOPM, 0, 0,
+ 			   lpi_mi2s_rx_0_mixer_controls,
+ 			   ARRAY_SIZE(lpi_mi2s_rx_0_mixer_controls)),
++	SND_SOC_DAPM_MIXER("SLIMBUS_7_RX Voice Mixer", SND_SOC_NOPM, 0, 0,
++			   slimbus_7_rx_mixer_controls,
++			   ARRAY_SIZE(slimbus_7_rx_mixer_controls)),
+ };
+ 
+ static const struct snd_soc_dapm_route q6voice_dapm_routes[] = {
+@@ -253,6 +263,7 @@ static const struct snd_soc_dapm_route q6voice_dapm_routes[] = {
+ 	{ "CS-Voice Capture Mixer",	"QUAT_MI2S_TX",	"QUAT_MI2S_TX" },
+ 	{ "CS-Voice Capture Mixer",	"QUIN_MI2S_TX",	"QUIN_MI2S_TX" },
+ 	{ "CS-Voice Capture Mixer",	"LPI_MI2S_TX_3", "LPI_MI2S_TX_3" },
++	{ "CS-Voice Capture Mixer",	"SLIMBUS_7_TX",	"SLIMBUS_7_TX" },
+ 	{ "CS-VOICE_UL1",		NULL,		"CS-Voice Capture Mixer" },
+ 
+ 	{ "PRI_MI2S_RX Voice Mixer",	"CS-Voice",	"CS-VOICE_DL1" },
+@@ -261,12 +272,14 @@ static const struct snd_soc_dapm_route q6voice_dapm_routes[] = {
+ 	{ "QUAT_MI2S_RX Voice Mixer",	"CS-Voice",	"CS-VOICE_DL1" },
+ 	{ "QUIN_MI2S_RX Voice Mixer",	"CS-Voice",	"CS-VOICE_DL1" },
+ 	{ "LPI_MI2S_RX_0 Voice Mixer",	"CS-Voice",	"CS-VOICE_DL1" },
++	{ "SLIMBUS_7_RX Voice Mixer",	"CS-Voice",	"CS-VOICE_DL1" },
+ 	{ "PRI_MI2S_RX",		NULL,		"PRI_MI2S_RX Voice Mixer" },
+ 	{ "SEC_MI2S_RX",		NULL,		"SEC_MI2S_RX Voice Mixer" },
+ 	{ "TERT_MI2S_RX",		NULL,		"TERT_MI2S_RX Voice Mixer" },
+ 	{ "QUAT_MI2S_RX",		NULL,		"QUAT_MI2S_RX Voice Mixer" },
+ 	{ "QUIN_MI2S_RX",		NULL,		"QUIN_MI2S_RX Voice Mixer" },
+ 	{ "LPI_MI2S_RX_0",		NULL,		"LPI_MI2S_RX_0 Voice Mixer" },
++	{ "SLIMBUS_7_RX",		NULL,		"SLIMBUS_7_RX Voice Mixer" },
+ };
+ 
+ static unsigned int q6voice_reg_read(struct snd_soc_component *component,
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 76dc3a3f4..379f243ba 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -3,6 +3,7 @@
+ 
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+@@ -26,6 +27,50 @@ struct sm8250_snd_data {
+ 	bool usb_offload_jack_setup;
+ 	struct snd_soc_jack dp_jack;
+ 	bool jack_setup;
++	unsigned int sco_rate;
++};
++
++/*
++ * Bluetooth SCO runs at 8 kHz, or 16 kHz for wideband speech, whatever
++ * the rate of the stream the ADSP mixes into it: the audio HAL sets it
++ * for each call.
++ */
++static const char * const sm8250_sco_rate_texts[] = { "8000", "16000" };
++static const unsigned int sm8250_sco_rates[] = { 8000, 16000 };
++static SOC_ENUM_SINGLE_EXT_DECL(sm8250_sco_rate_enum, sm8250_sco_rate_texts);
++
++static int sm8250_sco_rate_get(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
++
++	ucontrol->value.enumerated.item[0] = data->sco_rate == 16000;
++	return 0;
++}
++
++static int sm8250_sco_rate_put(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	unsigned int rate;
++
++	if (item >= ARRAY_SIZE(sm8250_sco_rates))
++		return -EINVAL;
++
++	rate = sm8250_sco_rates[item];
++	if (rate == data->sco_rate)
++		return 0;
++
++	data->sco_rate = rate;
++	return 1;
++}
++
++static const struct snd_kcontrol_new sm8250_sco_controls[] = {
++	SOC_ENUM_EXT("BT SCO Sample Rate", sm8250_sco_rate_enum,
++		     sm8250_sco_rate_get, sm8250_sco_rate_put),
+ };
+ 
+ static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
+@@ -63,6 +108,20 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 	struct snd_interval *channels = hw_param_interval(params,
+ 					SNDRV_PCM_HW_PARAM_CHANNELS);
+ 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++
++	switch (cpu_dai->id) {
++	case SLIMBUS_7_RX:
++	case SLIMBUS_7_TX:
++		/* Bluetooth SCO */
++		rate->min = rate->max = data->sco_rate;
++		channels->min = channels->max = 1;
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++		return 0;
++	default:
++		break;
++	}
+ 
+ 	rate->min = rate->max = 48000;
+ 	channels->min = channels->max = 2;
+@@ -135,6 +194,51 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 	return qcom_snd_sdw_startup(substream);
+ }
+ 
++/* Run the AFE end of a SLIMbus stream on the codec's data channels. */
++static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
++				struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	unsigned int rx_ch[AFE_PORT_MAX_AUDIO_CHAN_CNT];
++	unsigned int tx_ch[AFE_PORT_MAX_AUDIO_CHAN_CNT];
++	unsigned int rx_num = 0, tx_num = 0;
++	struct snd_soc_dai *codec_dai;
++	int ret, i;
++
++	switch (cpu_dai->id) {
++	case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++	case SLIMBUS_7_RX ... SLIMBUS_8_TX:
++		break;
++	default:
++		return 0;
++	}
++
++	for_each_rtd_codec_dais(rtd, i, codec_dai) {
++		ret = snd_soc_dai_get_channel_map(codec_dai, &tx_num, tx_ch,
++						  &rx_num, rx_ch);
++		if (ret == -ENOTSUPP)
++			continue;
++		if (ret) {
++			dev_err(rtd->dev, "failed to get codec channels: %d\n", ret);
++			return ret;
++		}
++
++		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
++			ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL,
++							  rx_num, rx_ch);
++		else
++			ret = snd_soc_dai_set_channel_map(cpu_dai, tx_num, tx_ch,
++							  0, NULL);
++		if (ret && ret != -ENOTSUPP) {
++			dev_err(rtd->dev, "failed to set AFE channels: %d\n", ret);
++			return ret;
++		}
++	}
++
++	return 0;
++}
++
+ static int sm8250_snd_prepare(struct snd_pcm_substream *substream)
+ {
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+@@ -156,6 +260,7 @@ static int sm8250_snd_hw_free(struct snd_pcm_substream *substream)
+ static const struct snd_soc_ops sm8250_be_ops = {
+ 	.startup = sm8250_snd_startup,
+ 	.shutdown = qcom_snd_sdw_shutdown,
++	.hw_params = sm8250_snd_hw_params,
+ 	.hw_free = sm8250_snd_hw_free,
+ 	.prepare = sm8250_snd_prepare,
+ };
+@@ -200,6 +305,12 @@ static int sm8250_platform_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	card->driver_name = of_device_get_match_data(dev);
++	data->sco_rate = 8000;
++	/* SDM660 family: SLIMBUS_7 carries the WCN3990 Bluetooth SCO */
++	if (of_device_is_compatible(dev->of_node, "qcom,sdm660-sndcard")) {
++		card->controls = sm8250_sco_controls;
++		card->num_controls = ARRAY_SIZE(sm8250_sco_controls);
++	}
+ 	sm8250_add_be_ops(card);
+ 	return devm_snd_soc_register_card(dev, card);
+ }
