@@ -34,7 +34,12 @@ and checks `SUBLEVEL = 11`. The `7.3.11-sdm660+` gates in
   `7.3.11-sdm660+`; `scripts/check-tulip-modules.py` on the v24 modules.tar still
   reports all 99 Tulip modules consistent (config unchanged).
 - CI on commit `f1484f6`: build-kernel run `51643734371` (GCC) and
-  build-kernel-neutron run `51643734501` (Neutron); status to be recorded below.
+  build-kernel-neutron run `51643734501` (Neutron) both **SUCCEEDED**. Neutron
+  artifacts verified: `sha256sum -c` 11/11 OK, all four DTBs byte-identical to
+  `dtbs/`, `scripts/check-tulip-modules.py` 99 modules OK, `scripts/verify-bootimg.py`
+  PASS ×3 (Tulip, Tulip Shenchao, whyred with expected IDs), built defconfig keeps
+  the config parity gates. Published as **v25-testing** pre-release (12 assets):
+  https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v25-testing
 
 ## Port additions 0031-0035
 

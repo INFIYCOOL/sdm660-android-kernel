@@ -7,8 +7,9 @@ Linux **7.3.11-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `m
 - Added official kernel.org incremental deltas `patch-7.3.9-10.xz` (7.3.9 → 7.3.10) and `patch-7.3.10-11.xz` (7.3.10 → 7.3.11) to `patches/stable/`, recorded in `SHA256SUMS`. `scripts/prepare-kernel.sh` now runs 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9 → 7.3.10 → 7.3.11 and checks `SUBLEVEL = 11`; the version gates in `scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` expect `7.3.11-sdm660+`.
 - **Patch 0042 retired**: both SLIMbus fixes it carried (`eff2a564` DMA teardown leak, `c7230296` messaging `txn_lock`) are part of stable 7.3.10. The series is now 42 numbered patches: 0001–0041 plus 0043.
 - On a fresh `7932d6f4` checkout `scripts/prepare-kernel.sh` applies the whole series; all four DTBs regenerate byte-identical to committed `dtbs/`; `tests/test-tulip-memory.py`, `tests/test-tulip-product.py`, `tests/test-stage-firmware.sh`, `tests/test-boot-diagnostics.sh`, `tests/test-tulip-vendor-dtb.py` and `scripts/check-tulip-storage.sh` pass; `make -s kernelrelease` reports `7.3.11-sdm660+`.
-- CI on `f1484f6`: GCC run `51643734371`, Neutron run `51643734501` (pending). `v25-testing` pre-release pending (see release notes).
-- Repo default branch: `main` now merges `mainline-android-port` (`ff8875c`) so the GitHub landing page shows the current source, while keeping the earlier report commits `6161ddc` / `c3f1464`.
+- CI on `f1484f6`: GCC run `51643734371` and Neutron run `51643734501` both **SUCCESS**. Neutron artifacts verified: `sha256sum -c` 11/11 OK, four DTBs byte-identical to `dtbs/`, `scripts/check-tulip-modules.py` 99 modules OK, `scripts/verify-bootimg.py` PASS ×3; built defconfig keeps the config parity gates.
+- CI history: v24-testing (`eec0dc2`, runs 51584397839 / 51584405394); **v25-testing** (`f1484f6`, runs 51643734371 / 51643734501) published as a GitHub pre-release with 12 assets.
+- Repo default branch: `main` merges `mainline-android-port` (including the docs-only handoff commits) so the GitHub landing page shows the current source and docs, while keeping the earlier report commits `6161ddc` / `c3f1464`.
 
 ## Landed since 14 December
 
