@@ -58,6 +58,12 @@ q6asm-dai
 q6routing
 q6adm
 q6asm
+q6voice-common
+q6mvm
+q6cvs
+q6cvp
+q6voice
+q6voice-dai
 fastrpc
 qcom_q6v5_pas
 ath10k_snoc
