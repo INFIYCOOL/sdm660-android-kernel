@@ -10,7 +10,7 @@ cd "$kdir"
 cp "$root/configs/sdm660_android_defconfig" arch/arm64/configs/
 make sdm660_android_defconfig
 make -s kernelrelease | tee "$logs/release"
-grep -Fx '7.3.9-sdm660+' "$logs/release"
+grep -Fx '7.3.11-sdm660+' "$logs/release"
 cp .config "$logs/defconfig.built"
 # Build board-only changes on the same pinned sources as the phone kernel.
 make -j"$(nproc)" qcom/sdm636-xiaomi-tulip{,-shenchao}.dtb 2>&1 | tee "$logs/dtb.log"
