@@ -1,0 +1,25 @@
+Subject: [PATCH 0037] leds: trigger: pattern: start with an endless repeat count
+
+Port of commit b1ce8a06 ("leds: trigger: pattern: Start with an endless
+repeat count") from user-why-red's android_kernel_xiaomi_sdm660_73, branch
+sdm660-7.3.y.
+
+pattern_trig_activate() left data->repeat at zero while marking the trigger
+indefinite. The LED trigger core reads repeat as the number of remaining
+repetitions, so a freshly activated pattern stopped after the first pass
+before the first userspace write set the count.
+
+Initialise both last_repeat and repeat to -1 (endless).
+diff --git a/drivers/leds/trigger/ledtrig-pattern.c b/drivers/leds/trigger/ledtrig-pattern.c
+index 8f9cbe54..50745079 100644
+--- a/drivers/leds/trigger/ledtrig-pattern.c
++++ b/drivers/leds/trigger/ledtrig-pattern.c
+@@ -478,7 +478,7 @@ static int pattern_trig_activate(struct led_classdev *led_cdev)
+ 
+ 	data->type = PATTERN_TYPE_SW;
+ 	data->is_indefinite = true;
+-	data->last_repeat = -1;
++	data->last_repeat = data->repeat = -1;
+ 	mutex_init(&data->lock);
+ 	data->led_cdev = led_cdev;
+ 	led_set_trigger_data(led_cdev, data);
