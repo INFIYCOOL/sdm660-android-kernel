@@ -1,0 +1,824 @@
+From 788716ef82c4e71d97b0739de679768fe8638a85 Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 11:17:11 +0530
+Subject: [PATCH 1/6] Include Tulip eMMC numbering in the standalone 7.3 series
+
+---
+ ...4-dts-qcom-tulip-number-emmc-as-mmc0.patch | 24 +++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+ create mode 100644 series-7.3/0008-arm64-dts-qcom-tulip-number-emmc-as-mmc0.patch
+
+diff --git a/series-7.3/0008-arm64-dts-qcom-tulip-number-emmc-as-mmc0.patch b/series-7.3/0008-arm64-dts-qcom-tulip-number-emmc-as-mmc0.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..48b157fd419e39d29fc025c6230e5e794627ecde
+--- /dev/null
++++ b/series-7.3/0008-arm64-dts-qcom-tulip-number-emmc-as-mmc0.patch
+@@ -0,0 +1,24 @@
++From: SDM660 port maintainers
++Subject: [PATCH] arm64: dts: qcom: match Tulip bootloader eMMC numbering
++
++LK passes a verity backing device on mmcblk0p61. The SoC aliases
++register the soldered eMMC as mmc1 and the card slot as mmc2 on
++Tulip. Number these hosts explicitly at the board level so both panel
++variants expose the internal storage at the bootloader's device index.
++
++diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++@@ -14,6 +14,12 @@
++ #include <dt-bindings/sound/qcom,q6afe.h>
++ #include <dt-bindings/sound/qcom,q6asm.h>
++ 
+++&{/aliases} {
+++	/delete-property/ mmc2;
+++	mmc0 = &sdhc_1;
+++	mmc1 = &sdhc_2;
+++};
+++
++ /delete-node/ &zap_shader_region;
++ 
++ / {
+-- 
+2.56.1
+
+
+From 980986fc55a8c6e555df8abb39d55af0b18a8c23 Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 12:02:11 +0530
+Subject: [PATCH 2/6] Boot Tulip with generic AOSP first-stage init and board
+ storage configuration
+
+---
+ .../device/generic/sdm660/tulip/fstab.logical |  2 +
+ .../device/generic/sdm660/tulip/fstab.ramdisk |  6 ++-
+ docs/TULIP_ANDROID_FIRST_STAGE.md             | 17 +++++++
+ scripts/make-tulip-adb-image.sh               | 30 ++---------
+ scripts/make-tulip-android-image.sh           | 51 +++++++++++++++++++
+ scripts/tulip-firmware.sh                     | 31 +++++++++++
+ tests/qemu/first-stage-handoff.c              | 23 +++++++++
+ tests/qemu/test-android-first-stage.sh        | 49 ++++++++++++++++++
+ 8 files changed, 180 insertions(+), 29 deletions(-)
+ create mode 100644 docs/TULIP_ANDROID_FIRST_STAGE.md
+ create mode 100755 scripts/make-tulip-android-image.sh
+ create mode 100644 scripts/tulip-firmware.sh
+ create mode 100644 tests/qemu/first-stage-handoff.c
+ create mode 100755 tests/qemu/test-android-first-stage.sh
+
+diff --git a/android/device/generic/sdm660/tulip/fstab.logical b/android/device/generic/sdm660/tulip/fstab.logical
+index b0cb53d16f1a8cba6ef63431cc5efb56fa72ef49..e8fd1c177493b19cca6c606bf0778f6ce1dbf8c1 100644
+--- a/android/device/generic/sdm660/tulip/fstab.logical
++++ b/android/device/generic/sdm660/tulip/fstab.logical
+@@ -1,4 +1,6 @@
++system /system erofs ro wait,logical,first_stage_mount
+ system /system ext4 noatime,ro,errors=panic wait,logical,first_stage_mount
++vendor /vendor erofs ro wait,logical,first_stage_mount
+ vendor /vendor ext4 noatime,ro,errors=panic wait,logical,first_stage_mount
+ /dev/block/platform/soc@0/c0c4000.mmc/by-name/userdata /data ext4 discard,noatime,noauto_da_alloc,data=ordered,user_xattr,barrier=1 wait,formattable,fileencryption=aes-256-xts:aes-256-cts:v2,quota
+ /devices/platform/soc@0/c084000.mmc/mmc_host/mmc*	auto	auto	defaults	voldmanaged=sdcard1:auto
+diff --git a/android/device/generic/sdm660/tulip/fstab.ramdisk b/android/device/generic/sdm660/tulip/fstab.ramdisk
+index 000e49278904765fef53fd5bac6bb05e54e7cb65..90666f7906b7faee79b70bd72100f713f09b321c 100644
+--- a/android/device/generic/sdm660/tulip/fstab.ramdisk
++++ b/android/device/generic/sdm660/tulip/fstab.ramdisk
+@@ -1,4 +1,6 @@
+-/dev/block/platform/soc@0/c0c4000.mmc/by-name/system /system ext4 noatime,ro,errors=panic wait,first_stage_mount
+-/dev/block/platform/soc@0/c0c4000.mmc/by-name/vendor /vendor ext4 noatime,ro,errors=panic wait,first_stage_mount
++/dev/block/by-name/system /system erofs ro wait,first_stage_mount
++/dev/block/by-name/system /system ext4 noatime,ro,errors=panic wait,first_stage_mount
++/dev/block/by-name/vendor /vendor erofs ro wait,first_stage_mount
++/dev/block/by-name/vendor /vendor ext4 noatime,ro,errors=panic wait,first_stage_mount
+ /dev/block/platform/soc@0/c0c4000.mmc/by-name/userdata /data ext4 discard,noatime,noauto_da_alloc,data=ordered,user_xattr,barrier=1 wait,formattable,fileencryption=aes-256-xts:aes-256-cts:v2,quota
+ /devices/platform/soc@0/c084000.mmc/mmc_host/mmc*	auto	auto	defaults	voldmanaged=sdcard1:auto
+diff --git a/docs/TULIP_ANDROID_FIRST_STAGE.md b/docs/TULIP_ANDROID_FIRST_STAGE.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccfb17f751591552bc9237ef00c7a0f5a6e0217d
+--- /dev/null
++++ b/docs/TULIP_ANDROID_FIRST_STAGE.md
+@@ -0,0 +1,17 @@
++# Tulip Android first-stage boot
++
++This image starts the ARM64 Android 16 (API 36) first-stage init from Google's AOSP SDK, selects the Shenchao device tree, and includes the Tulip GPU firmware. Android init reads the board fstab, mounts system and vendor, switches root, and attempts to execute the installed system's `/system/bin/init selinux_setup`. The diagnostic countdown and its private ADB daemon live in the separate keyed image.
++
++## Build on a PC
++
++Use the `arm64-v8a/ramdisk.img` member of [Google's API 36 revision 2 AOSP SDK archive](https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip). The builder checks the SDK ramdisk and init digests, discards the emulator-specific archive and uses the supplied Neutron artifact's Image.gz and board DTB. Dependencies include bash, bsdtar, lz4, gzip, curl, Python 3, and sha256sum.
++
++```bash
++unzip -p arm64-v8a-36_r02.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
++bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-physical.img physical
++bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-logical.img logical system
++```
++
++Use the physical image when system and vendor have filesystem signatures. Use the second image when system holds Android LP geometry and backs retrofit logical partitions. The builder accepts a different metadata partition name for other layouts, and `TULIP_FSTAB` can supply the installation's matching mount and verification configuration. GPT labels alone cannot distinguish these layouts. The keyed diagnostic logs filesystem signatures and can be used to identify the layout.
++
++The production kernel and DTB are for Tulip. The virtual-disk test boots the same physical-layout ramdisk against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
+diff --git a/scripts/make-tulip-adb-image.sh b/scripts/make-tulip-adb-image.sh
+index 07b0fb23505b246a0187a8a93496f79bfea26fad..bed1058eb9795a0a8df7c2a62bac5b49e463a4dc 100755
+--- a/scripts/make-tulip-adb-image.sh
++++ b/scripts/make-tulip-adb-image.sh
+@@ -49,35 +49,11 @@ if (words != 64 or n.bit_length() != 2048 or exponent not in (3, 65537)
+ pathlib.Path(sys.argv[2]).write_text(token + " tulip-diagnostic\n")
+ PY
+ 
+-fetch() {
+-    local name=$1 url=$2 digest=$3
+-    if [[ -n ${ADB_BUILD_CACHE:-} && -f "$ADB_BUILD_CACHE/$name" ]]; then
+-        cp "$ADB_BUILD_CACHE/$name" "$stage/$name"
+-    else
+-        curl --fail --location --silent --show-error --retry 2 "$url" -o "$stage/$name"
+-    fi
+-    (cd "$stage" && printf '%s  %s\n' "$digest" "$name" | sha256sum -c -)
+-}
+-
+-fetch sdbd-arm64.tgz \
++source "$repo/scripts/tulip-firmware.sh"
++fetch "$stage" sdbd-arm64.tgz \
+     https://github.com/openbfdev/sdbd/releases/download/nightly/sdbd-linux-aarch64.tar.gz \
+     8bb8ef926706ab62bea1285757e69a10eba813fd3a16c9eb76983cf70b2b4932
+-# Both the vendor A509 table and mainline request these two A530 microcode files.
+-fw_base=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/e08b01ffbcfea57ec1ce97ed20f11520cc09a906
+-fetch a530_pm4.fw "$fw_base/qcom/a530_pm4.fw" 6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f
+-fetch a530_pfp.fw "$fw_base/qcom/a530_pfp.fw" 7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286
+-fetch LICENSE.qcom "$fw_base/LICENSES/LICENSE.qcom" be904cd28cb292b80cdb6cf412ab0d9159d431671e987ad433c1f62e0988a9bc
+-fetch NOTICE.qcom "$fw_base/LICENSES/NOTICE.qcom" fa43e1b9a13b341a07adca9dbe73d0f9072d7966fdfe811c01f0dd2872d7309a
+-# The board DT supplies this exact filename to request_firmware_direct().
+-# The Tulip vendor ELF contains the metadata, signature and loadable segment.
+-zap_base=https://raw.githubusercontent.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/466518cfbaa8dfc70f3cd83adbc989537cbe48f8
+-fetch a512_zap.elf "$zap_base/qcom/a512_zap.elf" 9f82d9646c312968ace68f259d288958b35a11e2900cd4600cf91a1d2bbdbc82
+-fw_dir="$ramdisk/lib/firmware/qcom"
+-install -d "$fw_dir"
+-install -m 0644 "$stage/a512_zap.elf" "$ramdisk/lib/firmware/a512_zap.mbn"
+-install -m 0644 "$stage"/a530_{pm4,pfp}.fw "$fw_dir/"
+-install -m 0644 "$stage/LICENSE.qcom" "$fw_dir/LICENSE.qcom.txt"
+-install -m 0644 "$stage/NOTICE.qcom" "$fw_dir/NOTICE.qcom.txt"
++stage_tulip_gpu_firmware "$stage" "$ramdisk"
+ 
+ tar -xzOf "$stage/sdbd-arm64.tgz" ./bin/sdbd > "$jail/bin/sdbd"
+ chmod 0755 "$jail/bin/sdbd"
+diff --git a/scripts/make-tulip-android-image.sh b/scripts/make-tulip-android-image.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..37ac4f66d034fee405c50f28e66eee755266dcf2
+--- /dev/null
++++ b/scripts/make-tulip-android-image.sh
+@@ -0,0 +1,51 @@
++#!/usr/bin/env bash
++# Use Google's AOSP API 36 r02 ARM64 generic first-stage init on Tulip.
++set -euo pipefail
++if (( $# < 4 || $# > 5 )); then
++    echo "Usage: $0 KERNEL_DIR SDK_RAMDISK.img OUTPUT.img physical|logical [LP_METADATA_PARTITION]" >&2
++    exit 2
++fi
++repo=$(cd "$(dirname "$0")/.." && pwd)
++kernel=$(realpath "$1")
++sdk=$(realpath "$2")
++out=$(realpath -m "$3")
++device="$repo/android/device/generic/sdm660/tulip"
++cmdline="console=tty0 printk.devkmsg=on ignore_loglevel panic=5 rdinit=/init"
++cmdline+=" androidboot.hardware=tulip androidboot.boot_devices=soc@0/c0c4000.mmc"
++case "$4:$#" in
++    physical:4) fstab="$device/fstab.ramdisk" ;;
++    logical:5)
++        [[ $5 =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid LP metadata partition name" >&2; exit 2; }
++        fstab="$device/fstab.logical"
++        cmdline+=" androidboot.super_partition=$5" ;;
++    *) echo "Use physical, or logical followed by the partition containing LP metadata." >&2; exit 2 ;;
++esac
++fstab=$(realpath "${TULIP_FSTAB:-$fstab}")
++mkdir -p "$(dirname "$out")"
++stage=$(mktemp -d "$(dirname "$out")/.android-boot.XXXXXXXX")
++trap 'rm -rf -- "$stage"' EXIT
++printf '%s  %s\n' 216cc9bc4f4ade4a1b300b6d79e6907f07517d61d131b91dac2bad70854f901c "$sdk" | sha256sum -c -
++lz4 -dc "$sdk" > "$stage/sdk.cpio"
++# The SDK ramdisk concatenates generic and emulator-specific archives. libarchive
++# reads up to the first trailer, preserving Android's /init and /dev nodes.
++root="$stage/board"
++mkdir -p "$root/first_stage_ramdisk"
++install -m 0644 "$fstab" "$root/first_stage_ramdisk/fstab.tulip"
++source "$repo/scripts/tulip-firmware.sh"
++stage_tulip_gpu_firmware "$stage" "$root"
++bsdtar --format=newc --uid 0 --gid 0 -cf "$stage/ramdisk.cpio" "@$stage/sdk.cpio" \
++    -C "$root" first_stage_ramdisk lib
++bsdtar -xOf "$stage/ramdisk.cpio" init | sha256sum | grep -q '^791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b '
++bsdtar -tf "$stage/ramdisk.cpio" > "$stage/entries"
++if grep -Eq 'ranchu|^lib/modules(/|$)' "$stage/entries"; then
++    echo "Unexpected emulator contents in Tulip ramdisk" >&2; exit 1
++fi
++gzip -n -9 < "$stage/ramdisk.cpio" > "$stage/ramdisk.gz"
++dtb="$kernel/sdm636-xiaomi-tulip-shenchao.dtb"
++TMPDIR="$stage" CMDLINE="$cmdline" bash "$repo/scripts/make-bootimg.sh" \
++    --kernel "$kernel/Image.gz" --dtb "$dtb" --ramdisk "$stage/ramdisk.gz" --out "$stage/boot.img"
++python3 "$repo/scripts/verify-bootimg.py" "$stage/boot.img" --image "$kernel/Image.gz" \
++    --dtb "$dtb" --test-init --expect-page 4096 --exact-ids \
++    --expect-msm-id '0x159 0' --expect-board-id '0x40008 0'
++mv "$stage/boot.img" "$out"
++sha256sum "$out"
+diff --git a/scripts/tulip-firmware.sh b/scripts/tulip-firmware.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..fcfab0800e571486e2482c9d881c0c4f7fc02d98
+--- /dev/null
++++ b/scripts/tulip-firmware.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# Shared by the Tulip Android and ADB image builders.
++fetch() {
++    local stage=$1 name=$2 url=$3 digest=$4
++    if [[ -n ${ADB_BUILD_CACHE:-} && -f "$ADB_BUILD_CACHE/$name" ]]; then
++        cp "$ADB_BUILD_CACHE/$name" "$stage/$name"
++    else
++        curl --fail --location --silent --show-error --retry 2 "$url" -o "$stage/$name"
++    fi
++    (cd "$stage" && printf '%s  %s\n' "$digest" "$name" | sha256sum -c -)
++}
++
++stage_tulip_gpu_firmware() {
++    local stage=$1 ramdisk=$2 fw_base zap_base fw_dir
++    # Both the vendor A509 table and mainline request these two A530 microcode files.
++    fw_base=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/e08b01ffbcfea57ec1ce97ed20f11520cc09a906
++    fetch "$stage" a530_pm4.fw "$fw_base/qcom/a530_pm4.fw" 6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f
++    fetch "$stage" a530_pfp.fw "$fw_base/qcom/a530_pfp.fw" 7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286
++    fetch "$stage" LICENSE.qcom "$fw_base/LICENSES/LICENSE.qcom" be904cd28cb292b80cdb6cf412ab0d9159d431671e987ad433c1f62e0988a9bc
++    fetch "$stage" NOTICE.qcom "$fw_base/LICENSES/NOTICE.qcom" fa43e1b9a13b341a07adca9dbe73d0f9072d7966fdfe811c01f0dd2872d7309a
++    # The board DT supplies this exact filename to request_firmware_direct().
++    # The Tulip vendor ELF contains the metadata, signature and loadable segment.
++    zap_base=https://raw.githubusercontent.com/M0Rf30/postmarketos-vendor-xiaomi-tulip/466518cfbaa8dfc70f3cd83adbc989537cbe48f8
++    fetch "$stage" a512_zap.elf "$zap_base/qcom/a512_zap.elf" 9f82d9646c312968ace68f259d288958b35a11e2900cd4600cf91a1d2bbdbc82
++    fw_dir="$ramdisk/lib/firmware/qcom"
++    install -d "$fw_dir"
++    install -m 0644 "$stage/a512_zap.elf" "$ramdisk/lib/firmware/a512_zap.mbn"
++    install -m 0644 "$stage"/a530_{pm4,pfp}.fw "$fw_dir/"
++    install -m 0644 "$stage/LICENSE.qcom" "$fw_dir/LICENSE.qcom.txt"
++    install -m 0644 "$stage/NOTICE.qcom" "$fw_dir/NOTICE.qcom.txt"
++}
+diff --git a/tests/qemu/first-stage-handoff.c b/tests/qemu/first-stage-handoff.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..56fed6a51fe73ed64f1a4ad35142d01b537a8f42
+--- /dev/null
++++ b/tests/qemu/first-stage-handoff.c
+@@ -0,0 +1,23 @@
++/* Runs on a synthetic system partition only after AOSP init switches root. */
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/reboot.h>
++#include <sys/stat.h>
++#include <sys/statvfs.h>
++#include <unistd.h>
++
++int main(int argc, char **argv)
++{
++    struct stat root, vendor;
++    struct statvfs root_fs, vendor_fs;
++    int log = open("/dev/kmsg", O_WRONLY);
++    int ok = getpid() == 1 && argc == 2 && !strcmp(argv[1], "selinux_setup") &&
++             stat("/", &root) == 0 && stat("/vendor", &vendor) == 0 &&
++             root.st_dev != vendor.st_dev && access("/vendor/qemu-vendor-marker", R_OK) == 0 &&
++             statvfs("/", &root_fs) == 0 && (root_fs.f_flag & ST_RDONLY) &&
++             statvfs("/vendor", &vendor_fs) == 0 && (vendor_fs.f_flag & ST_RDONLY);
++    dprintf(log, "<5>ANDROID FIRST STAGE HANDOFF %s\n", ok ? "PASS" : "FAIL");
++    reboot(RB_POWER_OFF);
++    return 1;
++}
+diff --git a/tests/qemu/test-android-first-stage.sh b/tests/qemu/test-android-first-stage.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..5a9049872373d80b6c0f4406f0fc7dda7c13c0cd
+--- /dev/null
++++ b/tests/qemu/test-android-first-stage.sh
+@@ -0,0 +1,49 @@
++#!/usr/bin/env bash
++# Test the actual Tulip physical-layout ramdisk on a virtual GPT disk.
++set -euo pipefail
++repo=$(cd "$(dirname "$0")/../.." && pwd)
++kernel=$(realpath "${1:?QEMU-capable ARM64 kernel Image}")
++img=$(realpath "${2:?Tulip first-stage boot.img}")
++out=$(realpath -m "${3:?new test output directory}")
++mkdir -p "$out"
++work=$(mktemp -d "$out/fixture.XXXXXXXX")
++trap 'rm -rf -- "$work"' EXIT
++python3 - "$img" "$work/ramdisk.gz" <<'PY'
++import struct, sys
++from pathlib import Path
++data = Path(sys.argv[1]).read_bytes()
++assert data[:8] == b'ANDROID!'
++ksize, _, rsize, _, _, _, _, page = struct.unpack_from('<8I', data, 8)
++start = page + ((ksize + page - 1) // page) * page
++Path(sys.argv[2]).write_bytes(data[start:start+rsize])
++PY
++mkdir -p "$work/system"/{dev,sys,proc,mnt,metadata,debug_ramdisk,second_stage_resources,vendor,system/bin} "$work/vendor"
++touch "$work/vendor/qemu-vendor-marker"
++"${CC:-aarch64-linux-gnu-gcc}" -static -Os -o "$work/system/system/bin/init" "$repo/tests/qemu/first-stage-handoff.c"
++for part in system vendor; do
++    truncate -s 24M "$work/$part.ext4"
++    mkfs.ext4 -q -F -d "$work/$part" "$work/$part.ext4"
++done
++truncate -s 52M "$work/disk.img"
++uuid=01020304-0506-0708-090a-0b0c0d0e0f10
++sfdisk "$work/disk.img" <<TABLE
++label: gpt
++unit: sectors
++
++start=2048, size=49152, name=system, uuid=$uuid
++start=51200, size=49152, name=vendor
++TABLE
++dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
++dd if="$work/vendor.ext4" of="$work/disk.img" bs=1M seek=25 conv=notrunc status=none
++log="$out/android-first-stage.log"
++status=0
++timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-reboot \
++    -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
++    -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
++    -device virtio-blk-device,drive=system \
++    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid" \
++    > "$log" 2>&1 || status=$?
++tail -40 "$log"
++test "$status" = 0
++grep -Fq 'ANDROID FIRST STAGE HANDOFF PASS' "$log"
++grep -Fq 'reboot: Power down' "$log"
+-- 
+2.56.1
+
+
+From 6d66190ab718e848a9bf858a6c19aa764f491b01 Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 12:02:11 +0530
+Subject: [PATCH 3/6] Exercise Android first-stage mounts and the init handoff
+ in QEMU
+
+---
+ .github/workflows/bughunt-qemu.yml | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/.github/workflows/bughunt-qemu.yml b/.github/workflows/bughunt-qemu.yml
+index d416f0c900f1870c5f5e1709535aa79ab7a7e1c3..9a0804232ca85aee2111218497020c2ce43bdc36 100644
+--- a/.github/workflows/bughunt-qemu.yml
++++ b/.github/workflows/bughunt-qemu.yml
+@@ -4,6 +4,11 @@ name: bughunt-qemu
+ # Catches the class of bug that static review missed once already (sleeping allocation in an atomic tracepoint probe).
+ on:
+   workflow_dispatch:
++    inputs:
++      android_first_stage:
++        description: "Also exercise AOSP first-stage mounts with a virtual GPT disk"
++        type: boolean
++        default: false
+ 
+ jobs:
+   qemu:
+@@ -28,6 +33,9 @@ jobs:
+           cd linux
+           make sdm660_android_defconfig
+           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
++          if [[ "${{ inputs.android_first_stage }}" == true ]]; then
++            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable VIRTIO_BLK
++          fi
+           make olddefconfig
+           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
+             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
+@@ -44,6 +52,19 @@ jobs:
+       - name: Run in QEMU and judge the console log
+         run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log
+ 
++      - name: Check AOSP init mounts system and vendor and switches root
++        if: inputs.android_first_stage
++        run: |
++          set -euo pipefail
++          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs
++          cd out-qemu
++          curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o sdk.zip
++          unzip -p sdk.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
++          rm sdk.zip
++          cd ..
++          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
++          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu
++
+       - uses: actions/upload-artifact@v4
+         if: always()
+         with:
+-- 
+2.56.1
+
+
+From f88e078c1df57b044cb0c6b3646884823afe0ce2 Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 16:18:32 +0530
+Subject: [PATCH 4/6] Give Android a discoverable SCSI boot disk in the QEMU
+ fixture
+
+---
+ .github/workflows/bughunt-qemu.yml     | 2 +-
+ tests/qemu/test-android-first-stage.sh | 4 +++-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/.github/workflows/bughunt-qemu.yml b/.github/workflows/bughunt-qemu.yml
+index 9a0804232ca85aee2111218497020c2ce43bdc36..5cfd32a42f04e72e15444ca3007f354d10bf3cff 100644
+--- a/.github/workflows/bughunt-qemu.yml
++++ b/.github/workflows/bughunt-qemu.yml
+@@ -34,7 +34,7 @@ jobs:
+           make sdm660_android_defconfig
+           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
+           if [[ "${{ inputs.android_first_stage }}" == true ]]; then
+-            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable VIRTIO_BLK
++            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD
+           fi
+           make olddefconfig
+           for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
+diff --git a/tests/qemu/test-android-first-stage.sh b/tests/qemu/test-android-first-stage.sh
+index 5a9049872373d80b6c0f4406f0fc7dda7c13c0cd..157dfd6311176bb3800781f550d0b3937b47a334 100755
+--- a/tests/qemu/test-android-first-stage.sh
++++ b/tests/qemu/test-android-first-stage.sh
+@@ -37,10 +37,12 @@ dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek=1 conv=notrunc status=n
+ dd if="$work/vendor.ext4" of="$work/disk.img" bs=1M seek=25 conv=notrunc status=none
+ log="$out/android-first-stage.log"
+ status=0
++# Android 16 classifies a UUID-selected boot disk by its MMC, NVMe or SCSI
++# ancestor. Give the test disk a SCSI ancestor so init creates by-name links.
+ timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-reboot \
+     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
+     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
+-    -device virtio-blk-device,drive=system \
++    -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
+     -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid" \
+     > "$log" 2>&1 || status=$?
+ tail -40 "$log"
+-- 
+2.56.1
+
+
+From 607274d92ab927f2a723ee9e03576e35fee8f0fc Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 16:41:32 +0530
+Subject: [PATCH 5/6] Exercise retrofit LP metadata and an EROFS vendor in
+ first-stage CI
+
+---
+ .github/workflows/bughunt-qemu.yml     |   6 ++--
+ docs/TULIP_ANDROID_FIRST_STAGE.md      |  12 +++++++-
+ tests/qemu/lp-metadata.gz              | Bin 0 -> 1481 bytes
+ tests/qemu/test-android-first-stage.sh |  40 ++++++++++++++++++-------
+ 4 files changed, 45 insertions(+), 13 deletions(-)
+ create mode 100644 tests/qemu/lp-metadata.gz
+
+diff --git a/.github/workflows/bughunt-qemu.yml b/.github/workflows/bughunt-qemu.yml
+index 5cfd32a42f04e72e15444ca3007f354d10bf3cff..b1aeeef1c14b8abceadcb7d79c2444c818676b72 100644
+--- a/.github/workflows/bughunt-qemu.yml
++++ b/.github/workflows/bughunt-qemu.yml
+@@ -56,14 +56,16 @@ jobs:
+         if: inputs.android_first_stage
+         run: |
+           set -euo pipefail
+-          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs
++          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs erofs-utils
+           cd out-qemu
+           curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o sdk.zip
+           unzip -p sdk.zip arm64-v8a/ramdisk.img > sdk-ramdisk.img
+           rm sdk.zip
+           cd ..
+           bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
+-          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu
++          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu/physical
++          bash scripts/make-tulip-android-image.sh out-73 out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
++          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
+ 
+       - uses: actions/upload-artifact@v4
+         if: always()
+diff --git a/docs/TULIP_ANDROID_FIRST_STAGE.md b/docs/TULIP_ANDROID_FIRST_STAGE.md
+index ccfb17f751591552bc9237ef00c7a0f5a6e0217d..cd41715e5e67a81180fc1340218ec18b9b06082e 100644
+--- a/docs/TULIP_ANDROID_FIRST_STAGE.md
++++ b/docs/TULIP_ANDROID_FIRST_STAGE.md
+@@ -14,4 +14,14 @@ bash scripts/make-tulip-android-image.sh out-73 sdk-ramdisk.img boot-tulip-logic
+ 
+ Use the physical image when system and vendor have filesystem signatures. Use the second image when system holds Android LP geometry and backs retrofit logical partitions. The builder accepts a different metadata partition name for other layouts, and `TULIP_FSTAB` can supply the installation's matching mount and verification configuration. GPT labels alone cannot distinguish these layouts. The keyed diagnostic logs filesystem signatures and can be used to identify the layout.
+ 
+-The production kernel and DTB are for Tulip. The virtual-disk test boots the same physical-layout ramdisk against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
++The production kernel and DTB are for Tulip. The virtual-disk test boots both layouts against a QEMU-configured kernel. A second-stage test executable placed exclusively on the fixture's system partition checks PID 1, the SELinux setup argument, and independent read-only system and vendor mounts before powering off. The test executable is never placed in a phone image.
++
++The retrofit fixture uses a GPT disk with one physical partition named `system`. Its LP metadata maps logical `system` (ext4) and `vendor` (EROFS) inside that partition. To reproduce the synthetic metadata with the Android host tools:
++
++```bash
++lpmake --device system:54525952 --super-name system --metadata-size 65536 --metadata-slots 1 \
++    --partition system:readonly:25165824 --partition vendor:readonly:25165824 \
++    --force-full-image --output super.raw
++lpdump super.raw
++head -c 1048576 super.raw | gzip -n -9 > lp-metadata.gz
++```
+diff --git a/tests/qemu/lp-metadata.gz b/tests/qemu/lp-metadata.gz
+new file mode 100644
+index 0000000000000000000000000000000000000000..92a9c5750471bb95576c7c6f3813b6a44c5ce645
+GIT binary patch
+literal 1481
+zcmb2|=3oE;Cg!&{HhND<lwtqyeafp{p0P%S#tTpOO?svs#pgQfOR0e64(;yK%I~{&
+zE!FtXz&<gfq=-MJX>*|C71xDJ4=4)6v<6F6>FL=veLB{0{`u3>?~nifWb^*B-R<8l
+zf(#4{ANE&Qte+vx_x0$BUj3JMyOXcxmw(TDyMJxp)Ac>aA79^B5^wb<qBeAojB95B
+zYwR~31_p*d|Ct#W82-=t^7o?k%7FNGnWO53-(76irG-CQYtG$z>umGYtrHvPzDYa(
+z{N(%H;gdTxtZe4(lC$0WH)H>`{S!~cO5BRB*>7`qyGg{a4YvO)HvHRanC|ZJ*e7w>
+z&F^h{x);rV&i-=3*R=VZn)`Lax%~g_J9Z@hYh|KY{4DEwpGB!YUsgU%+_W@*@BX@L
+z&$#)E&Ua1yX8x(<Ts*tV%yTQwz6ZGu6m(?bAL2{i_uunu{blt;!>)6;`l~|I-9q_$
+zBQ>t%$*oz}%kw71yxPvc?*86cJ}ws@e!TMa#ml$uzqkJD4S9Fy!o5eopT69;^x&oT
+zw?B_Je_h{eY3<bJoHnaA|HSSIE{|&!U!S!T4yub>Co=C(ZExrOSDz2%>@z9<H^b%h
+zj2FSD52twFud4sM=B&8flX;@rZ}XqLoD+L?*2|t-f9%Ng&ZxH05Eu;sI)}i&H|(=a
+LKG!iY2rvKu#J&RE
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/qemu/test-android-first-stage.sh b/tests/qemu/test-android-first-stage.sh
+index 157dfd6311176bb3800781f550d0b3937b47a334..342ef7f7b0ebf1c6ce6490552731f6392a7dc2f3 100755
+--- a/tests/qemu/test-android-first-stage.sh
++++ b/tests/qemu/test-android-first-stage.sh
+@@ -1,10 +1,11 @@
+ #!/usr/bin/env bash
+-# Test the actual Tulip physical-layout ramdisk on a virtual GPT disk.
++# Test the actual Tulip Android ramdisk on a virtual GPT disk.
+ set -euo pipefail
+ repo=$(cd "$(dirname "$0")/../.." && pwd)
+ kernel=$(realpath "${1:?QEMU-capable ARM64 kernel Image}")
+ img=$(realpath "${2:?Tulip first-stage boot.img}")
+ out=$(realpath -m "${3:?new test output directory}")
++layout=${4:-physical}
+ mkdir -p "$out"
+ work=$(mktemp -d "$out/fixture.XXXXXXXX")
+ trap 'rm -rf -- "$work"' EXIT
+@@ -20,21 +21,40 @@ PY
+ mkdir -p "$work/system"/{dev,sys,proc,mnt,metadata,debug_ramdisk,second_stage_resources,vendor,system/bin} "$work/vendor"
+ touch "$work/vendor/qemu-vendor-marker"
+ "${CC:-aarch64-linux-gnu-gcc}" -static -Os -o "$work/system/system/bin/init" "$repo/tests/qemu/first-stage-handoff.c"
+-for part in system vendor; do
+-    truncate -s 24M "$work/$part.ext4"
+-    mkfs.ext4 -q -F -d "$work/$part" "$work/$part.ext4"
+-done
+-truncate -s 52M "$work/disk.img"
++truncate -s 24M "$work/system.ext4"
++mkfs.ext4 -q -F -d "$work/system" "$work/system.ext4"
+ uuid=01020304-0506-0708-090a-0b0c0d0e0f10
+-sfdisk "$work/disk.img" <<TABLE
++boot_args="androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid"
++case "$layout" in
++    physical)
++        truncate -s 24M "$work/vendor.fs"
++        mkfs.ext4 -q -F -d "$work/vendor" "$work/vendor.fs"
++        truncate -s 52M "$work/disk.img"
++        sfdisk "$work/disk.img" <<TABLE
+ label: gpt
+ unit: sectors
+ 
+ start=2048, size=49152, name=system, uuid=$uuid
+ start=51200, size=49152, name=vendor
+ TABLE
+-dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
+-dd if="$work/vendor.ext4" of="$work/disk.img" bs=1M seek=25 conv=notrunc status=none
++        system_offset=1; vendor_offset=25 ;;
++    logical-system)
++        mkfs.erofs "$work/vendor.fs" "$work/vendor"
++        truncate -s 56M "$work/disk.img"
++        sfdisk "$work/disk.img" <<TABLE
++label: gpt
++unit: sectors
++
++start=2048, size=106496, name=system, uuid=$uuid
++TABLE
++        # LP geometry and two read-only linear extents inside GPT's system.
++        gzip -dc "$repo/tests/qemu/lp-metadata.gz" | dd of="$work/disk.img" bs=1M seek=1 conv=notrunc status=none
++        system_offset=2; vendor_offset=26
++        boot_args+=" androidboot.super_partition=system" ;;
++    *) echo "Unknown test layout: $layout" >&2; exit 2 ;;
++esac
++dd if="$work/system.ext4" of="$work/disk.img" bs=1M seek="$system_offset" conv=notrunc status=none
++dd if="$work/vendor.fs" of="$work/disk.img" bs=1M seek="$vendor_offset" conv=notrunc status=none
+ log="$out/android-first-stage.log"
+ status=0
+ # Android 16 classifies a UUID-selected boot disk by its MMC, NVMe or SCSI
+@@ -43,7 +63,7 @@ timeout 240 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1536M -nographic -no-
+     -kernel "$kernel" -initrd "$work/ramdisk.gz" -nic none \
+     -drive "file=$work/disk.img,format=raw,if=none,id=system,snapshot=on" \
+     -device virtio-scsi-device,id=scsi0 -device scsi-hd,drive=system,bus=scsi0.0 \
+-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init androidboot.hardware=tulip androidboot.boot_part_uuid=$uuid" \
++    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=-1 loglevel=7 rdinit=/init $boot_args" \
+     > "$log" 2>&1 || status=$?
+ tail -40 "$log"
+ test "$status" = 0
+-- 
+2.56.1
+
+
+From ded90f0fa5a4cc510b2f3094be7a81c0e8b035eb Mon Sep 17 00:00:00 2001
+From: INFIYCOOL <akshamarora14@gmail.com>
+Date: Sat, 5 Dec 2026 21:28:19 +0530
+Subject: [PATCH 6/6] Document Tulip handoff and preserve passing emulator
+ console excerpts
+
+---
+ handoff/tulip-7.3.6/NEXT.md                 | 23 ++++++++++++
+ handoff/tulip-7.3.6/README.md               | 36 +++++++++++++++++++
+ handoff/tulip-7.3.6/VALIDATION.md           | 33 +++++++++++++++++
+ handoff/tulip-7.3.6/logs/logical-system.log | 40 +++++++++++++++++++++
+ handoff/tulip-7.3.6/logs/physical.log       | 40 +++++++++++++++++++++
+ 5 files changed, 172 insertions(+)
+ create mode 100644 handoff/tulip-7.3.6/NEXT.md
+ create mode 100644 handoff/tulip-7.3.6/README.md
+ create mode 100644 handoff/tulip-7.3.6/VALIDATION.md
+ create mode 100644 handoff/tulip-7.3.6/logs/logical-system.log
+ create mode 100644 handoff/tulip-7.3.6/logs/physical.log
+
+diff --git a/handoff/tulip-7.3.6/NEXT.md b/handoff/tulip-7.3.6/NEXT.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..2844b8e2b935d1e34fa72f3c8f3b9dddace239ba
+--- /dev/null
++++ b/handoff/tulip-7.3.6/NEXT.md
+@@ -0,0 +1,23 @@
++# Next session
++
++## Owner's scope
++
++Work on Tulip, the Redmi Note 6 Pro, as a ROM-independent SDM636/SDM660 mainline Android port. Use the permitted PC folders `/home/infiycool-013/Projects/Github/` and `/home/infiycool-013/Projects/Codex/`. Put each project in its own folder. Only push to `mainline-android-port` on INFIYOP/sdm660-android-kernel. The owner reserves main and releases for separate work. Prefer GitHub Actions for full builds. Provide reviewable mbox or ZIP updates. Leave whyred aside. The latest testing instruction is **emulator only**. The owner handles the phone and has no removable SD card.
++
++## Next milestone
++
++1. **Boot real Android second-stage userspace in the emulator.** Start from passing run 47513459226. Preserve the two small mount fixtures as regression tests and add a separate test using compatible generic ARM64 system and vendor images with real `/system/bin/init`, linker, libraries and SELinux policies. Use a disposable virtual disk. An Infinity X download is not a prerequisite. Check system-as-root layout, Android version, fstab coverage and policy compatibility before interpreting failures.
++2. **Collect a stricter success signal.** Capture the first SELinux setup or second-stage init error. Once policy loads, check service-manager registration, Binder devices and zygote startup. Record `sys.boot_completed=1` or an equivalent end-to-end framework signal before claiming Android boots. The current handoff marker alone cannot prove that.
++3. **Keep evidence tied to the test environment.** QEMU covers storage discovery, device mapper and early userspace. Phone display, signed GPU execution, touch, audio, modem, Wi-Fi, Bluetooth, suspend and charging need separate hardware evidence once the owner changes the testing scope. A registered framebuffer alone cannot establish GPU acceleration.
++4. **When handset testing is authorized again**, first obtain the stored diagnostic's system and vendor signature lines. A filesystem signature points to the physical path. LP geometry in system identifies the retrofit test candidate. Check other partition names, filesystems, AVB and encryption settings against the actual installation. The Android images package the port's fstab and may need additional installation-specific mount entries for e.g. product or system_ext. Real first-stage failures can occur before Android starts adbd. Earlier pstore retrieval was inconclusive.
++
++## Repeat or diagnose the current tests
++
++```bash
++gh workflow run bughunt-qemu.yml --repo INFIYOP/sdm660-android-kernel \
++  --ref mainline-android-port -f android_first_stage=true
++```
++
++Use the Actions job console or the `qemu-bughunt` artifact. Look for successful mount lines, `Switching root to '/system'`, `ANDROID FIRST STAGE HANDOFF PASS` and a clean power down in **each** layout. If there is a failure, preserve the log, identify the first failing mount or exec and compare against the last green run.
++
++The vendor 4.19 tree was used for board and panel reference. The kernel, device tree and generic Android first-stage packaging are maintained separately so support for a device does not depend on a particular ROM. [4.19 reference](https://github.com/INFIYOP/android_kernel_xiaomi_sdm660_419/tree/back-susfs-bakasu-test) · [Pinned mainline kernel](https://github.com/sdm660-mainline/linux/commit/0118400a8373373d698f86f4a123f190d423a7ca)
+diff --git a/handoff/tulip-7.3.6/README.md b/handoff/tulip-7.3.6/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..25e5dadc942f65c273dfad3edcd2bb7353fa0610
+--- /dev/null
++++ b/handoff/tulip-7.3.6/README.md
+@@ -0,0 +1,36 @@
++# Tulip mainline port | Claude handoff | 5 December 2026
++
++**Resume from `mainline-android-port`.** The kernel is Linux 7.3.6. Android first-stage init has mounted system and vendor and switched root on two QEMU layouts. The next milestone is the installed system's real init loading SELinux policy and starting second-stage services. The last hardware capture is from a 7.2.3 diagnostic. There is no confirmed Android boot to the lock screen on Tulip. [Test evidence](VALIDATION.md) · [Next work and owner instructions](NEXT.md)
++
++## What is backed up
++
++| File in this directory | Use |
++|---|---|
++| `port-from-v14.mbox` | Source changes and handoff documents since main commit `b3b51a8c5f9fd5e6ca92d2f5d1b406b6b9653c15`. Apply once on that base. It includes the standalone series fix and first-stage work. Earlier port work is already in that base. |
++| `images/boot-tulip-android-7.3.6-physical.img` | Shenchao board, Neutron kernel, generic AOSP API 36 first-stage init, physical system and vendor. |
++| `images/boot-tulip-android-7.3.6-logical-system.img` | Same kernel and init; Android logical partitions with LP metadata in the physical system partition. |
++| `images/boot-tulip-shenchao-adb-7.3.6-788716e.img` | Diagnostic countdown with authenticated ADB, GPU firmware and read-only partition-signature reporting. Access uses the existing PC diagnostic key. |
++| `SHA256SUMS` | SHA-256 of the three image files and the review mbox. Verify from this directory with `sha256sum -c SHA256SUMS`. |
++| `logs/` | Last 40 QEMU console lines printed by the passing Actions job for each Android layout. |
++
++The separate **local backup ZIP** in the Codex project's `review/` directory includes a standalone Git bundle with branch history and these image blobs, plus the handoff documents and mbox for immediate review. To restore after extracting it in the permitted projects folder:
++
++```bash
++git clone -b mainline-android-port tulip-port.bundle sdm660-android-kernel-restored
++cd sdm660-android-kernel-restored/handoff/tulip-7.3.6
++sha256sum -c SHA256SUMS
++```
++
++For patch review on a clean checkout of the v14 base, use `git am /path/to/port-from-v14.mbox`. A clone of the backed-up branch already contains these commits. The packed images are delivered alongside the mbox. The private ADB credential stays on its original PC. To make a diagnostic for another PC, build against that PC's public key with `scripts/make-tulip-adb-image.sh`.
++
++## Where to look in the source
++
++| Area | Entry points |
++|---|---|
++| Kernel revision, patches, configuration | `scripts/prepare-kernel.sh`, `patches/000*.patch`, `configs/sdm660_android_defconfig`. Kernel source is pinned to `0118400a8373373d698f86f4a123f190d423a7ca`. |
++| Android first-stage packaging | `scripts/make-tulip-android-image.sh`, `android/device/generic/sdm660/tulip/fstab.ramdisk`, `fstab.logical`, and `scripts/tulip-firmware.sh`. [Build inputs, commands and fixture reproduction](../../docs/TULIP_ANDROID_FIRST_STAGE.md) |
++| Keyed diagnostics | `scripts/make-tulip-adb-image.sh`, `scripts/capture-tulip-adb-log.sh`, `tests/minimal-initramfs/`. The capture script targets the diagnostic USB serial. |
++| Emulator verification | `.github/workflows/bughunt-qemu.yml`, `tests/qemu/test-android-first-stage.sh`, `tests/qemu/first-stage-handoff.c`. Enable the workflow input `android_first_stage=true`. |
++| PC workspace | Kernel checkout at `/home/infiycool-013/Projects/Github/sdm660-android-kernel-port`. Review archives at `/home/infiycool-013/Projects/Codex/sdm660-android-kernel/review`. Earlier local phone captures are in `out/tulip-adb/`. |
++
++The port reuses the verified 7.3.6 Neutron kernel in `out-73/`. The PC only repacks the ramdisk. Google's ARM64 API 36 revision 2 SDK provides the static Android init. The builder selects the generic archive, supplies Tulip's fstab, and checks the input digests and finished boot header. It supports a matching external fstab via `TULIP_FSTAB`. An Android boot candidate uses its normal system-side init and services after switching root. The diagnostic image runs its own PID 1 and USB daemon.
+diff --git a/handoff/tulip-7.3.6/VALIDATION.md b/handoff/tulip-7.3.6/VALIDATION.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c66aad424caf8f295fec08f9abfb5c8eb839ea3
+--- /dev/null
++++ b/handoff/tulip-7.3.6/VALIDATION.md
+@@ -0,0 +1,33 @@
++# Validation and port history
++
++## Confirmed on the phone
++
++An earlier 7.2.3 Neutron diagnostic reached PID 1 at 1.91 s and configured ADB at 3.32 s. The 85.42 s capture ended with 100 s on its intentional countdown. Mainline saw physical labels for system, vendor and userdata on mmcblk1. That label list cannot determine whether the partitions contain filesystems or retrofit LP metadata. The bootloader selected the Shenchao E7T panel by name. The physical panel ID was not read.
++
++The display driver registered msmdrmfb. Adreno loaded `a530_pm4.fw` and `a530_pfp.fw`, then GPU initialization failed with `-2` when it requested `a512_zap.mbn`. The later image includes this signed payload at the requested path. Secure-world acceptance and working acceleration on the handset are open. The log also reported no sound card and a regulator voltage-range warning. The diagnostic's USB close fix removed the repeated long countdown stalls in that capture. Original local evidence is `out/tulip-adb/tulip-kernel-NNeXCWVa.log` in the port checkout.
++
++## Kernel and packaging changes
++
++| Commit or range | Change |
++|---|---|
++| Through `425c98f` | UID accounting, checked kernel builds and DTBs, early transport, diagnostic init, keyed USB log capture and reconnect handling. |
++| `8f06c71` through `1156922` | DPU clock timing, separate Shenchao board variant, both Adreno command-processor files, nonblocking diagnostic progress during serial drain. |
++| `322d1a3` through `84779d0` | Added the signed GPU zap payload, mapped Tulip internal eMMC to mmc0 to match LK, and added read-only partition-signature logging. Corrected repeat patch preparation. |
++| `3e530e8`, `b3b51a8`, `788716e` | Main incorporated the port and migrated to Linux 7.3.6. The port fast-forwarded and included patch 0008 in the standalone 7.3 series. |
++| `980986f` | Added real AOSP first-stage boot images on Tulip, physical and logical fstabs supporting ext4 and EROFS, and shared GPU firmware packaging. |
++| `6d66190`, `f88e078`, `607274d` | Added first-stage CI, corrected virtual disk discovery, and added a separate retrofit scenario. |
++
++The public v14 Shenchao test image and this handoff's images have different ramdisks. The public image has the diagnostic init only. The two Android images here include real AOSP init; the keyed diagnostic includes the PC's public key and log daemon. [v14 release](https://github.com/INFIYOP/sdm660-android-kernel/releases/tag/v14-testing)
++
++## Confirmed in QEMU on port source 607274d
++
++Both runs used a QEMU-configured build of the pinned kernel and the corresponding Android ramdisk. First-stage init in each image is the static ARM64 Android executable with SHA-256 `791508ed71b84ee8869417ee751966d3bf337ec6a2b99cd34f1d34cc3ec6119b`. The fixture's system partition carries a small test executable at `/system/bin/init`. It checks PID 1, argument `selinux_setup`, distinct read-only system and vendor mounts, and a marker on vendor. Only the virtual system partition contains this test executable. [Passing CI run for both layouts](https://github.com/INFIYOP/sdm660-android-kernel/actions/runs/47513459226)
++
++| Layout | System | Vendor | Result |
++|---|---|---|---|
++| Physical GPT | `/dev/block/by-name/system`, ext4, mount at 84.17 s | `/dev/block/by-name/vendor`, ext4, mount at 84.72 s | Handoff passed at 85.76 s, clean power down. |
++| Retrofit with LP metadata in system | `/dev/block/dm-0`, ext4, mount at 84.79 s | `/dev/block/dm-1`, EROFS, mount at 85.16 s | Handoff passed at 86.28 s, clean power down. |
++
++The initial emulator failure was a test setup issue. Android recognized the GPT partition UUID but could not classify a plain virtio-blk parent for its by-name links. Giving the virtual disk a SCSI parent fixed discovery without changing the handset images. [Original failure](https://github.com/INFIYOP/sdm660-android-kernel/actions/runs/47489478064) · [Physical retest](https://github.com/INFIYOP/sdm660-android-kernel/actions/runs/47511540484)
++
++These results cover first-stage mounting and the exec handoff. Real second-stage SELinux policy loading, Android services, boot completion, and 7.3.6 handset behavior still require evidence.
+diff --git a/handoff/tulip-7.3.6/logs/logical-system.log b/handoff/tulip-7.3.6/logs/logical-system.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ad28da62000783a4b957b774b61f585c59bbb19
+--- /dev/null
++++ b/handoff/tulip-7.3.6/logs/logical-system.log
+@@ -0,0 +1,40 @@
++[   51.920967] PFKEY is deprecated and scheduled to be removed in 2027, please contact the netdev mailing list
++[   51.923154] NET: Registered PF_KEY protocol family
++[   58.576819] registered taskstats version 1
++[   58.625257] Loading compiled-in X.509 certificates
++[   58.900584] Loaded X.509 cert 'Build time autogenerated kernel key: ca02297d361c3a1e708446f0b2b12bdf33b236e1'
++[   71.700767] kmemleak: Automatic memory scanning thread started
++[   71.700856] kmemleak: Kernel memory leak detector initialized (mem pool available: 15640)
++[   71.748459] Key type .fscrypt registered
++[   71.748721] Key type fscrypt-provisioning registered
++[   72.774407] Btrfs loaded, zoned=no, fsverity=yes
++[   72.982314] clk: Disabling unused clocks
++[   72.985101] PM: genpd: Disabling unused power domains
++[   72.986805] ALSA device list:
++[   72.989562]   No soundcards found.
++[   77.958235] Freeing unused kernel memory: 26944K
++[   77.977128] Run /init as init process
++[   78.866999] init: init first stage started!
++[   78.901771] init: Unable to open /lib/modules, skipping module loading.
++[   78.948856] init: [libfstab] Using Android DT directory /proc/device-tree/firmware/android/
++[   78.988417] init: [libfstab] ReadFstabFromDt(): failed to read fstab from dt
++[   79.304729] init: Both boot_devices and boot_part_uuid provided; ignoring bootdevices
++[   79.373088] init: Failed to read vbmeta partitions.
++[   81.197022] init: Boot device a003e00.virtio_mmio/virtio0/host0/target0:0:0/0:0:0:0 found via partition UUID
++[   83.106715] platform gpio-keys: deferred probe pending: gpio-keys: failed to get gpio
++[   83.354966] init: [liblp] std::unique_ptr<LpMetadata> android::fs_mgr::ReadMetadata(const IPartitionOpener &, const std::string &, uint32_t) invalid metadata slot number
++[   83.910826] init: [libfs_mgr] Created logical partition system on device /dev/block/dm-0
++[   84.190262] init: [libfs_mgr] Created logical partition vendor on device /dev/block/dm-1
++[   84.197186] init: DSU not detected, proceeding with normal boot
++[   84.349383] erofs (device dm-0): cannot find valid erofs superblock
++[   84.366469] init: [libfs_mgr] __mount(source=/dev/block/dm-0,target=/system,type=erofs)=-1: Invalid argument
++[   84.390563] init: [libfs_mgr] superblock s_max_mnt_count:65535,/dev/block/dm-0
++[   84.777111] EXT4-fs (dm-0): mounted filesystem 6f74d87d-0607-4f5d-84cf-f5ea99963e09 ro with ordered data mode. Quota mode: none.
++[   84.785979] init: [libfs_mgr] __mount(source=/dev/block/dm-0,target=/system,type=ext4)=0: Success
++[   84.878646] init: Switching root to '/system'
++[   85.146466] erofs (device dm-1): mounted with root inode @ nid 36.
++[   85.158313] init: [libfs_mgr] __mount(source=/dev/block/dm-1,target=/vendor,type=erofs)=0: Success
++[   85.462290] init: Skipped setting INIT_AVB_VERSION (not in recovery mode)
++[   86.284908] ANDROID FIRST STAGE HANDOFF PASS
++[   86.300215] sd 0:0:0:0: [sda] Synchronizing SCSI cache
++[   86.365022] reboot: Power down
+diff --git a/handoff/tulip-7.3.6/logs/physical.log b/handoff/tulip-7.3.6/logs/physical.log
+new file mode 100644
+index 0000000000000000000000000000000000000000..1db02fc2a9acc3983a21d3ffe5f5f6eec4f824b2
+--- /dev/null
++++ b/handoff/tulip-7.3.6/logs/physical.log
+@@ -0,0 +1,40 @@
++[   52.100822] PFKEY is deprecated and scheduled to be removed in 2027, please contact the netdev mailing list
++[   52.104275] NET: Registered PF_KEY protocol family
++[   58.271907] registered taskstats version 1
++[   58.322183] Loading compiled-in X.509 certificates
++[   58.616463] Loaded X.509 cert 'Build time autogenerated kernel key: ca02297d361c3a1e708446f0b2b12bdf33b236e1'
++[   71.353495] kmemleak: Kernel memory leak detector initialized (mem pool available: 15640)
++[   71.354812] kmemleak: Automatic memory scanning thread started
++[   71.400273] Key type .fscrypt registered
++[   71.400504] Key type fscrypt-provisioning registered
++[   72.435377] Btrfs loaded, zoned=no, fsverity=yes
++[   72.644279] clk: Disabling unused clocks
++[   72.646842] PM: genpd: Disabling unused power domains
++[   72.648272] ALSA device list:
++[   72.652766]   No soundcards found.
++[   77.586325] Freeing unused kernel memory: 26944K
++[   77.604246] Run /init as init process
++[   78.484933] init: init first stage started!
++[   78.517524] init: Unable to open /lib/modules, skipping module loading.
++[   78.559933] init: [libfstab] Using Android DT directory /proc/device-tree/firmware/android/
++[   78.592588] init: [libfstab] ReadFstabFromDt(): failed to read fstab from dt
++[   78.922916] init: Both boot_devices and boot_part_uuid provided; ignoring bootdevices
++[   78.959686] init: Failed to read vbmeta partitions.
++[   80.853214] init: Boot device a003e00.virtio_mmio/virtio0/host0/target0:0:0/0:0:0:0 found via partition UUID
++[   82.853431] platform gpio-keys: deferred probe pending: gpio-keys: failed to get gpio
++[   83.642725] init: DSU not detected, proceeding with normal boot
++[   83.723393] erofs (device sda1): cannot find valid erofs superblock
++[   83.751063] init: [libfs_mgr] __mount(source=/dev/block/by-name/system,target=/system,type=erofs)=-1: Invalid argument
++[   83.787180] init: [libfs_mgr] superblock s_max_mnt_count:65535,/dev/block/by-name/system
++[   84.155980] EXT4-fs (sda1): mounted filesystem b29a916c-4b6c-43a7-948c-b4330fd241af ro with ordered data mode. Quota mode: none.
++[   84.167080] init: [libfs_mgr] __mount(source=/dev/block/by-name/system,target=/system,type=ext4)=0: Success
++[   84.260849] init: Switching root to '/system'
++[   84.440214] erofs (device sda2): cannot find valid erofs superblock
++[   84.451136] init: [libfs_mgr] __mount(source=/dev/block/by-name/vendor,target=/vendor,type=erofs)=-1: Invalid argument
++[   84.480324] init: [libfs_mgr] superblock s_max_mnt_count:65535,/dev/block/by-name/vendor
++[   84.708443] EXT4-fs (sda2): mounted filesystem e9ee2bdf-88e6-446c-8062-78dbd6c73e36 ro with ordered data mode. Quota mode: none.
++[   84.716293] init: [libfs_mgr] __mount(source=/dev/block/by-name/vendor,target=/vendor,type=ext4)=0: Success
++[   85.019164] init: Skipped setting INIT_AVB_VERSION (not in recovery mode)
++[   85.763139] ANDROID FIRST STAGE HANDOFF PASS
++[   85.777488] sd 0:0:0:0: [sda] Synchronizing SCSI cache
++[   85.840378] reboot: Power down
+-- 
+2.56.1
+

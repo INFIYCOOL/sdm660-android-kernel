@@ -1,0 +1,13 @@
+modalias_handling enabled
+
+/dev/sw_sync                    0660 root graphics
+/dev/dri/card0                  0660 system graphics
+/dev/dri/renderD128             0666 system graphics
+/dev/input/*                    0660 system input
+/dev/lirc0                      0200 system system
+/dev/qseecom                    0660 system drmrpc
+
+# Android's light service writes only brightness. It does not need
+# permission to select triggers or modify power supply settings.
+/sys/class/backlight/backlight  brightness 0660 system system
+/sys/class/leds/white:status     brightness 0660 system system

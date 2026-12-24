@@ -1,0 +1,19 @@
+Subject: [PATCH] arm64: dts: qcom: enable WLED string fault detection on Tulip
+
+The Tulip vendor tree enables qcom,auto-calibration-enable for its two
+PM660L backlight strings (longcheer-pm660.dtsi at 889ecda6e9bd).
+Use the WLED4 binding for the same policy: check for a latched fault at
+probe and re-detect connected strings on repeated overvoltage faults.
+Keep the two-string configuration, current limit and switching frequency.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -340,6 +340,7 @@ &pm660l_wled {
+ 	qcom,switching-freq = <800>;
+ 	qcom,current-limit-microamp = <20000>;
+ 	qcom,num-strings = <2>;
++	qcom,auto-string-detection;
+
+ 	status = "okay";
+ };

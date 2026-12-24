@@ -27,14 +27,24 @@ if [[ -d "$OUT" ]]; then
 fi
 mkdir "$stage/modules"
 
-for f in SHA256SUMS Image.gz sdm636-xiaomi-tulip.dtb sdm636-xiaomi-whyred-tianma.dtb sdm636-xiaomi-whyred-shenchao.dtb modules.tar; do
+fetch_file() {
   if [[ -d "$source" ]]; then
-    cp "$source/$f" "$WORK/"
+    cp "$source/$1" "$WORK/"
   else
-    curl -fsSL -o "$WORK/$f" "$BASE/$f"
+    curl -fsSL -o "$WORK/$1" "$BASE/$1"
   fi
-done
-for f in Image.gz sdm636-xiaomi-tulip.dtb sdm636-xiaomi-whyred-tianma.dtb sdm636-xiaomi-whyred-shenchao.dtb modules.tar; do
+}
+files=(Image.gz sdm636-xiaomi-tulip.dtb sdm636-xiaomi-whyred-tianma.dtb sdm636-xiaomi-whyred-shenchao.dtb modules.tar)
+fetch_file SHA256SUMS
+shenchao=sdm636-xiaomi-tulip-shenchao.dtb
+if awk -v file="$shenchao" '$2 == file {found=1} END {exit !found}' "$WORK/SHA256SUMS"; then
+  files+=("$shenchao")
+else
+  # Older releases lack this panel; never pair a DTB from the previous staging tree with a new kernel.
+  rm -f -- "$stage/$shenchao"
+fi
+for f in "${files[@]}"; do
+  fetch_file "$f"
   (cd "$WORK" && awk -v file="$f" '$2 == file {print; count++} END {exit count != 1}' SHA256SUMS | sha256sum -c -)
 done
 

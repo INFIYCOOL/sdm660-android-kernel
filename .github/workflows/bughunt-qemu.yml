@@ -4,18 +4,136 @@ name: bughunt-qemu
 # Catches the class of bug that static review missed once already (sleeping allocation in an atomic tracepoint probe).
 on:
   workflow_dispatch:
+    inputs:
+      qseecom_only:
+        description: "Only run the Tulip QSEECom ABI, object and full link checks"
+        type: boolean
+        default: false
+      neutron_run:
+        description: "Test an existing Neutron artifact on this branch instead of rebuilding the debug kernel"
+        type: string
+        default: ""
+      android_first_stage:
+        description: "Also exercise AOSP first-stage mounts with a virtual GPT disk"
+        type: boolean
+        default: false
+      android_second_stage:
+        description: "Run mounts and require enforcing SELinux without denials on the Android SDK guest"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bughunt-qemu-${{ github.ref }}-${{ inputs.neutron_run || 'debug' }}
+  cancel-in-progress: false
 
 jobs:
-  qemu:
+  qseecom:
+    if: inputs.qseecom_only
+    uses: ./.github/workflows/check-tulip-qseecom.yml
+    with:
+      full_link: true
+
+  qsee-buffers:
+    if: ${{ !inputs.qseecom_only && inputs.neutron_run != '' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test QSEECom DMA-BUF ownership in an isolated ARM64 guest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev qemu-system-arm
+          bash tests/qemu/run-qsee-kernel.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qsee-guest
+          path: |
+            qsee-guest.log
+            qsee-guest.config
+
+  neutron:
+    if: ${{ !inputs.qseecom_only && inputs.neutron_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.neutron_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > source-run.json
+          jq -e --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/build-kernel-neutron.yml" and .conclusion == "success"
+            and .head_branch == $branch and .head_repository.full_name == $repo' source-run.json
+          jq -r .head_sha source-run.json
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.neutron_run }}
+          name: kernel-artifacts-neutron
+          path: neutron
+      - name: Check Tulip product, vendor inventory and modem fixtures
+        run: |
+          python3 -I -B tests/test-tulip-product.py
+          python3 -I -B tests/test-tulip-vendor-services.py
+          bash tests/test-tulip-rmtfs.sh
+          bash tests/test-stage-firmware.sh
+      - name: Boot the unmodified Neutron kernel and insert its signed early modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross cpio kmod zstd cryptsetup-bin device-tree-compiler qemu-system-arm e2fsprogs f2fs-tools dosfstools mtools
+          bash tests/qemu/run-neutron.sh neutron out-neutron-test
+      - name: Compare 32-bit and 64-bit Tulip requests with the Xiaomi 4.19 UAPI
+        run: |
+          sudo apt-get install -y qemu-user gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+          bash tests/test-tulip-qseecom.sh --arm
+      - name: Test and package the read-only Tulip firmware diagnostic
+        if: inputs.neutron_run == '49075197195'
+        run: |
+          sudo apt-get install -y libarchive-tools
+          bash tests/tulip-early-log/test.sh
+          CC=aarch64-linux-gnu-gcc RUNNER=qemu-aarch64 bash tests/tulip-early-log/test.sh
+          python3 -I -B scripts/make-tulip-early-log.py --refresh-casefold out-neutron-test/boot-tulip-qcom-firmware.img
+          (cd out-neutron-test && sha256sum boot-tulip-qcom-firmware.img > diagnostic.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutron-qemu
+          path: |
+            source-run.json
+            out-neutron-test/console.log
+            out-neutron-test/inputs.txt
+            out-neutron-test/boot-tulip-qcom-firmware.img
+            out-neutron-test/diagnostic.sha256
+
+  qemu:
+    if: ${{ !inputs.qseecom_only && inputs.neutron_run == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Deps
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
-            device-tree-compiler cpio qemu-system-arm git python3
+            device-tree-compiler cpio qemu-system-arm git python3 cryptsetup-bin e2fsprogs f2fs-tools
 
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
@@ -28,24 +146,95 @@ jobs:
           cd linux
           make sdm660_android_defconfig
           scripts/kconfig/merge_config.sh -m .config ../configs/debug-qemu.fragment
+          if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
+            scripts/config --enable VIRTIO --enable VIRTIO_MMIO --enable SCSI_VIRTIO --enable BLK_DEV_SD --enable HW_RANDOM --enable HW_RANDOM_VIRTIO
+          fi
           make olddefconfig
-          for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE; do
+          if [[ "${{ inputs.android_first_stage || inputs.android_second_stage }}" == true ]]; then
+            grep -Fx CONFIG_HW_RANDOM_VIRTIO=y .config
+          fi
+          for option in KASAN PROVE_LOCKING DEBUG_ATOMIC_SLEEP UBSAN DM_VERITY_FEC UID_SYS_STATS NETFILTER_XT_MATCH_QUOTA2 SERIAL_AMBA_PL011_CONSOLE VIRTIO_BLK VIRTIO_MMIO FS_ENCRYPTION F2FS_FS_COMPRESSION SYNTH_EVENTS BFQ_GROUP_IOSCHED BOOT_CONFIG; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "Missing CONFIG_$option=y"; exit 1; }
           done
-          make -j"$(nproc)" Image
+          make -j"$(nproc)" Image.gz qcom/sdm636-xiaomi-tulip-shenchao.dtb
+          test "$(make -s kernelrelease)" = '7.3.11-sdm660+'
+          mkdir -p ../out-qemu/current
+          cp arch/arm64/boot/{Image.gz,dts/qcom/sdm636-xiaomi-tulip-shenchao.dtb} ../out-qemu/current/
+          cd ..
+          gzip -dc out-qemu/current/Image.gz | cmp - linux/arch/arm64/boot/Image
+          cmp dtbs/sdm636-xiaomi-tulip-shenchao.dtb out-qemu/current/sdm636-xiaomi-tulip-shenchao.dtb
+          sha256sum linux/arch/arm64/boot/Image linux/.config out-qemu/current/* > out-qemu/guest-inputs.txt
 
       - name: Build the QEMU test init
         run: |
           set -euo pipefail
           mkdir -p out-qemu/rd
-          aarch64-linux-gnu-gcc -static -O1 -pthread -o out-qemu/rd/init tests/qemu/init.c
-          (cd out-qemu/rd && printf 'init\n' | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
+          aarch64-linux-gnu-gcc -static -O1 -pthread -DTULIP_TEST_FSCRYPT -o out-qemu/rd/init tests/qemu/init.c tests/qemu/verity-fec.c tests/qemu/fscrypt.c
+          bash tests/qemu/make-verity-fixture.sh out-qemu/rd/verity.img
+          (cd out-qemu/rd && printf '%s\n' init verity.img | cpio -o -H newc | gzip -9) > out-qemu/initramfs.cpio.gz
 
       - name: Run in QEMU and judge the console log
-        run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log
+        run: bash tests/qemu/run-qemu.sh linux/arch/arm64/boot/Image out-qemu/initramfs.cpio.gz out-qemu/qemu-console.log --fscrypt
+
+      - name: Check AOSP init mounts system and vendor and switches root
+        if: inputs.android_first_stage || inputs.android_second_stage
+        env:
+          KEEP_SDK: ${{ inputs.android_second_stage }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y lz4 libarchive-tools fdisk e2fsprogs erofs-utils
+          download=$(mktemp -d "$RUNNER_TEMP/tulip-sdk.XXXXXXXX")
+          curl -fLsS --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-36_r02.zip -o "$download/sdk.zip"
+          printf '%s  %s\n' 62ad6714df790f89c8a8ad32552ffe20bb16fe87 "$download/sdk.zip" | sha1sum -c -
+          unzip -p "$download/sdk.zip" arm64-v8a/ramdisk.img > out-qemu/sdk-ramdisk.img
+          if [[ "$KEEP_SDK" == true ]]; then
+            printf 'TULIP_SDK_ZIP=%s/sdk.zip\n' "$download" >> "$GITHUB_ENV"
+          else
+            rm -- "$download/sdk.zip"
+          fi
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-android.img physical
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-android.img out-qemu/physical
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-retrofit.img logical system
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-retrofit.img out-qemu/logical-system logical-system
+
+          bash scripts/make-tulip-android-image.sh out-qemu/current out-qemu/sdk-ramdisk.img out-qemu/tulip-mixed.img mixed system
+          bash tests/qemu/test-android-first-stage.sh linux/arch/arm64/boot/Image out-qemu/tulip-mixed.img out-qemu/mixed mixed
+          sha256sum out-qemu/sdk-ramdisk.img out-qemu/tulip-*.img >> out-qemu/guest-inputs.txt
+
+      - name: Require second-stage SDK init and enforcing SELinux without denials
+        if: inputs.android_second_stage
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y qemu-utils
+          export TULIP_QEMU_FIXTURES="$PWD/out-qemu"
+          python3 -I -B tests/qemu/test_android_second_stage.py
+          python3 -I -B tests/qemu/test_tulip_demo.py
+          images=$(mktemp -d "$RUNNER_TEMP/tulip-partitions.XXXXXXXX")
+          unzip -p "$TULIP_SDK_ZIP" arm64-v8a/source.properties > "$images/source.properties"
+          grep -Eq '^AndroidVersion\.ApiLevel[[:space:]]*=[[:space:]]*36[[:space:]]*$' "$images/source.properties"
+          grep -Eq '^SystemImage\.Abi[[:space:]]*=[[:space:]]*arm64-v8a[[:space:]]*$' "$images/source.properties"
+          unzip -p "$TULIP_SDK_ZIP" arm64-v8a/system.img | dd of="$images/system.img" bs=1M iflag=fullblock conv=sparse status=none
+          rm -- "$TULIP_SDK_ZIP"
+          cp "$images/source.properties" out-qemu/second-stage-source.properties
+          sha256sum "$images/system.img" | tee out-qemu/second-stage-inputs.txt
+          TULIP_FSTAB=tests/qemu/fstab.sdk-super bash scripts/make-tulip-android-image.sh \
+            out-qemu/current out-qemu/sdk-ramdisk.img "$images/emulator-only.img" logical super
+          sha256sum "$images/emulator-only.img" >> out-qemu/guest-inputs.txt
+          python3 -I -B tests/qemu/android_second_stage.py --require enforcing linux/arch/arm64/boot/Image "$images/emulator-only.img" \
+            "$images/system.img" out-qemu/second-stage 2>&1 | tee out-qemu/second-stage-result.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: qemu-bughunt
-          path: out-qemu/
+          retention-days: 7
+          path: |
+            out-qemu/guest-inputs.txt
+            out-qemu/qemu-console.log
+            out-qemu/qemu-console.log.problems
+            out-qemu/physical/android-first-stage.log
+            out-qemu/logical-system/android-first-stage.log
+            out-qemu/mixed/android-first-stage.log
+            out-qemu/second-stage/console.log
+            out-qemu/second-stage-result.txt
+            out-qemu/second-stage-inputs.txt

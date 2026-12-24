@@ -34,6 +34,7 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <libqrtr.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +62,11 @@ struct tftp_client {
 	int sock;
 	int fd;
 
-	size_t block;
+	uint16_t final_block;
+	bool final_sent;
+	uint16_t last_written;
+	struct tqftp_upload upload;
+	bool writing;
 
 	size_t blksize;
 	size_t rsize;
@@ -80,6 +85,8 @@ static ssize_t tftp_send_data(struct tftp_client *client,
 	char *p;
 
 	buf = malloc(4 + client->blksize);
+	if (!buf)
+		return -1;
 	p = buf;
 
 	*p++ = 0;
@@ -89,11 +96,15 @@ static ssize_t tftp_send_data(struct tftp_client *client,
 	*p++ = block & 0xff;
 
 	len = pread(client->fd, p, client->blksize, offset);
-	if (len <= 0) {
-		if (len < 0)
-			printf("[TQFTP] failed to read data\n");
+	if (len < 0) {
+		printf("[TQFTP] failed to read data\n");
 		free(buf);
 		return len;
+	}
+	/* Exact multiples require a final DATA frame with an empty payload. */
+	if ((size_t)len < client->blksize) {
+		client->final_sent = true;
+		client->final_block = block;
 	}
 
 	p += len;
@@ -131,7 +142,7 @@ static int tftp_send_oack(int sock, size_t *blocksize, size_t *tsize,
 		strcpy(p, "blksize");
 		p += 8;
 
-		n = sprintf(p, "%zd", *blocksize);
+		n = sprintf(p, "%zu", *blocksize);
 		p += n;
 		*p++ = '\0';
 	}
@@ -140,16 +151,16 @@ static int tftp_send_oack(int sock, size_t *blocksize, size_t *tsize,
 		strcpy(p, "timeoutms");
 		p += 10;
 
-		n = sprintf(p, "%d", *timeoutms);
+		n = sprintf(p, "%u", *timeoutms);
 		p += n;
 		*p++ = '\0';
 	}
 
-	if (tsize && *tsize != -1) {
+	if (tsize) {
 		strcpy(p, "tsize");
 		p += 6;
 
-		n = sprintf(p, "%zd", *tsize);
+		n = sprintf(p, "%zu", *tsize);
 		p += n;
 		*p++ = '\0';
 	}
@@ -158,7 +169,7 @@ static int tftp_send_oack(int sock, size_t *blocksize, size_t *tsize,
 		strcpy(p, "wsize");
 		p += 6;
 
-		n = sprintf(p, "%zd", *wsize);
+		n = sprintf(p, "%zu", *wsize);
 		p += n;
 		*p++ = '\0';
 	}
@@ -167,7 +178,7 @@ static int tftp_send_oack(int sock, size_t *blocksize, size_t *tsize,
 		strcpy(p, "rsize");
 		p += 6;
 
-		n = sprintf(p, "%zd", *rsize);
+		n = sprintf(p, "%zu", *rsize);
 		p += n;
 		*p++ = '\0';
 	}
@@ -196,6 +207,16 @@ static int tftp_send_error(int sock, int code, const char *msg)
 	return rc;
 }
 
+static const char *next_field(const char **cursor, const char *end)
+{
+	const char *field = *cursor;
+	const char *nul = memchr(field, '\0', end - field);
+	if (!nul || nul == field)
+		return NULL;
+	*cursor = nul + 1;
+	return field;
+}
+
 static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 {
 	struct tftp_client *client;
@@ -205,7 +226,8 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	const char *opt;
 	struct stat sb;
 	const char *p;
-	ssize_t tsize = -1;
+	size_t tsize = 0;
+	bool want_size = false;
 	size_t blksize = 512;
 	unsigned int timeoutms = 1000;
 	size_t rsize = 0;
@@ -217,13 +239,9 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 
 	p = buf + 2;
 
-	filename = p;
-	p += strlen(p) + 1;
-
-	mode = p;
-	p += strlen(p) + 1;
-
-	if (strcasecmp(mode, "octet")) {
+	filename = next_field(&p, buf + len);
+	mode = next_field(&p, buf + len);
+	if (!filename || !mode || strcasecmp(mode, "octet")) {
 		/* XXX: error */
 		printf("[TQFTP] not octet, reject\n");
 		return;
@@ -235,24 +253,25 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 		do_oack = true;
 
 		while (p < buf + len) {
-			/* XXX: ensure we're not running off the end */
-			opt = p;
-			p += strlen(p) + 1;
-
-			/* XXX: ensure we're not running off the end */
-			value = p;
-			p += strlen(p) + 1;
+			opt = next_field(&p, buf + len);
+			value = next_field(&p, buf + len);
+			if (!opt || !value)
+				return;
 
 			if (!strcmp(opt, "blksize")) {
 				blksize = atoi(value);
+				if (blksize < 8 || blksize > 65464)
+					return;
 			} else if (!strcmp(opt, "timeoutms")) {
 				timeoutms = atoi(value);
 			} else if (!strcmp(opt, "tsize")) {
-				tsize = atoi(value);
+				want_size = true;
 			} else if (!strcmp(opt, "rsize")) {
 				rsize = atoi(value);
 			} else if (!strcmp(opt, "wsize")) {
 				wsize = atoi(value);
+				if (wsize > UINT16_MAX)
+					return;
 			} else {
 				printf("[TQFTP] Ignoring unknown option '%s'\n", opt);
 			}
@@ -270,46 +289,53 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	if (ret < 0) {
 		/* XXX: error */
 		printf("[TQFTP] unable to connect new qrtr socket to remote\n");
+		close(sock);
 		return;
 	}
 
-	fd = translate_open(filename, O_RDONLY);
+	fd = translate_open(filename);
 	if (fd < 0) {
 		printf("[TQFTP] unable to open %s (%d), reject\n", filename, errno);
 		tftp_send_error(sock, 1, "file not found");
+		close(sock);
 		return;
 	}
 
-	if (tsize != -1) {
-		fstat(fd, &sb);
+	if (want_size) {
+		if (fstat(fd, &sb))
+			goto close_fds;
 		tsize = sb.st_size;
 	}
 
 	client = calloc(1, sizeof(*client));
+	if (!client)
+		goto close_fds;
 	client->sq = *sq;
 	client->sock = sock;
 	client->fd = fd;
 	client->blksize = blksize;
 	client->rsize = rsize;
-	client->wsize = wsize;
+	client->wsize = wsize ? wsize : 1;
 	client->timeoutms = timeoutms;
 
-	// printf("[TQFTP] new reader added\n");
-
-	list_add(&readers, &client->node);
-
 	if (do_oack) {
-		tftp_send_oack(client->sock, &blksize,
-			       tsize ? (size_t*)&tsize : NULL,
-			       wsize ? &wsize : NULL,
-			       &client->timeoutms,
-			       rsize ? &rsize: NULL);
+		ret = tftp_send_oack(sock, &blksize, want_size ? &tsize : NULL,
+				     wsize ? &wsize : NULL, &client->timeoutms,
+				     rsize ? &rsize : NULL);
 	} else {
-		tftp_send_data(client, 1, 0);
+		ret = tftp_send_data(client, 1, 0);
 	}
+	if (ret >= 0) {
+		list_add(&readers, &client->node);
+		return;
+	}
+	free(client);
+close_fds:
+	close(fd);
+	close(sock);
 }
 
-static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrtr *sq)
+static void handle_wrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 {
 	struct tftp_client *client;
 	const char *filename;
@@ -318,10 +344,10 @@ static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrt
 	int ret;
 	int fd;
 
-	filename = buf + 2;
-	mode = buf + 2 + strlen(filename) + 1;
-
-	if (strcasecmp(mode, "octet")) {
+	const char *p = buf + 2;
+	filename = next_field(&p, buf + len);
+	mode = next_field(&p, buf + len);
+	if (!filename || !mode || strcasecmp(mode, "octet")) {
 		/* XXX: error */
 		printf("[TQFTP] not octet, reject\n");
 		return;
@@ -329,52 +355,47 @@ static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrt
 
 	printf("[TQFTP] WRQ: %s (%s)\n", filename, mode);
 
-	fd = translate_open(filename, O_WRONLY | O_CREAT);
-	if (fd < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to open %s (%d), reject\n", filename, errno);
-		return;
-	}
-
 	sock = qrtr_open(0);
-	if (sock < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to create new qrtr socket, reject\n");
+	if (sock < 0)
 		return;
-	}
-
-	ret = connect(sock, (struct sockaddr *)sq, sizeof(*sq));
-	if (ret < 0) {
-		/* XXX: error */
-		printf("[TQFTP] unable to connect new qrtr socket to remote\n");
-		return;
-	}
+	if (connect(sock, (struct sockaddr *)sq, sizeof(*sq)) < 0)
+		goto close_socket;
 
 	client = calloc(1, sizeof(*client));
+	if (!client)
+		goto close_socket;
+
+	fd = upload_begin(filename, &client->upload);
+	if (fd < 0) {
+		tftp_send_error(sock, 2, "write unavailable");
+		free(client);
+		goto close_socket;
+	}
 	client->sq = *sq;
 	client->sock = sock;
 	client->fd = fd;
+	client->writing = true;
 
-	ret = tftp_send_ack(client->sock, 0);
+	ret = tftp_send_ack(sock, 0);
 	if (ret < 0) {
-		printf("[TQFTP] unable to send ack\n");
-		close(sock);
+		upload_finish(&client->upload);
 		close(fd);
 		free(client);
-		return;
+		goto close_socket;
 	}
-
-	// printf("[TQFTP] new writer added\n");
-
 	list_add(&writers, &client->node);
+	return;
+
+close_socket:
+	close(sock);
 }
 
 static int handle_reader(struct tftp_client *client)
 {
 	struct sockaddr_qrtr sq;
-	uint16_t block;
+	unsigned int block;
 	uint16_t last;
-	char buf[128];
+	unsigned char buf[128];
 	socklen_t sl;
 	ssize_t len;
 	ssize_t n = 0;
@@ -391,7 +412,7 @@ static int handle_reader(struct tftp_client *client)
 	}
 
 	/* Drop unsolicited messages */
-	if (sq.sq_node != client->sq.sq_node ||
+	if (len < 4 || sq.sq_node != client->sq.sq_node ||
 	    sq.sq_port != client->sq.sq_port) {
 		printf("[TQFTP] Discarding spoofed message\n");
 		return -1;
@@ -399,8 +420,7 @@ static int handle_reader(struct tftp_client *client)
 
 	opcode = buf[0] << 8 | buf[1];
 	if (opcode == OP_ERROR) {
-		buf[len] = '\0';
-		printf("[TQFTP] Remote returned an error: %s\n", buf + 4);
+		printf("[TQFTP] Remote returned an error: %.*s\n", (int)len - 4, (char *)buf + 4);
 		return -1;
 	} else if (opcode != OP_ACK) {
 		printf("[TQFTP] Expected ACK, got %d\n", opcode);
@@ -408,17 +428,17 @@ static int handle_reader(struct tftp_client *client)
 	}
 
 	last = buf[2] << 8 | buf[3];
-	// printf("[TQFTP] Got ack for %d\n", last);
+	if (client->final_sent && last == client->final_block)
+		return 0;
 
 	for (block = last; block < last + client->wsize; block++) {
 		n = tftp_send_data(client, block + 1,
 				   block * client->blksize);
 		if (n < 0) {
 			printf("[TQFTP] Sent block %d failed: %zd\n", block + 1, n);
-			break;
+			return -1;
 		}
-		// printf("[TQFTP] Sent block %d of %zd\n", block + 1, n);
-		if (n == 0)
+		if (client->final_sent)
 			break;
 	}
 
@@ -430,7 +450,7 @@ static int handle_writer(struct tftp_client *client)
 	struct sockaddr_qrtr sq;
 	uint16_t block;
 	size_t payload;
-	char buf[516];
+	unsigned char buf[517];
 	socklen_t sl;
 	ssize_t len;
 	int opcode;
@@ -446,7 +466,7 @@ static int handle_writer(struct tftp_client *client)
 	}
 
 	/* Drop unsolicited messages */
-	if (sq.sq_node != client->sq.sq_node ||
+	if (len < 4 || sq.sq_node != client->sq.sq_node ||
 	    sq.sq_port != client->sq.sq_port)
 		return -1;
 
@@ -459,28 +479,58 @@ static int handle_writer(struct tftp_client *client)
 	}
 
 	payload = len - 4;
-
-	ret = write(client->fd, buf + 4, payload);
-	if (ret < 0) {
-		/* XXX: report error */
-		printf("[TQFTP] failed to write data\n");
+	if (payload > 512) {
+		tftp_send_error(client->sock, 4, "oversized block");
 		return -1;
 	}
+	/* Lost ACKs cause repeats. Acknowledge the last contiguous block
+	 * without appending repeated or out-of-order bytes. */
+	if (block != (uint16_t)(client->last_written + 1))
+		return tftp_send_ack(client->sock, client->last_written) < 0 ? -1 : 1;
 
-	tftp_send_ack(client->sock, block);
-
+	size_t written = 0;
+	while (written < payload) {
+		ssize_t n = write(client->fd, buf + 4 + written, payload - written);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			tftp_send_error(client->sock, 3, "write failed");
+			return -1;
+		}
+		written += n;
+	}
+	if (payload < 512 && upload_publish(&client->upload, client->fd)) {
+		tftp_send_error(client->sock, 3, "publish failed");
+		return -1;
+	}
+	client->last_written = block;
+	if (tftp_send_ack(client->sock, block) < 0)
+		return -1;
 	return payload == 512 ? 1 : 0;
 }
 
 static void client_close_and_free(struct tftp_client *client)
 {
 	list_del(&client->node);
+	if (client->writing)
+		upload_finish(&client->upload);
 	close(client->sock);
 	close(client->fd);
 	free(client);
 }
 
-int main(int argc __unused, char **argv __unused)
+static void drop_clients(struct list_head *head, const struct qrtr_packet *pkt)
+{
+	struct tftp_client *client, *next;
+
+	list_for_each_entry_safe(client, next, head, node) {
+		if (client->sq.sq_node == pkt->node &&
+		    (pkt->type == QRTR_TYPE_BYE || client->sq.sq_port == pkt->port))
+			client_close_and_free(client);
+	}
+}
+
+int main(void)
 {
 	struct tftp_client *client;
 	struct tftp_client *next;
@@ -566,21 +616,9 @@ int main(int argc __unused, char **argv __unused)
 					return ret;
 				}
 
-				switch (pkt.type) {
-				case QRTR_TYPE_BYE:
-					// fprintf(stderr, "[TQFTP] got bye\n");
-					list_for_each_entry_safe(client, next, &writers, node) {
-						if (client->sq.sq_node == sq.sq_node)
-							client_close_and_free(client);
-					}
-					break;
-				case QRTR_TYPE_DEL_CLIENT:
-					// fprintf(stderr, "[TQFTP] got del_client\n");
-					list_for_each_entry_safe(client, next, &writers, node) {
-						if (!memcmp(&client->sq, &sq, sizeof(sq)))
-							client_close_and_free(client);
-					}
-					break;
+				if (pkt.type == QRTR_TYPE_BYE || pkt.type == QRTR_TYPE_DEL_CLIENT) {
+					drop_clients(&writers, &pkt);
+					drop_clients(&readers, &pkt);
 				}
 			} else {
 				if (len < 2)

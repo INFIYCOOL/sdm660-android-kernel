@@ -1,0 +1,28 @@
+Subject: [PATCH] netfilter: quota2: match Android revision 3 accounting
+
+Android's grow match always succeeds, including for inverted rules.
+No-change inhibits ordinary accounting, but a countdown that reaches
+its threshold still consumes the residual quota and notifies once.
+Match Android common android16-6.12 at 57859eef8e70 in both cases.
+
+diff --git a/net/netfilter/xt_quota2.c b/net/netfilter/xt_quota2.c
+index d13965c..4afbfcd 100644
+--- a/net/netfilter/xt_quota2.c
++++ b/net/netfilter/xt_quota2.c
+@@ -319,13 +319,14 @@ quota_mt2(const struct sk_buff *skb, struct xt_action_param *par)
+ 		 */
+ 		if (!no_change)
+ 			e->quota += charge;
+-		ret = !ret;
++		/* Android quota2 grow rules always match, including inverted rules. */
++		ret = true;
+ 	} else {
+ 		if (e->quota > charge) {
+ 			if (!no_change)
+ 				e->quota -= charge;
+ 			ret = !ret;
+-		} else if (e->quota && !no_change) {
++		} else if (e->quota) {
+ 			/* We are transitioning, log that fact. */
+ 			quota2_log(xt_hooknum(par),
+ 				   skb,

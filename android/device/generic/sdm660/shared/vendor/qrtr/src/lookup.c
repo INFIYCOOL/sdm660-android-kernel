@@ -138,7 +138,7 @@ int main(int argc, char **argv)
 	socklen_t sl = sizeof(sq);
 	struct timeval tv;
 	int sock;
-	int len;
+	ssize_t len;
 	int rc;
 	const char *progname = basename(argv[0]);
 
@@ -151,8 +151,12 @@ int main(int argc, char **argv)
 	default:
 		rc = -1;
 		break;
-	case 3: pkt.server.instance = read_num_le(argv[2], &rc);
-	case 2: pkt.server.service = read_num_le(argv[1], &rc);
+	case 3:
+		pkt.server.instance = read_num_le(argv[2], &rc);
+		/* fall through */
+	case 2:
+		pkt.server.service = read_num_le(argv[1], &rc);
+		break;
 	case 1: break;
 	}
 	if (rc) {
@@ -190,7 +194,7 @@ int main(int argc, char **argv)
 		const char *name = NULL;
 		unsigned int i;
 
-		if (len < sizeof(pkt) || type != QRTR_TYPE_NEW_SERVER) {
+		if ((size_t)len < sizeof(pkt) || type != QRTR_TYPE_NEW_SERVER) {
 			PLOGW("invalid/short packet");
 			continue;
 		}

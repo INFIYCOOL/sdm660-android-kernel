@@ -1,0 +1,23 @@
+From: Claude Fable 5.2 <noreply@anthropic.com>
+Subject: [PATCH] hwrng: qcom: register the PRNG-EE hardware RNG on SDM660
+
+The qcom,prng-ee block on SDM660 (rng@793000) is clocked by GCC_PRNG_AHB_CLK
+and stock firmware uses it for early entropy, but the match data marks it
+hwrng_support = false so probe only logs "TRNG support not detected" and
+prng_seeder gets ENODEV. Enable registration and keep it fail-safe: a read
+that never sees data-ready returns -ETIMEDOUT from the existing poll instead
+of spinning, so a non-functional block only degrades to a failing hwrng.
+
+Signed-off-by: Claude Fable 5.2 <noreply@anthropic.com>
+
+--- a/drivers/char/hw_random/qcom-rng.c
++++ b/drivers/char/hw_random/qcom-rng.c
+@@ -133,7 +133,7 @@ static struct qcom_rng_match_data qcom_prng_match_data = {
+ };
+
+ static struct qcom_rng_match_data qcom_prng_ee_match_data = {
+-	.hwrng_support = false,
++	.hwrng_support = true,
+ };
+
+ static struct qcom_rng_match_data qcom_trng_match_data = {

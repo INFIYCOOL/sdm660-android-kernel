@@ -1,0 +1,67 @@
+GitHub Actions 49124942344, Neutron kernel 49075197195
+436d439394393026088c2c8cc90d2f632929cf1e416dd8614f50d37cc98df887 Image.gz
+bc5159a4600098debc19ad81f654bbb59e6115042dd126068a596347f90ec0c3 modules.tar
+f3a23e5b5818f4e832869c7a9d7c9b93bd5a7d6e53bb1600955413eee6995024 sdm660_android_defconfig.built
+df1741172fe7b0d7461ad3db07c2ba35a15bbbd04c1e8b233b0e00dd02416153 Image
+c7e1f5dd23021878aa5c7e6463ee3583377c13ee563c0d999a3d3277d3ff2133 rd.gz
+
+Console excerpts
+[   22.733247] ANDROID-FEATURES: start
+[   22.735947] PASS: initramfs extracted all four full-size storage fixtures
+[   23.067053] Inserted 17 early modules on 7.3.8-sdm660+
+[   23.067694] PASS: Tulip early modules inserted in Android order
+[   26.785476] Inserted 75 vendor modules on 7.3.8-sdm660+
+[   26.786567] PASS: remaining Tulip modules inserted after early drivers
+[   26.788124] PASS: Wi-Fi cfg80211 class registered
+[   26.788843] PASS: Bluetooth class registered
+[   26.789510] PASS: ALSA sound class registered
+[   26.790731] PASS: V4L2 video class registered
+[   26.805547] PASS: Tulip sensor manager, five IIO drivers, registry and PD mapper registered
+[   26.824642] PASS: QRTR node 1 answered a service lookup
+[   26.917661] PASS: Tulip tqftpserv published over QRTR and completed a multi-block transfer
+[   26.924690] PASS: system DMA heap allocation, mapping and CPU synchronization
+[   26.927376] PASS: Tulip platform path matches Qualcomm vendor
+[   27.012720] PASS: Android USB class, FunctionFS ADB/MTP/PTP mounts and gadget ID reuse
+[   27.045596] PASS: Android legacy blkio accepts BFQ and I/O priority writes
+[   27.047018] PASS: Android can open /proc/bootconfig
+[   27.055499] PASS: tracefs creates and removes a synthetic event
+[   27.056330] PASS: /proc/uid_io/stats exists
+[   27.056938] PASS: /proc/uid_cputime/show_uid_stat exists
+[   27.057547] PASS: /proc/uid_procstat/set exists
+[   27.059186] PASS: /proc/net/xt_quota exists (xt_quota2 initialised)
+[   27.242584] device-mapper: verity-fec: 7:0: FEC 0: corrected 1 errors
+[   27.456765] PASS: dm-verity FEC recovers a damaged AVB-style data block
+[   27.685902] PASS: fscrypt v2 emmc_optimized on ext4
+[   28.112361] PASS: fscrypt v2 emmc_optimized on f2fs
+[   28.467241] PASS: Tulip cache F2FS 0x0499 fscrypt remount
+[   28.814793] PASS: Tulip userdata F2FS 0x1499 Unicode lookup and fscrypt remount
+[   29.081669] PASS: Tulip read-only probes mount and release ext4 and both F2FS layouts
+[   29.319340] PASS: Tulip read-only F2FS mounts preserve saved invalid_blkaddr flags
+[   29.323380] PASS: binderfs control device opens
+[   29.325596] PASS: binder negotiates ABI and accepts a context manager
+[   29.326666] PASS: hwbinder negotiates ABI and accepts a context manager
+[   29.327422] PASS: vndbinder negotiates ABI and accepts a context manager
+[   29.334458] PASS: /proc/pressure/cpu
+[   29.335543] PASS: /proc/pressure/io
+[   29.336385] PASS: /proc/pressure/memory
+[   29.352539] PASS: Android legacy cpuset controller exposes CPU and memory masks
+[   29.367981] PASS: Android legacy memory controller exposes child usage and limits
+[   29.376156] PASS: Android userspace can negotiate the user-mode-only userfaultfd API
+[   29.377663] PASS: memfd_create
+[   29.378797] PASS: memfd ftruncate
+[   29.379429] PASS: memfd write
+[   29.380181] PASS: memfd seals incl. F_SEAL_FUTURE_WRITE
+[   29.380650] PASS: memfd read back
+[   29.391289] PASS: uid_io/stats has a line for uid 0
+[   29.392220] PASS: create /tmp/fsync-test
+[   29.394429] PASS: completed 20 writes and fsyncs
+[   29.400162] PASS: fsync counter rose by at least 20 (patch 0003)
+[   29.439096] PASS: started all UID stress workers
+[   36.951339] platform gpio-keys: deferred probe pending: gpio-keys: failed to get gpio
+[   54.456169] PASS: UID stress worker completed its operations
+[   54.456644] PASS: UID stress worker completed its operations
+[   54.461088] PASS: UID stress worker completed its operations
+[   54.461517] PASS: UID stress worker completed its operations
+[   54.463102] PASS: UID stress worker completed its operations
+[   54.463506] ANDROID-FEATURES: OK (0 failures)
+[   54.474784] reboot: Power down

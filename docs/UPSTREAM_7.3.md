@@ -1,4 +1,45 @@
-# Moving to the latest sdm660-mainline kernel (7.3)
+# Tulip kernel update, 24 December 2026
+
+## Port additions 0031-0035
+
+- **0031** `ipa: add the downstream rmnet_ipa ioctl interface`: brings in the vendor data
+  stack's rmnet_ipa ioctl ABI (`drivers/net/ipa/ipa_rmnet_ioctl.c`) on top of the IPA
+  modem netdev. `CONFIG_QCOM_IPA_RMNET_IOCTL=y`.
+- **0032** `asoc: tas2557 play over ASI1 at the stream word length`: the tas2557 codec
+  and the tulip/jasmine DTS now route playback over `ASI1` / `Primary MI2S Playback`.
+  The whyred-common hunk was dropped (our `sdm636-xiaomi-whyred-common.dtsi` has no
+  tas2557 node).
+- **0033** `asoc: qcom: qdsp6: add the Q6Voice driver and bindings`: port of upstream
+  `bf5a027` + `24e1c0c`. Adds `q6voice.c`, `q6voice-common.c`, `q6voice-dai.c`,
+  `q6mvm.c`, `q6cvs.c`, `q6cvp.c`, `include/dt-bindings/sound/qcom,q6voice.h`, the
+  Kconfig/Makefile entries and three YAML bindings. `CONFIG_SND_SOC_QDSP6_Q6VOICE=m`.
+- **0034** `net: ipa: expect the downlink checksum trailer only where IPA added one`
+  (upstream `5510edea`): gate the trailer reservation on `IPA_STATUS_MASK_CKSUM_PROCESS`
+  for IPA v2.x and copy the trailer out with the data.
+- **0035** `net: qualcomm: rmnet: add MAPv3 uplink checksum offload` (upstream `1e3f92d0`):
+  `RMNET_FLAGS_EGRESS_MAP_CKSUMV3` plus the complement flag for the MAPv3 uplink header.
+- **Skipped**: upstream `f6d0c18a` (enable checksum offload on the v2.6L modem endpoints).
+  Our `ipa_data-v2.6L.c` deliberately keeps both AP↔modem endpoints at `.checksum = false`;
+  the in-tree comment records that v2.x firmware asserts "Unsupported" on checksummed
+  QMAP uplink, and plain QMAP downlink carries no trailer. Revisit only with handset
+  firmware validation.
+- **Q6Voice module registration** (commit `5952965`): the six Q6Voice modules are in
+  `tulip/modules.all` and `tulip/init.modules.rc`; `scripts/check-tulip-modules.py`
+  reports all 96 modules consistent with their init load list.
+
+# Tulip kernel update, 12 December 2026
+
+The current base is [SDM660 7932d6f404de](https://github.com/sdm660-mainline/linux/commit/7932d6f404dee758d47fd428c8ea7867b3202fb6). This updates ath10k feature support, ADSP power votes and SMP2P reset handling on the 7.3.6 tree. Linux 7.3.8 is the stable release selected for this port. The kernel.org mainline release at the time of the check was 7.4-rc6.
+
+Use `bash scripts/prepare-kernel.sh linux` in a checkout with a fresh kernel directory. It verifies the compressed [kernel.org incremental updates](https://cdn.kernel.org/pub/linux/kernel/v7.x/incr/sha256sums.asc) and applies 7.3.6 → 7.3.7 → 7.3.8. The small Bluetooth patches in `patches/stable/` rebase the SDM660 short-event check onto the upstream lock cleanup path. The intermediate Bluetooth file was compared byte for byte with v7.3.8. All changes are prepared in a private Git index before updating the worktree. The numbered patch directories alone contain only the port changes.
+
+Patch 0013 imports the combined [19 IPA and BAM changes](https://github.com/sdm660-mainline/linux/compare/25e4aa79ba51fdf368c8102c853775943d08199c...3d7a92628d3543179a0f65e4a967fb5708add8eb) from the SDM660 IPA development branch. Patch 0014 enables the two nodes for both Tulip panels. The vendor tree specifies v2.6L, AP and microcontroller stream IDs 0x19c0 and 0x19c2, and IRQs 333 and 432. Its interrupt driver explicitly requests the rising edge for the IPA interrupt. The mainline driver uses an IOMMU mapping for its tables. Validation on a live modem remains open. [Vendor resources](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi#L1554) · [Vendor interrupt driver](https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/blob/889ecda6e9bd0ba709ef31521b9715602dbaa9c2/drivers/platform/msm/ipa/ipa_v2/ipa_interrupts.c)
+
+Patch 0015 gives the UID hash table internal linkage after sparse flagged its global declaration. It changes neither the proc interface nor the locking.
+
+Use only the numbered root `patches/` files after the stable updates. The `series-7.3/` directory is a compatibility mirror of those 15 patches. Its files were byte-identical on 12 December. Applying both directories would duplicate changes. `scripts/check-series.sh` probes a raw upstream reference and omits the stable updates. For this exact release use the pinned preparer.
+
+## Original 7.3.6 migration record
 
 Upstream: github.com/sdm660-mainline/linux. Branch naming changed: the new branch is `sdm660-7.3.y` (earlier ones were `qcom-sdm660-X.Y.y`).
 `sdm660-7.3.y` = Linux 7.3.6, tip 0118400a8373373d698f86f4a123f190d423a7ca (2026-11-19). Our pinned base was `qcom-sdm660-7.2.y` at 5690ded61 (7.2.3).
@@ -22,6 +63,38 @@ Small: the PM660 haptics node drops the `qcom,spmi-haptics` fallback compatible;
 - Refresh dtbs/, and re-run scripts/select-modules.py against the 7.3 build: the module set and file names can differ from 7.2.
 - Re-verify the Neutron clang build and the QEMU harness on the new base.
 
-## Other branches in that repository worth knowing about (not tried)
+## Development branches recorded at the original migration
 `setotau/sdm660-7.3-ipa2` and `setotau/qcom-sdm660-7.2.y-ipa2-wip2` (IPA, the modem data path), `qcom-sdm660-7.2.y-ath10k-patches` (Wi-Fi),
 `setotau/qcom-sdm660-7.1.y-clover-tas2557-speakers` (TAS2557 amplifier, which tulip also uses), fastrpc work-in-progress branches, `qcom-sdm660-7.2.15` (a 7.2 point release).
+
+## Linux 7.3.9 available (not yet integrated)
+
+2026-12-19: Linux 7.3.9 (published 2026-12-14) is now integrated. The delta `patch-7.3.9.xz` (7.3.8 -> 7.3.9, SHA-256 `d46074599e26a35fcf8b7490d3cb80b4206720061851f24d2eb5a619b61265f2`, matching kernel.org's signed incremental sums) is in `patches/stable/` and recorded in `SHA256SUMS` (`sha256sum -c` passes). An earlier saved copy of this file was not the kernel.org delta (5187 files with `SUBLEVEL = 0` context instead of 503 files against 7.3.8); it was replaced after a CI failure showed the mismatch. Patch files are now cross-checked against the official incremental sums, not just their own recorded hash. `scripts/prepare-kernel.sh` now applies 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9, and the `7.3.8-sdm660+` gates in `scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` were updated to `7.3.9-sdm660+`.
+
+- msft rebase re-verified, not redone: the full chain `msft-before → 7.3.6-7 → 7.3.7-8 → 7.3.9 → msft-after` applies cleanly in a private index on the pinned base. 7.3.9 does rework `msft_vendor_evt` (moves `hci_dev_lock` to the top, `return` becomes `goto unlock`), but `msft-after` still lands on matching context; no content conflict.
+- 7.3.9 also carries the SDM660 camera-CSI fix in `drivers/clk/qcom/mmcc-sdm660.c` (`csiphy_ahb2crif_clk.hwcg_reg` 0x8a004 → 0x2308, matching `mdss_ahb_clk`). Useful for the camera bring-up.
+- CI build-kernel run `50450099664` on `3ea1c1f` passed with GCC (prepare, build kernel/DTBs/modules, boot image pack and early transport check). The four produced DTBs byte-match the committed `dtbs/`, so no refresh was needed. `scripts/select-modules.py` re-run against the 7.3.9 build output is still pending.
+
+## ashmem port added (2026-12-18)
+
+Patches `0018-staging-android-add-ashmem-driver.patch` and `0019-mm-memfd-ashmem-ioctl-shim.patch` port the ashmem driver plus the memfd ioctl shim from user-why-red's android_kernel_xiaomi_sdm660_73 (commits 61106e1a, a2531fc1, 60b527ec; original author Santhosh, attributed in each file header). Both apply to and reverse from the pinned base `7932d6f4` cleanly in series order (verified with git apply / git apply --reverse in a scratch checkout of the exact pin). `configs/sdm660_android_defconfig` gains `CONFIG_ASHMEM=y` and `CONFIG_MEMFD_ASHMEM_SHIM=y` (STAGING already =y; SHMEM and MEMFD_CREATE dependencies exist at the pin). This follows the port-status report's #2 recommendation. Not built: a full kernel compile still needs the CI/build-host path; the pair is CI-gated and the kernelrelease remains 7.3.8-sdm660+.
+
+# v23-testing port set (24 December 2026)
+
+Patches 0036-0041 bring our tree to the SDM660-specific tail of user-why-red's
+`sdm660-7.3.y` as of `f1544490` (excluding the v7.3.11 stable merge, which we do not
+take because the base stays pinned to 7.3.9):
+
+- 0036 haptics full-range rumble (`92236b9f`), 0037 ledtrig-pattern endless repeat (`b1ce8a06`).
+- 0038 Q6Voice follow-ups `6105ce48`..`a2b87f10` (14 commits) plus tulip voice DAI links.
+- 0039 WCN3990 SLIMbus SCO audio (`86c7a28c`, `e7cc1073`, `d9aef48a`, `89c82ed8`,
+  `d0e8da07`, `dfbca075`, `2948f706`, `3d45a8ac`, `816134aa`, `1fdae05c`, `3b815bcb`,
+  `46d7d406`, `c2c40ed3`, `77e73c16`); `CONFIG_SND_SOC_WCN3990_SLIM=m` lives in
+  `configs/sdm660_android_defconfig`.
+- 0040 WCN3990 FM radio over HCI Drv (`210e7fd8`, `3ca95e7c`).
+- 0041 tulip SLIMbus + Bluetooth SCO DAI links (re-derived from `df819b8e`; whyred-only upstream).
+
+Not ported after the reference point: `eff2a564` (slimbus DMA teardown leak) and
+`c7230296` (slimbus messaging lock) were checked and both apply cleanly on our tree;
+they are stable-bound fixes that the 7.3.9 pin does not carry, candidate for 0042.
+`f1544490` is the "San-Kernel" rename, not ported.

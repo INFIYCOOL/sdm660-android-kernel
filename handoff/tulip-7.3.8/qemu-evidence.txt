@@ -1,0 +1,58 @@
+QEMU run 48956131832, commit 547bc55. Selected console lines.
+
+[    0.000000] Linux version 7.3.8-sdm660+ (runner@runnervmdxvd2) (aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP PREEMPT Sat Dec 12 09:36:21 UTC 2026
+ANDROID-FEATURES: start
+PASS: /proc/uid_io/stats exists
+PASS: /proc/uid_cputime/show_uid_stat exists
+PASS: /proc/uid_procstat/set exists
+PASS: /proc/net/xt_quota exists (xt_quota2 initialised)
+PASS: dm-verity FEC recovers a damaged AVB-style data block
+PASS: binderfs control device opens
+PASS: binder negotiates ABI and accepts a context manager
+PASS: hwbinder negotiates ABI and accepts a context manager
+PASS: vndbinder negotiates ABI and accepts a context manager
+PASS: /proc/pressure/cpu
+PASS: /proc/pressure/io
+PASS: /proc/pressure/memory
+PASS: Android legacy cpuset controller exposes CPU and memory masks
+PASS: Android userspace can negotiate the user-mode-only userfaultfd API
+PASS: memfd_create
+PASS: memfd ftruncate
+PASS: memfd write
+PASS: memfd seals incl. F_SEAL_FUTURE_WRITE
+PASS: memfd read back
+PASS: uid_io/stats has a line for uid 0
+PASS: create /tmp/fsync-test
+PASS: completed 20 writes and fsyncs
+PASS: fsync counter rose by at least 20 (patch 0003)
+PASS: started all UID stress workers
+PASS: UID stress worker completed its operations
+PASS: UID stress worker completed its operations
+PASS: UID stress worker completed its operations
+PASS: UID stress worker completed its operations
+PASS: UID stress worker completed its operations
+ANDROID-FEATURES: OK (0 failures)
+
+physical  [  124.195596] ANDROID FIRST STAGE HANDOFF PASS
+logical-system  [  125.693736] ANDROID FIRST STAGE HANDOFF PASS
+mixed  [  126.382909] ANDROID FIRST STAGE HANDOFF PASS
+
+Android 16 SDK control
+[  113.551230] Run /init as init process
+[  114.842978] init: init first stage started!
+[  124.939623] init: [libfs_mgr] __mount(source=/dev/block/dm-0,target=/system,type=ext4)=0: Success
+[  125.087914] init: Switching root to '/system'
+[  126.239602] init: [libfs_mgr] __mount(source=/dev/block/dm-4,target=/vendor,type=ext4)=0: Success
+[  126.766957] init: [libfs_mgr] __mount(source=/dev/block/dm-2,target=/system_ext,type=ext4)=0: Success
+[  127.300738] init: [libfs_mgr] __mount(source=/dev/block/dm-3,target=/product,type=ext4)=0: Success
+[  127.650789] init: [libfs_mgr] __mount(source=/dev/block/dm-1,target=/system_dlkm,type=erofs)=0: Success
+[  140.968594] init: [libfstab] ReadDefaultFstab(): failed to find device default fstab
+[  188.518727] audit: type=1404 audit(186.064:3): enforcing=1 old_enforcing=0 auid=4294967295 ses=4294967295 enabled=1 old-enabled=1 lsm=selinux res=1
+[  197.996506] init: init second stage started!
+[  251.056414] init: starting service 'ueventd'...
+[  261.010861] init: starting service 'apexd-bootstrap'...
+[  281.796789] ueventd: [libfstab] ReadDefaultFstab(): failed to find device default fstab
+[  340.775886] init: Unable to set property 'ro.cold_boot_done' from uid:0 gid:0 pid:97: SELinux permission check failed
+[  502.920174] init: starting service 'prng_seeder'...
+[  509.870925] init: starting service 'boringssl_self_test64_vendor'...
+[  534.476139] init: processing action (wait_for_coldboot_done) from (<Builtin Action>:0)

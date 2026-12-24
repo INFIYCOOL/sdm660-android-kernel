@@ -36,7 +36,6 @@ q6routing
 qcom-rng
 qcom-spmi-adc5
 qcom-pmi8998-haptics
-qcom-spmi-rradc
 qcom-spmi-temp-alarm
 qcom-vadc-common
 qcom_common
@@ -45,7 +44,6 @@ qcom_pil_info
 qcom_q6v5
 qcom_q6v5_mss
 qcom_q6v5_pas
-qcom_smbx
 qcom_stats
 qcom_sysmon
 qmi_helpers

@@ -53,8 +53,25 @@ copy_set() {
   done
 }
 copy_set '' mba.mbn
-copy_set '' modem.mdt 'modem.b[0-9][0-9]'
-copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
+if [[ $dev == tulip ]]; then
+  for pattern in modem.mdt adsp.mdt venus.mdt cmnlib.mdt cmnlib64.mdt keymaster.mdt keymaster64.mdt gatekeeper.mdt \
+                 tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin sns.reg sns.reg-xiaomi,tulip \
+                 'crbtfw*.tlv' 'crnv*.bin'; do
+    stock_matches "$pattern"
+  done > "$work/tulip-inputs"
+  python3 -I -B "$(dirname "$0")/tulip-firmware-sets.py" "$work/tulip-inputs" "$out" "$work/missing"
+  missing=$((missing + $(<"$work/missing")))
+  for name in keymaster.mdt keymaster64.mdt gatekeeper.mdt cmnlib.mdt cmnlib64.mdt tas2557_uCDSP.bin tas2557_pg1p0_uCDSP.bin; do
+    if [[ -f "$target/vendor-firmware/$name" && ! -f "$out/$name" ]]; then
+      echo "Incomplete Tulip input would discard $name" >&2
+      exit 1
+    fi
+  done
+else
+  copy_set '' modem.mdt 'modem.b[0-9][0-9]'
+  copy_set '' adsp.mdt 'adsp.b[0-9][0-9]'
+  copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
+fi
 # Tulip vendor dumps can label the combined, signed ELF as .elf. Prefer the
 # canonical file if the dump carries both names. An MDT alone is incomplete.
 stock_matches a512_zap.mbn > "$work/zap-mbn"
@@ -70,16 +87,32 @@ fi
 if [[ $dev == tulip ]]; then
   copy_set qcom a530_pm4.fw a530_pfp.fw
 fi
-copy_set qcom/venus-4.4 venus.mdt 'venus.b[0-9][0-9]'
-for file in wlanmdsp.mbn board-2.bin firmware-5.bin; do
-  copy_set ath10k/WCN3990/hw1.0 "$file"
-done
-copy_set qca 'crbtfw*.tlv'
-copy_set qca 'crnv*.bin'
+wifi=ath10k/WCN3990/hw1.0
+copy_set "$wifi" wlanmdsp.mbn
+if [[ $dev == tulip ]]; then
+  # Accept the Tulip vendor's raw board records or an existing ath10k set.
+  for pattern in board-2.bin firmware-5.bin 'bdwlan.*'; do
+    stock_matches "$pattern"
+  done > "$work/wifi-inputs"
+  python3 "$(dirname "$0")/tulip-ath10k.py" "$work/wifi-inputs" "$out/$wifi"
+  for file in board-2.bin firmware-5.bin; do
+    if [[ ! -f "$out/$wifi/$file" ]]; then
+      echo "MISSING  $file"
+      missing=$((missing + 1))
+    fi
+  done
+else
+  copy_set "$wifi" board-2.bin
+  copy_set "$wifi" firmware-5.bin
+fi
+if [[ $dev != tulip ]]; then
+  copy_set qca 'crbtfw*.tlv'
+  copy_set qca 'crnv*.bin'
+fi
 
-# pd-mapper scans the directory containing each remoteproc's firmware.
+# Legacy userspace pd-mapper scans the directory containing each remoteproc's firmware.
 find "$ROOT" -path "$parent" -prune -o -type f -iname '*.jsn' -print0 | sort -z > "$work/maps"
-if [[ ! -s "$work/maps" ]]; then echo 'MISSING  *.jsn'; missing=$((missing + 1)); fi
+if [[ $dev != tulip && ! -s "$work/maps" ]]; then echo 'MISSING  *.jsn'; missing=$((missing + 1)); fi
 while IFS= read -r -d '' file; do
   name="$(basename "$file")"; map="$out/${name%.*}.jsn"
   if [[ -f "$map" ]] && ! cmp -s "$map" "$file"; then
@@ -103,6 +136,24 @@ fi
     printf '    device/generic/sdm660/%s/firmware/vendor-firmware/%s:$(TARGET_COPY_OUT_VENDOR)/firmware/%s \\\n' "$dev" "$f" "$f"
   done
   echo
+  if [[ $dev == tulip ]]; then
+    # Some product builds carry QTI HALs but lack a separate modem VFAT
+    # mount. Keep the kernel's /vendor/firmware layout intact in both cases.
+    echo 'ifeq ($(TULIP_QSEE_LOADER_FILES),true)'
+    if [[ ! -f "$out/keymaster.mdt" && ! -f "$out/keymaster64.mdt" ]]; then
+      echo '$(error Tulip QTI loader requires a complete Keymaster firmware set)'
+    else
+      echo '_tulip_loader_staged := true'
+      echo 'PRODUCT_COPY_FILES += \'
+      for file in "$out"/{keymaster,keymaster64,gatekeeper,cmnlib,cmnlib64}.{mdt,b[0-9][0-9]}; do
+        [[ -f $file ]] || continue
+        f=$(basename "$file")
+        printf '    device/generic/sdm660/tulip/firmware/vendor-firmware/%s:$(TARGET_COPY_OUT_VENDOR)/firmware_mnt/image/%s \\\n' "$f" "$f"
+      done
+      echo
+    fi
+    echo 'endif'
+  fi
 } > "$stage/device.mk"
 count="$(find "$out" -type f | wc -l)"
 python3 "$(dirname "$0")/publish-tree.py" "$stage" "$target"

@@ -126,7 +126,7 @@ static void rmtfs_close(int sock, const struct qrtr_packet *pkt)
 	rmtfs_mem_free(rmem);
 
 respond:
-	dbgprintf("[RMTFS] close %s => %d (%d:%d)\n",
+	dbgprintf("[RMTFS] close => %u (%d:%d)\n",
 		  req.caller_id, resp.result.result, resp.result.error);
 
 	len = qmi_encode_message(&resp_buf,
@@ -155,7 +155,7 @@ static void rmtfs_iovec(int sock, struct qrtr_packet *pkt)
 	uint32_t caller_id = 0;
 	size_t num_entries = 0;
 	off_t sector_base;
-	uint8_t is_write;
+	uint8_t is_write = 0;
 	off_t phys_base;
 	uint8_t force = 0;
 	unsigned txn;
@@ -164,8 +164,8 @@ static void rmtfs_iovec(int sock, struct qrtr_packet *pkt)
 	ssize_t n;
 	char buf[SECTOR_SIZE];
 	int ret;
-	int i;
-	int j;
+	size_t i;
+	uint32_t j;
 
 	ret = qmi_decode_message(&req, &txn, pkt, QMI_REQUEST,
 				 QMI_RMTFS_RW_IOVEC, rmtfs_iovec_req_ei);
@@ -189,7 +189,7 @@ static void rmtfs_iovec(int sock, struct qrtr_packet *pkt)
 
 	for (i = 0; i < num_entries; i++) {
 		phys_base = entries[i].phys_offset;
-		sector_base = entries[i].sector_addr * SECTOR_SIZE;
+		sector_base = (off_t)entries[i].sector_addr * SECTOR_SIZE;
 		offset = 0;
 
 		for (j = 0; j < entries[i].num_sector; j++) {
@@ -217,12 +217,12 @@ static void rmtfs_iovec(int sock, struct qrtr_packet *pkt)
 		}
 	}
 
+	if (is_write && storage_sync(rmtfd))
+		qmi_result_error(&resp.result, QMI_RMTFS_ERR_INTERNAL);
+
 respond:
 	dbgprintf("[RMTFS] iovec %d, %sforced => (%d:%d)\n", caller_id, force ? "" : "not ",
 							     resp.result.result, resp.result.error);
-
-	if (is_write)
-		storage_sync(rmtfd);
 
 	for (i = 0; i < num_entries; i++) {
 		dbgprintf("[RMTFS]       %s %d:%d 0x%x\n", is_write ? "write" : "read",
@@ -491,6 +491,7 @@ static int run_rmtfs(int rprocfd)
 
 static void sig_int_handler(int signo)
 {
+	(void)signo;
 	sig_int_count++;
 }
 

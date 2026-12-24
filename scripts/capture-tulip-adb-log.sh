@@ -1,7 +1,34 @@
 #!/usr/bin/env bash
-# Run on the PC. Select the keyed USB diagnostic, then collect snapshots through the countdown.
+# The stock test image exports USB serial; only the keyed diagnostic exports ADB.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ${1:-} == --serial ]]; then
+    printf 'Waiting for Tulip USB serial…\n'
+    port=
+    until [[ -n $port ]]; do
+        for sys in /sys/class/tty/ttyACM*; do
+            usb="$sys/device/.."
+            [[ -r $usb/serial && $(<"$usb/serial") == 0001 && $(<"$usb/product") == 'SDM636 mainline test' && $(<"$usb/idVendor"):$(<"$usb/idProduct") == 1d6b:0104 ]] || continue
+            [[ -c /dev/${sys##*/} ]] && { port="/dev/${sys##*/}"; break; }
+        done
+        [[ -n $port ]] || { (( SECONDS < 300 )) || { printf 'No Tulip USB serial port found.\n' >&2; exit 1; }; sleep 0.5; }
+    done
+    reader=()
+    if [[ ! -r $port || ! -w $port ]]; then
+        printf 'Using sudo for %s only.\n' "$port" >&2
+        reader=(sudo --)
+    fi
+    "${reader[@]}" /usr/bin/stty -F "$port" raw -echo
+    mkdir -p "$repo/out/tulip-adb"
+    log=$(mktemp "$repo/out/tulip-adb/tulip-serial-XXXXXXXX.log")
+    printf 'Saving to %s\n' "$log"
+    timeout 200s "${reader[@]}" /usr/bin/cat -- "$port" > "$log" || :
+    if ! LC_ALL=C awk '/^===== KERNEL LOG BEGIN =====\r?$/ {started=1} /^===== KERNEL LOG END =====\r?$/ && started {complete=1} END {exit !complete}' "$log"; then
+        printf 'No complete snapshot received; partial log kept at %s\n' "$log" >&2
+        exit 1
+    fi
+    exit 0
+fi
 bundle=$(realpath "${1:-$repo/out/tulip-adb}")
 [[ -s "$bundle/adbkey" ]] || { echo "Missing diagnostic key: $bundle/adbkey" >&2; exit 1; }
 export ADB_VENDOR_KEYS="$bundle/adbkey"

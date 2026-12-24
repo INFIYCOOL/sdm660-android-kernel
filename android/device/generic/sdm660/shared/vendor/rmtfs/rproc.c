@@ -76,7 +76,6 @@ close_rproc_fd:
 		close(rproc_fd);
 	}
 	closedir(base_dir);
-	close(base_fd);
 
 	return state_fd;
 }
@@ -120,6 +119,11 @@ static int rproc_init_by_mss_driver(void)
 		}
 
 		rproc_dir = fdopendir(rproc_base_fd);
+		if (!rproc_dir) {
+			close(rproc_base_fd);
+			close(device_fd);
+			continue;
+		}
 		while (state_fd < 0 && (rproc_de = readdir(rproc_dir)) != NULL) {
 			if (!strcmp(rproc_de->d_name, ".") ||
 			    !strcmp(rproc_de->d_name, ".."))
@@ -140,11 +144,9 @@ static int rproc_init_by_mss_driver(void)
 
 		}
 		closedir(rproc_dir);
-		close(rproc_base_fd);
 		close(device_fd);
 	}
 	closedir(base_dir);
-	close(base_fd);
 
 	return state_fd;
 }
@@ -163,8 +165,9 @@ int rproc_init(void)
 
 	ret = pipe(rproc_pipe);
 	if (ret < 0) {
+		int error = errno;
 		close(state_fd);
-		return -1;
+		return -error;
 	}
 
 	rproc_state_fd = state_fd;
@@ -175,9 +178,10 @@ int rproc_init(void)
 static void *do_rproc_start(void *unused)
 {
 	ssize_t ret;
+	(void)unused;
 
 	ret = pwrite(rproc_state_fd, "start", 5, 0);
-	if (ret < 4) {
+	if (ret != 5) {
 		fprintf(stderr, "failed to update start state: %s\n",
 			strerror(errno));
 	}
@@ -198,6 +202,7 @@ int rproc_start()
 static void *do_rproc_stop(void *unused)
 {
 	ssize_t ret;
+	(void)unused;
 
 	ret = pwrite(rproc_state_fd, "stop", 4, 0);
 	if (ret < 4) {

@@ -1,0 +1,25 @@
+Subject: [PATCH] arm64: dts: qcom: enable the IPA v2.6L data path on Tulip
+
+The SDM636 uses the SDM630 IPA and BAM resources. Downstream declares
+the v2.6L block, BAM at 0x14784000, interrupts 333/432 and ANOC2 stream
+IDs 0x19c0 and 0x19c2. Its IPA driver explicitly requests a rising edge.
+Keep the SoC defaults for other boards.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -225,6 +225,14 @@
+ 	};
+ };
+ 
++&ipa {
++	status = "okay";
++};
++
++&ipa_bam {
++	status = "okay";
++};
++
+ &lpass_codec {
+ 	status = "okay";
+ };

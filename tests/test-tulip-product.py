@@ -1,0 +1,214 @@
+"""Exercise the Tulip make inputs independently of an AOSP checkout."""
+from pathlib import Path
+import hashlib
+import runpy
+import subprocess
+import unittest
+import xml.etree.ElementTree as ET
+
+ANDROID = Path(__file__).resolve().parents[1] / 'android'
+DEVICE = Path('device/generic/sdm660/tulip')
+MAKEFILE = '''include device/generic/sdm660/tulip/device.mk
+include device/generic/sdm660/tulip/BoardConfig.mk
+all:
+\t@echo '$(BOARD_KERNEL_CMDLINE)'
+\t@echo '$(PRODUCT_COPY_FILES)'
+'''
+
+
+class Product(unittest.TestCase):
+    def test_signed_regulatory_database(self):
+        _, paths = self.config()
+        for name, digest in (
+            ('firmware/regulatory.db', '7e236caecd939c8ec98be4870bf30422f28ffef2565a38aaaa2d9ddabd0c2641'),
+            ('firmware/regulatory.db.p7s', '50332f0db09b8bcc719235ec4985c27377f2cc2f42abb7b5dcf951866c5a888a'),
+            ('etc/wireless-regdb/LICENSE', '3f654fee84d5b2edaf6c2be8262217bf2833f6e9738e9eb77ea19746b80164ea'),
+        ):
+            self.assertEqual(hashlib.sha256(paths['vendor/' + name].read_bytes()).hexdigest(), digest)
+
+    def test_runtime_drivers(self):
+        d = ANDROID / DEVICE
+        extras = (d / 'modules.extra').read_text().split()
+        self.assertEqual(set(extras), {'rmnet', 'arm_smccc_trng', 'qcom_pd_mapper', 'qcom_sns_reg'} |
+                         {'qcom_smgr_' + s for s in ('accel', 'gyro', 'mag', 'prox', 'pressure')})
+        modules = (d / 'modules.all').read_text().split()
+        self.assertTrue(set(extras + ['kfifo_buf', 'sns_smgr', 'qcom_smgr']) <= set(modules))
+        self.assertEqual(len(modules), len(set(modules)))
+        for service in ('qcom_pd_mapper', 'qcom_sns_reg'):
+            for remote in ('qcom_q6v5_mss', 'qcom_q6v5_pas'):
+                self.assertLess(modules.index(service), modules.index(remote))
+        self.assertEqual((d / 'init.modules.rc').read_text().split('/vendor/lib/modules ')[-1].split(),
+                         modules)
+
+    def test_ir(self):
+        _, paths = self.config()
+        device = ANDROID / DEVICE
+        self.assertIn('vendor/etc/permissions/android.hardware.consumerir.xml', paths)
+        xml = ET.parse(device / 'ir/ir.tulip.xml')
+        self.assertEqual(xml.findtext('hal/name'), 'android.hardware.ir')
+        self.assertEqual(xml.findtext('hal/fqname'), 'IConsumerIr/default')
+        self.assertIn('android.hardware.ir.IConsumerIr/default',
+                      (device / 'ir/ir.tulip.rc').read_text())
+        self.assertIn('gpio-ir-tx', (device / 'modules.all').read_text().split())
+        self.assertRegex((device / 'ueventd.rc').read_text(), r'/dev/lirc0\s+0200 system system')
+        self.assertRegex((device / 'ueventd.rc').read_text(),
+                         r'/dev/qseecom\s+0660 system drmrpc')
+        tree = runpy.run_path(str(ANDROID.parent / 'scripts/tulip-vendor-dtb.py'))['tree']
+        for panel in ('', '-shenchao'):
+            dt = tree((ANDROID.parent / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
+            self.assertEqual(dt['/irled']['compatible'], b'gpio-ir-tx\0')
+            self.assertEqual(dt['/irled'].get('status', b'okay\0'), b'okay\0')
+
+    def test_device_permissions(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_COPY_FILES)'
+'''
+        for product in ('tulip', 'tulip_demo', 'control'):
+            output = subprocess.run(['make', '-s', '-f', '-', 'TARGET_COPY_OUT_VENDOR=vendor',
+                                     'TARGET_PRODUCT=' + product], input=src, cwd=ANDROID,
+                                    text=True, capture_output=True, check=True).stdout.split()
+            rules = [pair for pair in output if pair.endswith('/ueventd.rc')]
+            self.assertEqual(len(rules), 1)
+            override = any('set_wlan_mac' in entry for entry in output)
+            if product == 'control':
+                self.assertTrue(override)
+                self.assertTrue(rules[0].endswith(':vendor/ueventd.rc'))
+                continue
+            self.assertFalse(override)
+            self.assertEqual(rules[0], f'{DEVICE}/ueventd.rc:vendor/etc/ueventd.rc')
+            data = (ANDROID / DEVICE / 'ueventd.rc').read_text()
+            sysfs = [line.split() for line in data.splitlines() if line.startswith('/sys/')]
+            self.assertEqual({s[0] for s in sysfs}, {
+                '/sys/class/backlight/backlight', '/sys/class/leds/white:status'})
+            for fields in sysfs:
+                self.assertEqual(fields[1:], ['brightness', '0660', 'system', 'system'])
+
+    def test_keymaster_selection(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES)'
+'''
+        def packages(*extra):
+            return subprocess.run(['make', '-s', '-f', '-', *extra], input=src,
+                                  cwd=ANDROID, text=True, capture_output=True,
+                                  check=True).stdout.split()
+        tee = packages()
+        self.assertIn('android.hardware.keymaster@3.0-service', tee)
+        self.assertNotIn('android.hardware.keymaster@4.0-service.software', tee)
+        soft = packages('SDM660_SOFTWARE_KEYMASTER=true')
+        self.assertIn('android.hardware.keymaster@4.0-service.software', soft)
+        self.assertNotIn('android.hardware.keymaster@3.0-service', soft)
+        self.assertIn('android.hardware.gatekeeper@1.0-service.software', soft)
+
+    def test_pmic_paths(self):
+        root = ANDROID.parent
+        tree = runpy.run_path(str(root / 'scripts/tulip-vendor-dtb.py'))['tree']
+        rules = (ANDROID / DEVICE / 'sepolicy/genfs_contexts').read_text()
+        for panel in ('', '-shenchao'):
+            dt = tree((root / f'dtbs/sdm636-xiaomi-tulip{panel}.dtb').read_bytes())
+            for pmic, node, kind in ((0, 'rtc@6000', 'rtc'), (0, 'battery@4000', 'power'),
+                                     (0, 'charger@1000', 'power'), (3, 'pwm', 'lights'),
+                                     (3, 'leds@d800', 'lights')):
+                path = f'/soc@0/spmi@800f000/pmic@{pmic}/{node}'
+                self.assertEqual(dt[path].get('status', b'okay\0'), b'okay\0')
+                platform = (f'/soc@0/800f000.spmi/spmi-0/0-0{pmic}/'
+                            f'800f000.spmi:pmic@{pmic}:{node}/')
+                self.assertTrue(any(platform in line and f'sysfs_{kind}:s0' in line
+                                    for line in rules.splitlines()))
+            self.assertEqual(dt['/soc@0/spmi@800f000/pmic@3/leds@d800']['label'], b'backlight\0')
+            led = dt['/soc@0/spmi@800f000/pmic@3/pwm/led@3']
+            self.assertEqual(led['function'], b'status\0')
+            self.assertEqual(led['color'], bytes(4))
+
+    def config(self, *args):
+        cmd = ['make', '-s', '-f', '-', 'TARGET_COPY_OUT_RAMDISK=root',
+               'TARGET_COPY_OUT_VENDOR=vendor', 'TARGET_PRODUCT=tulip_demo', *args]
+        result = subprocess.run(cmd, input=MAKEFILE, cwd=ANDROID, text=True,
+                                capture_output=True, check=True)
+        kernel, copies = result.stdout.strip().splitlines()
+        self.assertNotIn('androidboot.selinux=permissive', kernel)
+        paths = {}
+        for pair in copies.split():
+            src, dst = pair.split(':', 1)
+            self.assertNotIn(dst, paths)
+            paths[dst] = ANDROID / src
+        self.assertEqual(paths['root/fstab.tulip'], paths['vendor/etc/fstab.tulip'])
+        return kernel.split(), paths
+
+    def test_default_and_init(self):
+        cmd, paths = self.config()
+        self.assertIn('androidboot.hardware=tulip', cmd)
+        self.assertNotIn('androidboot.super_partition=system', cmd)
+        self.assertEqual(paths['root/fstab.tulip'].name, 'fstab.ramdisk')
+        rc = paths['vendor/etc/init/hw/init.tulip.rc'].read_text()
+        imports = [s.split()[1] for s in rc.splitlines() if s.startswith('import ')]
+        self.assertEqual(imports, ['/vendor/etc/init/hw/init.tulip.usb.rc'])
+        self.assertIn('setprop sys.usb.configfs 1', paths[imports[0][1:]].read_text())
+        self.assertIn('setprop sys.usb.controller a800000.usb', rc)
+        self.assertIn('on post-fs\n', paths['vendor/etc/init/init.modules.rc'].read_text())
+        self.assertNotIn('start_remoteprocs.sh', rc)
+        self.assertIn('    start tqftpserv\n', rc)
+        self.assertIn('    start rmtfs\n', rc)
+        self.assertIn('/dev/block/platform/soc@0/c0c4000.mmc/by-name -P -r -s', rc)
+        for stage in ('--early', '--late'):
+            self.assertIn('mount_all /vendor/etc/fstab.tulip ' + stage, rc)
+
+    def test_transfer_directory(self):
+        d = ANDROID / DEVICE
+        rc = (d / 'init.tulip.rc').read_text()
+        path = '/data/vendor/tmp/tqftpserv'
+        self.assertLess(rc.index('mkdir ' + path + ' 0700 root root'),
+                        rc.index('restorecon_recursive ' + path))
+        self.assertLess(rc.index('restorecon_recursive ' + path), rc.index('start tqftpserv'))
+        policy = d.parent / 'shared/sepolicy'
+        context = 'vendor_tqftpserv_transfer_file'
+        self.assertIn(path + '(/.*)? u:object_r:' + context + ':s0',
+                      (policy / 'file_contexts').read_text())
+        rules = (policy / 'tqftpserv.te').read_text().splitlines()
+        changes = [r for r in rules if r.startswith('allow ') and
+                   any(p in r.split() for p in ('rename', 'unlink', 'remove_name'))]
+        self.assertEqual(len(changes), 2)
+        self.assertTrue(all(r.startswith('allow tqftpserv ' + context + ':') for r in changes))
+
+    def test_remoteproc_ownership(self):
+        src = '''LOCAL_PATH := device/generic/sdm660/shared
+include device/generic/sdm660/shared/device.mk
+all:
+\t@echo '$(PRODUCT_PACKAGES) $(PRODUCT_COPY_FILES)'
+'''
+        for product in ('tulip', 'tulip_demo', 'control'):
+            parts = subprocess.run(['make', '-s', '-f', '-', 'TARGET_PRODUCT=' + product],
+                                   input=src, cwd=ANDROID, text=True, capture_output=True,
+                                   check=True).stdout.split()
+            self.assertTrue({'rmtfs', 'tqftpserv'} <= set(parts))
+            for name in ('pd-mapper', 'qrtr-cfg', 'qrtr-ns', 'init.vendor.rc', 'start_remoteprocs.sh'):
+                self.assertEqual(any(p == name or p.endswith('/' + name) for p in parts),
+                                 product == 'control', (product, name))
+
+    def test_retrofit(self):
+        cmd, paths = self.config('TARGET_PRODUCT=tulip', f'TULIP_FSTAB={DEVICE}/fstab.retrofit-f2fs')
+        self.assertEqual(cmd.count('androidboot.super_partition=system'), 1)
+        data = paths['vendor/etc/fstab.tulip'].read_text()
+        self.assertNotIn('formattable', data)
+        rows = [line.split() for line in data.splitlines() if line and line[0] != '#']
+        self.assertTrue(all(len(row) == 5 for row in rows))
+        by_mount = {row[1]: row for row in rows}
+        self.assertEqual(len(by_mount), len(rows))
+        for name in ('system', 'system_ext', 'product', 'vendor', 'odm'):
+            row = by_mount['/' + name]
+            self.assertEqual((row[0], row[2], row[4]), (name, 'ext4', 'wait,logical,first_stage_mount'))
+        self.assertEqual(by_mount['/metadata'][0], '/dev/block/by-name/logdump')
+        for path in ('/data', '/cache'):
+            self.assertEqual(by_mount[path][2], 'f2fs')
+        self.assertIn('fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized',
+                      by_mount['/data'][4].split(','))
+        diagnostic = (ANDROID / DEVICE / 'fstab.retrofit').read_text()
+        self.assertNotIn(' /data ', diagnostic)
+        self.assertIn('/metadata ext4 ro,', diagnostic)
+
+
+if __name__ == '__main__':
+    unittest.main()

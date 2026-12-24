@@ -75,6 +75,7 @@
             <instance>default</instance>
         </interface>
     </hal>
+    <!-- Software keymaster (SDM660_SOFTWARE_KEYMASTER=true) replaces the above at build time. -->
     <hal format="hidl">
         <name>android.hardware.light</name>
         <transport>hwbinder</transport>

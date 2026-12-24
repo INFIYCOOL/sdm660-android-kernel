@@ -1,4 +1,56 @@
-# Getting the kernel log out of the test image (no UART, pstore did not work)
+# Getting the Tulip boot log
+
+## Tulip retrofit on Linux 7.3.8
+
+Run commands from the repository root. If the phone is already in recovery with ADB, try `bash scripts/capture-tulip-retrofit.sh --pstore 48a63cca` before another reboot. Recovery may expose the previous kernel log. Check the version and timestamps to identify the boot.
+
+For a fresh test, connect a USB data cable and start the reader in a Linux terminal before booting. If access to serial ports requires sudo, run `sudo -v` in that terminal first so the password prompt does not delay capture.
+
+```sh
+bash scripts/capture-tulip-early.sh
+```
+
+With Tulip in fastboot and a bootloader supporting temporary boot, use another terminal from the same directory.
+
+```sh
+fastboot boot handoff/tulip-7.3.8/b863606/boot-tulip-qcom-firmware.img
+```
+
+The diagnostic launcher waits up to 10 seconds for `a800000.usb` and up to 12 seconds for configuration, then emits eight one-second markers after a successful bind. Look for `tulip-initlog: handing PID 1 to Android /init`. The reader matches `1d6b:0104` with serial `tulip-initlog` and product `Tulip Android early log`. It appends reconnects to the same `out/tulip-adb/early-*.log`. Stop it with Ctrl+C after the failure or reboot. Check the saved byte count. An empty file means the PC received no serial bytes. Record whether the reader ever printed `Connected`.
+
+The Qualcomm test requires the observed Tulip eMMC layout. It marks mmcblk0 read-only in memory until reboot. If the log says `halted before Android init`, the guard could not verify that state. Restart the phone with the power button. Otherwise check for `native eMMC path verified`, successful parsing of `init.qcom.rc` and `init.target.rc`, and any errors from `mount_all`, `qseecomd`, vold or Keymaster. Read-only errors on writable partitions are expected in this test.
+
+The latest image adds a `tulip-initlog: firmware-v1` line before the Android handoff. It checks five fixed filenames on the read-only modem VFAT volume. Save this line, including the errno. A value of 1 indicates a nonempty regular MDT file, 0 means absent and -1 means unverified. This checks metadata only. Trusted app loading still needs separate evidence.
+
+For both the casefold and firmware builds, look for `kernel+dtb sha256 prefix 5f34af44bbff4516`. Record the two F2FS feature masks, `copies_equal`, `saved_errors`, three `read-only probe=` results and the pre-init device summary. A successful probe verifies a temporary read-only mount. No encrypted files are opened. A skipped probe with errno 22 indicates unexpected metadata, including possible disagreement between the two copies. Preserve the log and avoid repair or formatting with this diagnostic.
+
+This stream carries kernel console messages, including Android init messages sent to kmsg. Early messages can overflow the USB console buffer. Android USB reconfiguration or a reboot can end the stream. The diagnostic gadget can also prevent Android from starting ADB. Review logs for identifiers before sharing.
+
+The launcher prints `kernel+dtb sha256 prefix` for comparison with the [image notes](../handoff/tulip-7.3.8/b863606/README.md). This identifies the compressed kernel plus the appended Shenchao DTB. The checksum of the complete boot image includes the ramdisk as well. The `android_usb reports CONFIGURED` marker indicates a host configured the serial gadget. It says nothing about Android ADB authorization.
+
+### Rebuild and test
+
+To reproduce the current diagnostic from the pinned 4b94c34 image, use the ARM64 cross compiler and bsdtar. This replaces only the earlier launcher. Use a fresh output path.
+
+```sh
+mkdir -p out
+python3 -I -B scripts/make-tulip-early-log.py --refresh-casefold out/boot-tulip-qcom-firmware.img
+```
+
+### Build from the kernel artifact and SDK
+
+Use the extracted Neutron artifact from [run 49075197195](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) and the AOSP API 36 r02 ARM64 ramdisk. The builder needs bsdtar, lz4, kmod, zstd and a static ARM64 cross compiler. Use `--cc` to select the compiler. Choose a fresh output path.
+
+```sh
+bash tests/tulip-early-log/test.sh
+python3 -I -B scripts/make-tulip-early-log.py --qcom-vendor \
+    --kernel-dir out/neutron --sdk-ramdisk out/aosp-api36-r02-ramdisk.img \
+    out/boot-tulip-qcom-casefold.img
+```
+
+Omitting both inputs selects the older `bf04c97` retrofit base with three early modules. A rebuild can differ in launcher code, timestamps and cpio metadata. Check the kernel prefix and module provenance separately.
+
+## Older countdown images
 
 The test init now offers three independent routes. Use any of them; send me whatever you get.
 The init has since been cross-compiled for aarch64 (0 warnings under `-Wall -Wextra`) and packed into the v11 test images. None of these routes has been tried on a phone yet.
@@ -70,3 +122,9 @@ the helper starts another file and retains the earlier one. Ctrl+C ends capture
 at any time. After the first save, it retries a lost connection for 25 seconds.
 It stops its temporary session on exit. The next normal ADB command starts the usual server.
 With an already authorized ADB server, use `adb -s tulip-diag pull /run/kernel.log` directly.
+
+## Android first-stage retrofit images
+
+Run `adb devices` on the PC and start `bash scripts/capture-tulip-retrofit.sh SERIAL` before leaving recovery. Replace SERIAL with the phone's ADB serial. Keep the terminal open. Ctrl+C stops capture. Output is saved under `out/tulip-adb/retrofit-*/` in a private directory. Each Android connection gets a separate logcat stream and a best-effort dmesg snapshot. Review logs for personal information before sharing.
+
+The script ignores other serials. Recovery and Android can advertise different serials. If Android appears under a different serial, start another capture with that serial. If Android never exposes authorized ADB, live capture is unavailable. On returning to recovery after a disconnect, the script tries to read console-ramoops, dmesg-ramoops and last_kmsg. Use `bash scripts/capture-tulip-retrofit.sh --pstore SERIAL` for a one-time recovery check. A saved log may be absent or from another boot. Check the version and timestamps. The script does not reboot, mount storage or enable debugging.

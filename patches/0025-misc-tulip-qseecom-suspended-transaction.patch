@@ -1,0 +1,121 @@
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 0505e6d..b8098b4 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2359,9 +2359,19 @@ static void qcom_scm_qseecom_free(void *data)
+ 
+ #ifdef CONFIG_TULIP_QSEECOM
+ /* A suspended transaction may still own its buffer. Keep at most one
+- * allocation pinned and prevent further Tulip sends until a reset.
++ * allocation pinned and prevent further Tulip sends until it completes.
++ * The listener response resumes it; the buffer is freed only after the
++ * secure world confirms the transaction finished.
+  */
+-static void *tulip_pending;
++struct tulip_pending_state {
++	u8 *buf;
++	size_t len;
++	u32 session;
++	u32 listener;
++	u32 app_id;
++};
++
++static struct tulip_pending_state tulip_pending;
+ 
+ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *reply)
+ {
+@@ -2405,7 +2415,7 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 	if (memcmp(request, record, size))
+ 		return -EOPNOTSUPP;
+ 	mutex_lock(&qcom_scm_qseecom_call_lock);
+-	if (tulip_pending) {
++	if (tulip_pending.buf) {
+ 		ret = -ESHUTDOWN;
+ 		goto out;
+ 	}
+@@ -2445,11 +2455,22 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 		ret = -EIO;
+ 		goto free;
+ 	}
+-	if (res.result != QSEECOM_RESULT_SUCCESS) {
+-		tulip_pending = buf;
++	if (res.result == QSEECOM_RESULT_BLOCKED_ON_LISTENER ||
++	    res.result == QSEECOM_RESULT_INCOMPLETE) {
++		/* TZ still owns the buffer until the listener responds and the
++		 * blocked request is continued. Never free it here.
++		 */
++		tulip_pending = (struct tulip_pending_state){
++			.buf = buf, .len = len, .session = res.resp_type,
++			.listener = res.data, .app_id = app_id,
++		};
+ 		ret = -EPROTO;
+ 		goto out;
+ 	}
++	if (res.result != QSEECOM_RESULT_SUCCESS) {
++		ret = -EPROTO;
++		goto free;
++	}
+ 	if (!memchr_inv(buf + size, 0xff, len - size)) {
+ 		ret = -EPROTO;
+ 		goto free;
+@@ -2523,12 +2544,58 @@ static int tulip_listener_deregister(u32 id)
+ 	return tulip_listener_scm(0x02, QCOM_SCM_ARGS(1, QCOM_SCM_VAL), id, 0, 0);
+ }
+ 
++/* Resume the suspended transaction, if this listener owns it. The reply
++ * handler has recorded the listener's response; TZ now finishes the
++ * original send. Only a confirmed SUCCESS means TZ no longer owns the
++ * buffer. Any failure keeps it pinned (fail closed) for a later reset.
++ */
++static int tulip_pending_resume(u32 listener)
++{
++	struct qcom_scm_qseecom_resp res = {};
++	struct qcom_scm_desc desc = {
++		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
++		.svc = QSEECOM_TZ_SVC_LISTENER,
++		.cmd = 0x07, /* continue blocked request, smcinvoke */
++		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
++	};
++	int ret;
++
++	mutex_lock(&qcom_scm_qseecom_call_lock);
++	if (!tulip_pending.buf || tulip_pending.listener != listener) {
++		mutex_unlock(&qcom_scm_qseecom_call_lock);
++		return 0;
++	}
++	desc.args[0] = tulip_pending.session;
++	ret = __qcom_scm_qseecom_call(&desc, &res);
++	if (ret == -EOPNOTSUPP) {
++		desc.cmd = 0x04; /* legacy continue uses the app ID */
++		desc.args[0] = tulip_pending.app_id;
++		ret = __qcom_scm_qseecom_call(&desc, &res);
++	}
++	if (!ret && res.result == QSEECOM_RESULT_SUCCESS) {
++		memzero_explicit(tulip_pending.buf, tulip_pending.len);
++		qcom_tzmem_free(tulip_pending.buf);
++		tulip_pending = (struct tulip_pending_state){};
++	} else {
++		/* Still blocked or unconfirmed: retain the buffer. */
++		dev_warn(__scm->dev, "tulip: suspended transaction not released (%d)\n",
++			 ret ? ret : (int)res.result);
++	}
++	mutex_unlock(&qcom_scm_qseecom_call_lock);
++	return 0;
++}
++
+ static int tulip_listener_response(u32 id, u32 status)
+ {
++	int ret;
++
+ 	if (!id)
+ 		return -EINVAL;
+-	return tulip_listener_scm(0x03, QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
+-				  id, status, 0);
++	ret = tulip_listener_scm(0x03, QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
++				 id, status, 0);
++	if (ret)
++		return ret;
++	return tulip_pending_resume(id);
+ }
+ 
+ static int tulip_continue_blocked(u32 id)

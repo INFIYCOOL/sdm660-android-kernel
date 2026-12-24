@@ -81,21 +81,25 @@ PRODUCT_PACKAGES += \
     wificond
 
 PRODUCT_PACKAGES += \
-    pd-mapper \
-    qrtr-ns \
-    qrtr-cfg \
     qrtr-lookup \
     rmtfs \
     tqftpserv
 
+# Tulip uses the in-kernel QRTR name service and SDM636 domain table.
+ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+PRODUCT_PACKAGES += pd-mapper qrtr-ns qrtr-cfg
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/vendor/init.vendor.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.vendor.rc \
     $(LOCAL_PATH)/bin/start_remoteprocs.sh:$(TARGET_COPY_OUT_VENDOR)/bin/start_remoteprocs.sh
+endif
 
-# Install scripts to set consistent Wifi MAC address
+# The mainline Tulip ath10k interface belongs to the Wi-Fi framework.
+# Do not wait indefinitely for wlan0 or cycle it during association.
+ifeq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/etc/set_wlan_mac.rc:/system/etc/init/set_wlan_mac.rc \
     $(LOCAL_PATH)/bin/set_wlan_mac.sh:/system/bin/set_wlan_mac.sh
+endif
 
 PRODUCT_PROPERTY_OVERRIDES += \
     wifi.interface=wlan0 \
@@ -174,9 +178,17 @@ PRODUCT_COPY_FILES += \
 #     android.hardware.memtrack@1.0-impl
 
 # Keymaster
+# TEE-backed Keymaster (needs QSEECom/secure world). Default on; set
+# SDM660_SOFTWARE_KEYMASTER=true to boot without the secure world, matching the
+# known-booting whyred configuration (no lock screen / encrypted credentials).
+ifeq ($(SDM660_SOFTWARE_KEYMASTER),true)
+PRODUCT_PACKAGES += \
+    android.hardware.keymaster@4.0-service.software
+else
 PRODUCT_PACKAGES += \
     android.hardware.keymaster@3.0-impl \
     android.hardware.keymaster@3.0-service
+endif
 
 # Gatekeeper
 PRODUCT_PACKAGES += \
@@ -201,9 +213,15 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.vibrator@1.1-service.ff
 
+# Android's canonical vendor import, with permissions for Tulip's PM660L.
+ifneq ($(filter tulip tulip_demo,$(TARGET_PRODUCT)),)
+PRODUCT_COPY_FILES += device/generic/sdm660/tulip/ueventd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
+else
+PRODUCT_COPY_FILES += $(LOCAL_PATH)/ueventd.common.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc
+endif
+
 # Copy standard platform config files
 PRODUCT_COPY_FILES +=  \
-    $(LOCAL_PATH)/ueventd.common.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \
     frameworks/native/data/etc/android.software.cts.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.cts.xml \
     frameworks/native/data/etc/android.software.app_widgets.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.app_widgets.xml \
     frameworks/native/data/etc/android.software.backup.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.backup.xml \

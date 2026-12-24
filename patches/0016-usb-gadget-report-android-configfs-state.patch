@@ -1,0 +1,254 @@
+Subject: [PATCH] usb: gadget: report configfs connection state to Android
+
+Android's USB service observes /sys/class/android_usb/androidN/state
+and USB_STATE change events. Track each configfs gadget independently.
+Serialize state changes with its callback lock and emit events in process
+context. Unregister the actual device on removal, after draining its work.
+
+Interface reference: Android Common Kernel and psigod's GTS3 port
+https://github.com/wh1ter0z3/gts3lwifi-mainline/blob/8319a3925adef47e082863a79ba868321dccc4ac/pmaports/linux-postmarketos-qcom-msm8996/0237-usb-gadget-configfs-android_usb-class-and-USB-state-uevents.patch
+
+diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
+index 7652155..f9613ee 100644
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -237,6 +237,14 @@ config USB_CONFIGFS
+ 	  appropriate symbolic links.
+ 	  For more information see Documentation/usb/gadget_configfs.rst.
+ 
++config ANDROID_USB_CONFIGFS_UEVENT
++	bool "Android USB gadget state notifications"
++	depends on USB_CONFIGFS
++	help
++	  Expose one android_usb class device per configfs gadget. Android
++	  uses its state attribute and USB_STATE change events to track the
++	  host connection and USB function configuration.
++
+ config USB_CONFIGFS_SERIAL
+ 	bool "Generic serial bulk in/out"
+ 	depends on USB_CONFIGFS
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index 51df6d1..7fd8f26 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
+ #include <linux/configfs.h>
++#include <linux/idr.h>
++#include <linux/workqueue.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+ #include <linux/device.h>
+@@ -34,6 +36,12 @@ static int check_user_usb_string(const char *name,
+ 
+ static const struct usb_descriptor_header *otg_desc[2];
+ 
++enum android_usb_state {
++	ANDROID_DISCONNECTED,
++	ANDROID_CONNECTED,
++	ANDROID_CONFIGURED,
++};
++
+ struct gadget_info {
+ 	struct config_group group;
+ 	struct config_group functions_group;
+@@ -59,8 +67,104 @@ struct gadget_info {
+ 
+ 	spinlock_t spinlock;
+ 	bool unbind;
++#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
++	struct device *android_dev;
++	int android_id;
++	enum android_usb_state state;
++	enum android_usb_state reported;
++	struct work_struct state_work;
++#endif
++};
++
++#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
++static DEFINE_IDA(android_ids);
++
++static const char * const android_states[] = {
++	[ANDROID_DISCONNECTED] = "DISCONNECTED",
++	[ANDROID_CONNECTED] = "CONNECTED",
++	[ANDROID_CONFIGURED] = "CONFIGURED",
+ };
+ 
++static ssize_t state_show(struct device *dev, struct device_attribute *attr,
++			  char *buf)
++{
++	struct gadget_info *gi = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", android_states[READ_ONCE(gi->state)]);
++}
++static DEVICE_ATTR_RO(state);
++
++static struct attribute *android_usb_attrs[] = {
++	&dev_attr_state.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(android_usb);
++
++static const struct class android_usb_class = {
++	.name = "android_usb",
++	.dev_groups = android_usb_groups,
++};
++
++static void android_usb_event(struct gadget_info *gi, enum android_usb_state state)
++{
++	char buf[32];
++	char *env[] = { buf, NULL };
++
++	snprintf(buf, sizeof(buf), "USB_STATE=%s", android_states[state]);
++	kobject_uevent_env(&gi->android_dev->kobj, KOBJ_CHANGE, env);
++}
++
++static void android_usb_work(struct work_struct *work)
++{
++	struct gadget_info *gi = container_of(work, struct gadget_info, state_work);
++	enum android_usb_state state = READ_ONCE(gi->state);
++
++	if (gi->reported == state)
++		return;
++	/* Enumeration can finish before the first work item runs. */
++	if (gi->reported == ANDROID_DISCONNECTED && state == ANDROID_CONFIGURED)
++		android_usb_event(gi, ANDROID_CONNECTED);
++	android_usb_event(gi, state);
++	gi->reported = state;
++}
++
++/* Called under gi->spinlock, including from atomic gadget callbacks. */
++static void android_usb_update(struct gadget_info *gi, enum android_usb_state state)
++{
++	if (gi->state != state) {
++		WRITE_ONCE(gi->state, state);
++		schedule_work(&gi->state_work);
++	}
++}
++
++static int android_usb_add(struct gadget_info *gi)
++{
++	INIT_WORK(&gi->state_work, android_usb_work);
++	gi->android_id = ida_alloc(&android_ids, GFP_KERNEL);
++	if (gi->android_id < 0)
++		return gi->android_id;
++	gi->android_dev = device_create(&android_usb_class, NULL, 0, gi,
++					"android%d", gi->android_id);
++	if (IS_ERR(gi->android_dev)) {
++		ida_free(&android_ids, gi->android_id);
++		return PTR_ERR(gi->android_dev);
++	}
++	return 0;
++}
++
++static void android_usb_remove(struct gadget_info *gi)
++{
++	cancel_work_sync(&gi->state_work);
++	device_unregister(gi->android_dev);
++	ida_free(&android_ids, gi->android_id);
++}
++#else
++static inline int android_usb_add(struct gadget_info *gi) { return 0; }
++static inline void android_usb_remove(struct gadget_info *gi) { }
++static inline void android_usb_update(struct gadget_info *gi,
++				      enum android_usb_state state) { }
++#endif
++
+ static inline struct gadget_info *to_gadget_info(struct config_item *item)
+ {
+ 	return container_of(to_config_group(item), struct gadget_info, group);
+@@ -401,6 +505,7 @@ static void gadget_info_attr_release(struct config_item *item)
+ {
+ 	struct gadget_info *gi = to_gadget_info(item);
+ 
++	android_usb_remove(gi);
+ 	WARN_ON(!list_empty(&gi->cdev.configs));
+ 	WARN_ON(!list_empty(&gi->string_list));
+ 	WARN_ON(!list_empty(&gi->available_func));
+@@ -1839,6 +1944,7 @@ static void configfs_composite_unbind(struct usb_gadget *gadget)
+ 	gi = container_of(cdev, struct gadget_info, cdev);
+ 	spin_lock_irqsave(&gi->spinlock, flags);
+ 	gi->unbind = 1;
++	android_usb_update(gi, ANDROID_DISCONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ 
+ 	kfree(otg_desc[0]);
+@@ -1875,6 +1981,7 @@ static int configfs_composite_setup(struct usb_gadget *gadget,
+ 	}
+ 
+ 	ret = composite_setup(gadget, ctrl);
++	android_usb_update(gi, cdev->config ? ANDROID_CONFIGURED : ANDROID_CONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ 	return ret;
+ }
+@@ -1898,6 +2005,7 @@ static void configfs_composite_disconnect(struct usb_gadget *gadget)
+ 	}
+ 
+ 	composite_disconnect(gadget);
++	android_usb_update(gi, ANDROID_DISCONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ }
+ 
+@@ -1920,6 +2028,7 @@ static void configfs_composite_reset(struct usb_gadget *gadget)
+ 	}
+ 
+ 	composite_reset(gadget);
++	android_usb_update(gi, ANDROID_DISCONNECTED);
+ 	spin_unlock_irqrestore(&gi->spinlock, flags);
+ }
+ 
+@@ -1990,6 +2099,7 @@ static struct config_group *gadgets_make(
+ 		const char *name)
+ {
+ 	struct gadget_info *gi;
++	int ret = -ENOMEM;
+ 
+ 	gi = kzalloc_obj(*gi);
+ 	if (!gi)
+@@ -2046,13 +2156,18 @@ static struct config_group *gadgets_make(
+ 	if (!gi->composite.gadget_driver.function)
+ 		goto out_free_driver_name;
+ 
++	ret = android_usb_add(gi);
++	if (ret) {
++		kfree(gi->composite.gadget_driver.function);
++		goto out_free_driver_name;
++	}
+ 	return &gi->group;
+ 
+ out_free_driver_name:
+ 	kfree(gi->composite.gadget_driver.driver.name);
+ err:
+ 	kfree(gi);
+-	return ERR_PTR(-ENOMEM);
++	return ERR_PTR(ret);
+ }
+ 
+ static void gadgets_drop(struct config_group *group, struct config_item *item)
+@@ -2096,7 +2211,16 @@ static int __init gadget_cfs_init(void)
+ 
+ 	config_group_init(&gadget_subsys.su_group);
+ 
++#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
++	ret = class_register(&android_usb_class);
++	if (ret)
++		return ret;
++#endif
+ 	ret = configfs_register_subsystem(&gadget_subsys);
++#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
++	if (ret)
++		class_unregister(&android_usb_class);
++#endif
+ 	return ret;
+ }
+ module_init(gadget_cfs_init);
+@@ -2104,5 +2228,9 @@ module_init(gadget_cfs_init);
+ static void __exit gadget_cfs_exit(void)
+ {
+ 	configfs_unregister_subsystem(&gadget_subsys);
++#ifdef CONFIG_ANDROID_USB_CONFIGFS_UEVENT
++	class_unregister(&android_usb_class);
++	ida_destroy(&android_ids);
++#endif
+ }
+ module_exit(gadget_cfs_exit);

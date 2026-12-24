@@ -1,6 +1,6 @@
 # device/generic/sdm660 - AOSP for SDM636/SDM660-family phones on a mainline Linux kernel
 
-Targets: tulip (Redmi Note 6 Pro), whyred (Redmi Note 5 Pro). Status: SOURCE ONLY, never built, never booted.
+Targets: tulip (Redmi Note 6 Pro), whyred (Redmi Note 5 Pro). The [Tulip demo product](../../../../docs/TULIP_DEMO_ROM.md) targets the phone and tests the same Android build in QEMU. A complete ROM from this tree has not been built or booted.
 
 Derived from https://github.com/aospm/android_device_generic_sdm845 (commit fc93ee2), which already runs AOSP on a mainline
 kernel on SDM845 phones. Reused as-is: gralloc (minigbm-style), health, lights, memtrack HALs, sepolicy, and the Android.bp

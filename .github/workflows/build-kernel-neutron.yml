@@ -23,8 +23,13 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
             device-tree-compiler zstd kmod cpio mkbootimg libarchive-tools curl xz-utils git python3
 
+      - name: Check Tulip framebuffer and reserved memory
+        run: python3 -I -B tests/test-tulip-memory.py
+
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
+      - name: Check Android quota2 revision 3 accounting
+        run: python3 tests/test-quota2-accounting.py linux/net/netfilter/xt_quota2.c
 
       - name: Set up Neutron Clang
         env:
@@ -55,6 +60,10 @@ jobs:
 
       - name: Verify packed Tulip image and early transport
         run: |
+          python3 -I scripts/check-tulip-modules.py out-neutron/modules.tar
+          grep -Fx CONFIG_CPUSETS_V1=y out-neutron/sdm660_android_defconfig.built
+          grep -Fx CONFIG_DM_VERITY_FEC=y out-neutron/sdm660_android_defconfig.built
+          grep -Fx CONFIG_USERFAULTFD=y out-neutron/sdm660_android_defconfig.built
           grep -Fx CONFIG_QRTR=y out-neutron/sdm660_android_defconfig.built
           grep -Fx CONFIG_QRTR_SMD=y out-neutron/sdm660_android_defconfig.built
           python3 scripts/verify-bootimg.py out-neutron/boot-tulip-test.img --image out-neutron/Image.gz --dtb dtbs/sdm636-xiaomi-tulip.dtb --test-init --expect-page 4096 --expect-msm-id '0x159 0' --expect-board-id '0x40008 0' --exact-ids
@@ -62,6 +71,15 @@ jobs:
 
       - name: Checksums
         run: cd out-neutron && sha256sum Image.gz Image.gz-dtb-tulip *.dtb modules.tar sdm660_android_defconfig.built boot-*-test.img > SHA256SUMS
+
+      - name: Check first-stage kernel module staging
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/tulip-modules.XXXXXXXX")
+          python3 -I -B scripts/stage-tulip-early-modules.py out-neutron "$root"
+          release=$(basename "$root"/lib/modules/*)
+          modprobe -d "$root" -S "$release" --show-depends qcom-rng
+          modprobe -d "$root" -S "$release" --show-depends novatek-nvt-ts
 
       - uses: actions/upload-artifact@v4
         if: always()

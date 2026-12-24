@@ -9,6 +9,7 @@ export ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 bash scripts/prepare-kernel.sh "$kdir"
 cp configs/sdm660_android_defconfig "$kdir/arch/arm64/configs/"
 make -C "$kdir" sdm660_android_defconfig
+bash scripts/check-tulip-storage.sh "$kdir/.config"
 make -C "$kdir" -j"${JOBS:-$(nproc)}" Image.gz qcom/sdm636-xiaomi-tulip.dtb qcom/sdm636-xiaomi-tulip-shenchao.dtb
 mkdir -p "$out"
 tmp="$(mktemp -d)"

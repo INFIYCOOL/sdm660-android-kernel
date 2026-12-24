@@ -1,0 +1,22 @@
+Subject: [PATCH 0029] arm64: dts: qcom: sdm630: make adsp_mem no-map again
+
+Port of commit d19edb88 from user-why-red's android_kernel_xiaomi_sdm660_73
+branch sdm660-7.3.y.
+
+The ADSP memory region is carved out for the DSP and handed to it through
+SCM; the application processor must not map it, or it aliases memory the
+firmware owns. Restore no-map.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm630.dtsi b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+index 6001142..b94cd5f 100644
+--- a/arch/arm64/boot/dts/qcom/sdm630.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+@@ -415,7 +415,7 @@
+ 			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+ 			alignment = <0x0 0x400000>;
+ 			size = <0x0 0x800000>;
+-			reusable;
++			no-map;
+ 		};
+ 
+ 		qseecom_mem: qseecom-region@f6800000 {

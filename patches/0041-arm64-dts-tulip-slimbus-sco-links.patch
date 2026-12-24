@@ -1,0 +1,76 @@
+Subject: [PATCH 0041] arm64: dts: tulip: enable the WCN3990 SLIMbus and Bluetooth SCO links
+
+The SLIMbus SCO stack (patch 0039) leaves the WCN3990 SLIMbus controller
+disabled in sdm630.dtsi and only wires the Bluetooth SCO DAI links into the
+upstream whyred sound card. The tulip sound card is the one this port boots,
+so enable slim_qca/slimbam_qca and add the WCN3990 slim devices plus the
+"Bluetooth SCO Playback"/"Bluetooth SCO Capture" links to &sound, following
+the upstream whyred layout (commit df819b8e).
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -707,6 +707,32 @@
+ 	status = "okay";
+ };
+ 
++&slim_qca {
++	status = "okay";
++
++	slim@3 {
++		reg = <3>;
++		#address-cells = <2>;
++		#size-cells = <0>;
++
++		wcn3990_ifd: ifd@0,0 {
++			compatible = "slim217,220";
++			reg = <0 0>;
++		};
++
++		wcn3990_slim: bt-fm@1,0 {
++			compatible = "slim217,220";
++			reg = <1 0>;
++			slim-ifc-dev = <&wcn3990_ifd>;
++			#sound-dai-cells = <1>;
++		};
++	};
++};
++
++&slimbam_qca {
++	status = "okay";
++};
++
+ &sound {
+ 	compatible = "qcom,sdm660-sndcard";
+ 	model = "Xiaomi Redmi Note 6 Pro";
+@@ -828,6 +854,32 @@
+ 					<&lpass_codec 1>;
+ 		};
+ 	};
++
++	slim7-rx-dai-link {
++		link-name = "Bluetooth SCO Playback";
++		cpu {
++			sound-dai = <&q6afedai SLIMBUS_7_RX>;
++		};
++		platform {
++			sound-dai = <&q6routing>;
++		};
++		codec {
++			sound-dai = <&wcn3990_slim 0>;
++		};
++	};
++
++	slim7-tx-dai-link {
++		link-name = "Bluetooth SCO Capture";
++		cpu {
++			sound-dai = <&q6afedai SLIMBUS_7_TX>;
++		};
++		platform {
++			sound-dai = <&q6routing>;
++		};
++		codec {
++			sound-dai = <&wcn3990_slim 1>;
++		};
++	};
+ };
+ 
+ &tlmm {

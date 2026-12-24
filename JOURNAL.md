@@ -1,6 +1,8 @@
 # Journal (append newest at the bottom; a new chat should read this first)
 
-## Project state
+See [current kernel status and audit response](CURRENT_STATUS.md) for the active branch.
+
+## Original project state
 - Target devices: tulip (Redmi Note 6 Pro) first, whyred (Redmi Note 5 Pro) second
 - Kernel base: github.com/sdm660-mainline/linux, branch qcom-sdm660-7.2.y
 - Current phase: 1-2 (config + DTB verified; no hardware test yet)
@@ -127,3 +129,107 @@
   3 boot images incl. boot-tulip-shenchao-test.img, all PASS the packed-image checks.
 - CI on 7.3.6: clang 47475770597, GCC 47475767830, QEMU 47475736111 all green; QEMU 19 PASS.
 - Release v14-testing (pre-release).
+
+## 12 December 2026 · Tulip 7.3.8
+
+[Current images, build IDs and boot milestones](handoff/tulip-7.3.8/README.md) · [Changes since 65f0092](handoff/tulip-2026-12-11/kernel-progress.md)
+
+Both compilers passed after refreshing the two Tulip DTBs. The debug guest passed all 29 checks and three partition layouts. The Android 16 SDK reached second-stage init under enforcing SELinux and then reported a coldboot property denial. The two Shenchao images remain handset-untested. Scope remains emulator only.
+
+## 21 December 2026 · TZ listener transport, suspended transactions, cold staging
+
+Three kernel-side QSEECom pieces landed on `mainline-android-port`, each
+verified by the `bughunt-qemu` QSEECom gate (CI only, no local kernel build):
+
+- **TZ listener transport** (`0024`, gate 50717749421): register,
+  deregister, response and continue-blocked SCM calls using the invoke IDs
+  recovered from the vendor `qseecomi.h` and documented in
+  [TZ_LISTENER_IDS](docs/TZ_LISTENER_IDS.md). The driver routes the listener
+  ioctls through the listener map helper; blocking commands bypass the
+  per-file lock so one file can receive and respond concurrently.
+- **Suspended-transaction completion** (`0025`, gate 50723900010): the
+  blocked send's TZ buffer is retained (fail closed) and released only after
+  the listener response handler and a confirmed continue-blocked call.
+- **Cold image staging** (gate 50728481383): a cold LOAD miss copies the
+  supplied DMA-BUF once under exporter synchronization and parses only the
+  private snapshot under a provisional 4 MiB budget. Framing success still
+  returns `-EOPNOTSUPP`: no authenticated library transport yet.
+
+Host evidence: ABI test 5/5 PASS, listener map fixture (gcc/clang,
+native/compat) PASS, cold image fixture PASS. Remaining QSEECom paths need
+vendor definitions not in the reference (heap 27, feature 15). Handset boot,
+Keymaster/Gatekeeper HAL aborts and entropy `ENODEV` still need the phone.
+## 24 December 2026 · v22-testing: Q6Voice, IPA checksum offload, Q6Voice module registration
+
+**Q6Voice call audio driver**
+
+Patch 0033 ports the Q6Voice driver (`bf5a027`, `24e1c0c`) from user-why-red's sdm660-7.3.y.
+Six kernel modules are built: `q6voice-common`, `q6mvm`, `q6cvs`, `q6cvp`, `q6voice`, `q6voice-dai`.
+`CONFIG_SND_SOC_QDSP6_Q6VOICE=m` (modular, matches the QDSP6 stack).
+DT bindings for q6mvm, q6cvp and q6voice-dais landed. CI green: runs 51495273207, 51495278217.
+
+**IPA checksum offload**
+
+- Patch 0034 (`5510edea`): expect the MAP downlink checksum trailer only on frames where
+  `IPA_STATUS_MASK_CKSUM_PROCESS` is set in the status word. IPA v2.x only appends
+  the trailer to packets the checksum engine touched; unconditional reservation caused
+  short-packet drops and trailer truncation in `ipa_endpoint_status_parse`.
+- Patch 0035 (`1e3f92d0`): rmnet MAPv3 uplink checksum offload. IPA v2.x uses MAPv3
+  rather than MAPv4; only difference is MAPv3 does not complement the transport
+  checksum before the hardware. Added `RMNET_FLAGS_EGRESS_MAP_CKSUMV3` so userspace
+  can enable it on a per-port basis.
+- Commit `f6d0c18a` ("Enable checksum offload on IPA v2.6L modem endpoints") is
+  **not applied**: our `drivers/net/ipa/data/ipa_data-v2.6L.c` keeps both AP↔modem
+  endpoints at `.checksum = false` with an in-tree comment noting v2.x firmware
+  asserts "Unsupported" on checksummed QMAP uplink. Enabling checksum on those
+  endpoints awaits handset firmware validation.
+
+**Q6Voice module registration**
+
+The six Q6Voice modules were absent from the initramfs load list — they would have built
+but never loaded at boot. Commit 5952965 registers `q6voice-common q6mvm q6cvs q6cvp
+q6voice q6voice-dai` in `tulip/modules.all` (now 96 modules total) and inserts them
+in `tulip/init.modules.rc` between q6asm and fastrpc. `scripts/check-tulip-modules.py`
+reports all 96 Tulip vendor modules match their init load list. CI green:
+run 51499641319 (neutron). Represents 5952965.
+
+**Scope**
+
+Modules.tar and defconfig built with Neutron Clang. Both compilers verified on
+patches 0031–0033. Call audio, modem data, charging and battery remain unvalidated
+on the physical handset. QSEECom cold image returns `-EOPNOTSUPP` (heap 27, feature 15;
+no vendor definitions in the reference).
+
+## 2026-12-24 (later) - v23-testing: haptics/LED fixes, Q6Voice follow-ups, WCN3990 SLIMbus SCO, FM over HCI Drv
+
+Ported the rest of what user-why-red's `sdm660-7.3.y` added after the 0033 Q6Voice
+import, and packaged it as numbered patches 0036-0041:
+
+- 0036/0037: upstream `92236b9f` (pmi8998-haptics full-range rumble) and `b1ce8a06`
+  (ledtrig-pattern starts endless).
+- 0038: 14 Q6Voice follow-ups `6105ce48`..`a2b87f10`. Three hunks needed re-deriving
+  against our tree because upstream had intermediate Q6Voice commits we never imported
+  (`6105ce48`, `81072cb5`, `d1141670`, `a13920d8`, `9aa27891`, `6b7ede24`, `fe3e8a8a`,
+  `bd02b282`, `3cad1f5e`, `be20b539`, `384561da`, `241f94bd`, `6779aa8d`, `a2b87f10`).
+  `a2b87f10` applied by hand (context had `return ret` where upstream had moved the
+  running-call re-route). The `q6mvm`/`q6cvs`/`q6cvp`/`q6voicedai` DT nodes went
+  into shared `sdm630.dtsi`; the CS-Voice / voice-record links went into the tulip
+  sound card because our whyred-common.dtsi has no `&sound` node.
+- 0039: WCN3990 SLIMbus SCO stack (`86c7a28c`, `e7cc1073`, `d9aef48a`, `89c82ed8`,
+  `d0e8da07`, `dfbca075`, `2948f706`, `3d45a8ac`, `816134aa`, `1fdae05c`, `3b815bcb`,
+  `46d7d406`, `c2c40ed3`, `77e73c16`). All applied cleanly once the Q6Voice follow-ups
+  were in place; `dfbca075`/`3d45a8ac`/`3b815bcb` were context-drift failures without 0038.
+  `CONFIG_SND_SOC_WCN3990_SLIM=m` folded into configs; `snd-soc-wcn3990-slim`, `slimbus`,
+  `slim-qcom-ngd-ctrl` added to tulip modules.all (99) and init.modules.rc.
+- 0040: `210e7fd8`+`3ca95e7c`, WCN3990 FM radio packets carried over HCI Drv (no config change).
+- 0041: `df819b8e` re-derived for tulip: `&slim_qca`/`&slimbam_qca` enabled with the
+  `wcn3990_ifd`/`wcn3990_slim` devices and the slim7 playback/capture DAI links.
+- DTBs refreshed: tulip and tulip-shenchao rebuilt and copied to `dtbs/`, Shenchao vendor
+  DTB regenerated, `tests/test-tulip-memory.py` and `tests/test-tulip-product.py` OK.
+
+CI green: 51528544256/51528562577 (0038/0039), 51531180492/51531185433 (0040),
+51534725539/51534731417 (0041). Artifacts verified: `sha256sum -c` 11/11 OK,
+DTBs byte-identical to `dtbs/`, `check-tulip-modules.py` 99 modules OK,
+`verify-bootimg.py` PASS on all three test images, built defconfig has
+`CONFIG_SND_SOC_WCN3990_SLIM=m` and `CONFIG_SND_SOC_QDSP6_Q6VOICE=m`.
+Published v23-testing pre-release from run 51534731417.

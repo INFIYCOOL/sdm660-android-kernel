@@ -2,7 +2,7 @@
 # Build the mainline Android kernel for SDM636 (tulip/whyred) with Neutron Clang (LLVM=1).
 # usage: scripts/build-kernel-clang.sh
 # env:   KDIR (default linux)  OUT (default out-neutron)  NEUTRON_DIR  JOBS (default nproc)
-# Layout expected: patches/000*.patch, configs/sdm660_android_defconfig (same as the GCC workflow).
+# Layout expected: patches/[0-9][0-9][0-9][0-9]-*.patch, configs/sdm660_android_defconfig (same as the GCC workflow).
 set -euo pipefail
 ROOT="$(pwd)"
 KDIR="${KDIR:-linux}"; OUT="${OUT:-out-neutron}"
@@ -18,6 +18,7 @@ mkdir -p "$ROOT/$OUT"
 cp "$ROOT/configs/sdm660_android_defconfig" "$KDIR/arch/arm64/configs/"
 cd "$KDIR"
 make sdm660_android_defconfig
+bash "$ROOT/scripts/check-tulip-storage.sh" .config
 # The point of this build: the compiler must really be clang.
 grep -q '^CONFIG_CC_IS_CLANG=y' .config || { echo "ERROR: .config says the compiler is not clang"; exit 1; }
 grep -E '^CONFIG_(CC_IS_CLANG|LD_IS_LLD|AS_IS_LLVM|LTO_NONE|SHADOW_CALL_STACK)=' .config | tee "$ROOT/$OUT/toolchain-config.txt"

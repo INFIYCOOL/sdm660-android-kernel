@@ -1,0 +1,20 @@
+Subject: [PATCH] arm64: dts: qcom: tulip: drop unsupported L4B current limits
+
+PM660L L4B powers the internal eMMC. The SMD RPM LDO driver implements
+load voting, but has no set_current_limit or get_current_limit operation.
+The two current constraints are consequently ignored at registration,
+with "Operation of current configuration missing" in the Tulip boot log.
+Keep the system load vote, voltage range and ramp delay.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -459,8 +459,6 @@
+ 			regulator-max-microvolt = <2950000>;
+ 			regulator-enable-ramp-delay = <250>;
+ 
+-			regulator-min-microamp = <200>;
+-			regulator-max-microamp = <600000>;
+ 			regulator-system-load = <570000>;
+ 			regulator-allow-set-load;
+ 		};

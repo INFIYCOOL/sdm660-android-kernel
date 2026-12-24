@@ -2,11 +2,51 @@ name: build-kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      analysis_only:
+        description: "Check the Tulip patch series with W=1, sparse and checkpatch instead of a full build"
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
 jobs:
+  analyze:
+    if: inputs.analysis_only
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install ARM64 and analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev python3 build-essential
+      - name: Build sparse with typeof_unqual support for Linux 7.3
+        run: |
+          set -euo pipefail
+          rev=56b9aef7e92602dceb11a8d9e4f17026405edb79
+          git init -q sparse
+          git -C sparse fetch --depth 1 https://git.kernel.org/pub/scm/devel/sparse/sparse.git "$rev"
+          git -C sparse checkout -q --detach FETCH_HEAD
+          test "$(git -C sparse rev-parse HEAD)" = "$rev"
+          make -C sparse -j"$(nproc)" sparse
+          echo "$PWD/sparse" >> "$GITHUB_PATH"
+      - name: Prepare stable updates and Tulip patch series
+        run: bash scripts/prepare-kernel.sh linux
+      - name: Run targeted compiler and sparse checks and report patch style
+        run: bash scripts/analyze-tulip.sh linux tulip-analysis
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tulip-analysis
+          retention-days: 7
+          path: tulip-analysis/
   build:
+    if: ${{ !inputs.analysis_only }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +69,9 @@ jobs:
           bash tests/test-stage-firmware.sh
           bash tests/test-boot-diagnostics.sh
 
+      - name: Check Tulip framebuffer and reserved memory
+        run: python3 -I -B tests/test-tulip-memory.py
+
       - name: Prepare pinned kernel source
         run: bash scripts/prepare-kernel.sh linux
 
@@ -39,6 +82,7 @@ jobs:
           cp configs/sdm660_android_defconfig linux/arch/arm64/configs/
           cd linux
           make sdm660_android_defconfig
+          bash "$GITHUB_WORKSPACE/scripts/check-tulip-storage.sh" .config
           make -j"$(nproc)" Image.gz modules
           make -j"$(nproc)" qcom/sdm636-xiaomi-tulip.dtb \
                             qcom/sdm636-xiaomi-tulip-shenchao.dtb \
@@ -75,6 +119,10 @@ jobs:
               fi
             done < "$list"
           done
+          python3 -I scripts/check-tulip-modules.py out/modules.tar
+          grep -Fx CONFIG_CPUSETS_V1=y out/sdm660_android_defconfig.built
+          grep -Fx CONFIG_DM_VERITY_FEC=y out/sdm660_android_defconfig.built
+          grep -Fx CONFIG_USERFAULTFD=y out/sdm660_android_defconfig.built
           if [ "$rc" -eq 0 ]; then echo "all modules.all entries present in modules.tar"; fi
           exit "$rc"
 

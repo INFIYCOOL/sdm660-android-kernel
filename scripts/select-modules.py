@@ -7,6 +7,7 @@ Matches 'of:' module aliases against compatible strings of ENABLED dts nodes, th
 Writes: needed-modules.txt (names), needed-modules-sizes.txt, dt-gaps.txt
 """
 import argparse, os, re, subprocess, sys, tempfile, collections
+from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--modroot', required=True)
@@ -79,7 +80,17 @@ for c, path in enabled_compat.items():
     for name, cs in mod_compat.items():
         if c in cs:
             need.setdefault(name, []).append((c, path)); matched.add(c)
-for e in [x for x in a.extra.split(',') if x]:
+extras = [x for x in a.extra.split(',') if x]
+# These drivers bind at runtime, so no OF alias on a handset node will
+# discover them. Restrict this product policy to Tulip.
+if 'xiaomi,tulip' in enabled_compat:
+    device = Path(__file__).resolve().parents[1] / 'android/device/generic/sdm660/tulip'
+    required = (device / 'modules.extra').read_text().split()
+    missing = set(required) - mods.keys()
+    if missing:
+        ap.error('missing Tulip modules: ' + ', '.join(sorted(missing)))
+    extras.extend(required)
+for e in dict.fromkeys(extras):
     need.setdefault(e.replace('-', '_'), []).append(('(extra)', ''))
 
 # ---- 4. dependency closure via modules.dep

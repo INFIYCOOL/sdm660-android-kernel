@@ -17,7 +17,11 @@ LOCAL_PATH:= $(call my-dir)
 # hw/<COPYPIX_HARDWARE_MODULE_ID>.<ro.board.platform>.so
 include $(CLEAR_VARS)
 
+ifeq ($(TARGET_DEVICE),tulip)
+LOCAL_SRC_FILES := lights-tulip.c
+else
 LOCAL_SRC_FILES := lights.c
+endif
 LOCAL_MODULE_RELATIVE_PATH := hw
 LOCAL_HEADER_LIBRARIES := libhardware_headers
 LOCAL_SHARED_LIBRARIES := liblog libcutils

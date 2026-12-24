@@ -1,0 +1,37 @@
+From: INFIYOP port <noreply@example.invalid>
+Subject: [PATCH 0020] arm64: dts: qcom: sdm636-xiaomi: limit charge voltage to 4.4 V
+
+The battery nodes describe only voltage-max-design-microvolt, so the
+SMB2 charger programs the float voltage from the design maximum. With
+4408000 uV this becomes 4402500 uV after rounding to the 7.5 mV
+register step, which is above the 4.4 V limit of the cell. All Tulip
+and whyred battery profiles in the downstream kernel use a 4.4 V float
+voltage; describe it with constant-charge-voltage-max-microvolt so the
+charger is programmed within the battery rating.
+
+Port of the whyred fix from user-why-red's sdm660 tree (b21e037a,
+author Santhosh), extended to Tulip which has the same battery node
+and charger.
+---
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-tulip.dts
+@@ -29,6 +29,7 @@
+ 		charge-full-design-microamp-hours = <4000000>;
+ 		voltage-min-design-microvolt = <3400000>;
+ 		voltage-max-design-microvolt = <4408000>;
++		constant-charge-voltage-max-microvolt = <4400000>;
+ 	};
+
+ 	chosen {
+diff --git a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-whyred-common.dtsi b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-whyred-common.dtsi
+--- a/arch/arm64/boot/dts/qcom/sdm636-xiaomi-whyred-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm636-xiaomi-whyred-common.dtsi
+@@ -32,6 +32,7 @@
+ 		charge-full-design-microamp-hours = <4000000>;
+ 		voltage-min-design-microvolt = <3400000>;
+ 		voltage-max-design-microvolt = <4408000>;
++		constant-charge-voltage-max-microvolt = <4400000>;
+ 	};
+
+ 	chosen {

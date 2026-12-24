@@ -1,4 +1,6 @@
-# Plan
+# Original bring-up plan
+
+See [current Tulip status](CURRENT_STATUS.md) for the active kernel and verified milestones. The original phases below include hardware procedures outside emulator testing.
 
 **Out of scope: Vulkan.** The a5xx GPU cannot exceed Vulkan 1.1 (see D003 in
 JOURNAL.md). Do not spend time on driver ports, version spoofs or vendor blob swaps;

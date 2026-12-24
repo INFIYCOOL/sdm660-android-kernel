@@ -1,0 +1,67 @@
+# Android imports this file via /vendor/etc/init/hw/init.${ro.hardware}.rc.
+import /vendor/etc/init/hw/init.tulip.usb.rc
+
+on init
+    # AOSP init.usb.configfs.rc uses this for the normal FunctionFS gadget.
+    setprop sys.usb.controller a800000.usb
+    write /dev/cpuset/foreground/cpus 0-7
+    write /dev/cpuset/background/cpus 0-7
+    write /dev/cpuset/system-background/cpus 0-7
+    write /dev/cpuset/top-app/cpus 0-7
+
+on fs
+    mount_all /vendor/etc/fstab.tulip --early
+    swapon_all /vendor/etc/fstab.tulip
+
+on post-fs
+    setrlimit 8 67108864 67108864
+
+on late-fs
+    mount_all /vendor/etc/fstab.tulip --late
+
+on post-fs-data
+    setprop sys.use_memfd true
+    mkdir /data/vendor/tmp 0770 root root
+    mkdir /data/vendor/tmp/tqftpserv 0700 root root
+    restorecon_recursive /data/vendor/tmp/tqftpserv
+    start tqftpserv
+    # PAS auto-boots the ADSP. Only rmtfs starts MSS, after publishing its
+    # storage service. Do not block Android init waiting on the modem.
+    start rmtfs
+
+service tqftpserv /vendor/bin/tqftpserv
+    class core
+    user root
+    group system
+    disabled
+
+service rmtfs /vendor/bin/rmtfs -o /dev/block/platform/soc@0/c0c4000.mmc/by-name -P -r -s
+    class core
+    user root
+    group system
+    disabled
+    shutdown critical
+
+on shutdown
+    stop rmtfs
+
+on zygote-start
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+
+on property:sys.boot_completed=1
+    write /dev/cpuset/foreground/cpus 0-6
+    write /dev/cpuset/top-app/cpus 0-7
+    write /dev/cpuset/background/cpus 0
+    write /dev/cpuset/system-background/cpus 0-3
+
+service wpa_supplicant /vendor/bin/hw/wpa_supplicant \
+                       -Dnl80211 -g@android:wpa_wlan0
+    interface aidl android.hardware.wifi.supplicant.ISupplicant/default
+    interface android.hardware.wifi.supplicant@1.0::ISupplicant default
+    interface android.hardware.wifi.supplicant@1.1::ISupplicant default
+    socket wpa_wlan0 dgram 660 wifi wifi
+    class main
+    disabled
+    oneshot

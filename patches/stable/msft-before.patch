@@ -1,0 +1,17 @@
+--- a/net/bluetooth/msft.c
++++ b/net/bluetooth/msft.c
+@@ -1086,13 +1086,9 @@
+ 		return;
+ 
+ 	/* When the extension has defined an event prefix, check that it
+-	 * matches, and otherwise just return. A vendor event shorter than the
+-	 * prefix cannot be an MSFT event, so it is not malformed either.
++	 * matches, and otherwise just return.
+ 	 */
+ 	if (msft->evt_prefix_len > 0) {
+-		if (skb->len < msft->evt_prefix_len)
+-			return;
+-
+ 		evt_prefix = msft_skb_pull(hdev, skb, 0, msft->evt_prefix_len);
+ 		if (!evt_prefix)
+ 			return;
