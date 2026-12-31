@@ -270,3 +270,21 @@ Published v23-testing pre-release from run 51534731417.
 - Kernel-only rebuilds from `b85edab`: Neutron `52945371639` succeeded; GCC
   `52945371610` was in progress when logged. No source-code fix is claimed by
   these docs-only updates.
+
+## 2026-12-31 · QSEE parked-transaction audit
+
+- Re-audited patches `0024`/`0025` against the pinned Xiaomi 4.19 `qseecom.c`
+  and `TZ_LISTENER_IDS.md`. Patch `0024`'s continue helper forwards a listener
+  ID where the ABI expects an app/session ID; patch `0025` separately invokes
+  continue after the listener-response call succeeds. The vendor uses continue
+  for `BLOCKED_ON_LISTENER`; its `INCOMPLETE` response path synchronizes the
+  listener window, wakes the listener, accepts its response and processes the
+  resulting SCM response (which can be another `INCOMPLETE`).
+- A safe listener bridge still needs one transaction owner across the parked
+  send, receive/response, cancellation, SCM errors and buffer lifetime. The
+  attempted source edit was discarded after review found the canceled/error
+  path could wake the sender without confirmed secure-world release. The
+  shipped config remains default-off; no kernel was built locally.
+- Updated `docs/TULIP_SECURITY.md` to call out the specific ABI mismatch and
+  the remaining ownership/synchronization requirements. Build/link run
+  `52829552851` remains compile evidence only.
