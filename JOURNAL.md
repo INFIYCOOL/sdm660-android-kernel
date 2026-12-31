@@ -247,3 +247,26 @@ Published v23-testing pre-release from run 51534731417.
 - CI on `f1484f6`: 51643734371 (GCC) and 51643734501 (Neutron) both SUCCEEDED. Neutron artifacts verified: `sha256sum -c` 11/11 OK, four DTBs byte-identical to `dtbs/`, `check-tulip-modules.py` 99 modules OK, `verify-bootimg.py` PASS ×3; GCC artifacts checksum-verified. Published **v25-testing** pre-release with 12 assets: https://github.com/INFIYCOOL/sdm660-android-kernel/releases/tag/v25-testing
 - Handoff docs updated (`handoff/tulip-2026-12-24/README.md`, `PORT-PROGRESS.md`) with the green CI results, v25-testing publication, and the refreshed information-only backup zip contents (no source code in the zip); release notes v22–v25 added under `docs/` (`RELEASE-NOTES-v22-testing.md` … `-v25-testing.md`). GCC artifacts also fully verified (SHA256SUMS 11/11, DTBs byte-identical, 99 modules, boot images PASS ×3, config gates OK). Default branch `main` merged `mainline-android-port` docs.
 - Handset boot still blocked at `vdc keymaster earlyBootEnded`; touch events and visible display remain unconfirmed.
+
+## 2026-12-31 · build boundary and QEMU/QSEE review
+
+- Added a repository rule: build kernel artifacts only in GitHub Actions; no
+  workstation kernel build and no Android ROM/userspace image build locally or
+  in Actions. Preserved the user's Android SDK QEMU run as historical evidence
+  only; no Android-image workflow was dispatched after this rule was set.
+- QSEECom gated workflow `52829552851` succeeded (host, ARM32 and ARM64 ABI;
+  Neutron SCM/driver objects; full `vmlinux`; linked symbol checks). Review
+  confirms this is not runtime readiness: the SCM `INCOMPLETE` listener ID is
+  not routed to the registered `/dev/qseecom` listener, and the synchronous
+  Keymaster path returns `-EPROTO` while retaining pending data. The candidate
+  remains default-off. Authenticated cold app/common-library load,
+  modified-descriptor calls, cache/secure ownership and phone HALs remain open.
+- Existing Android SDK QEMU run `52829815521` completed **failure**: debug
+  kernel, kernel guest and three first-stage mount layouts passed; second-stage
+  enforcing guest had 92 repeated `kdevtmpfs` AVC denials writing the devtmpfs
+  root, then did not reach service-manager-ready, Zygote or boot-complete.
+  Exact evidence is in `handoff/tulip-2026-12-31/ANDROID-QEMU-RESULT.md` and the
+  seven-day `qemu-bughunt` CI artifact. This is not a physical-device result.
+- Kernel-only rebuilds from `b85edab`: Neutron `52945371639` succeeded; GCC
+  `52945371610` was in progress when logged. No source-code fix is claimed by
+  these docs-only updates.

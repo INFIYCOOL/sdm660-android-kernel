@@ -1,4 +1,4 @@
-# Tulip kernel status · 24 December 2026
+# Tulip kernel status · 31 December 2026
 
 Linux **7.3.11-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `mainline-android-port`. The current build uses Neutron Clang. Earlier builds also passed GCC. Android framework boot on Tulip remains unproven. **No image here is a verified daily driver.**
 
@@ -6,8 +6,10 @@ Linux **7.3.11-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `m
 
 - Added official kernel.org incremental deltas `patch-7.3.9-10.xz` (7.3.9 → 7.3.10) and `patch-7.3.10-11.xz` (7.3.10 → 7.3.11) to `patches/stable/`, recorded in `SHA256SUMS`. `scripts/prepare-kernel.sh` now runs 7.3.6 → 7.3.7 → 7.3.8 → 7.3.9 → 7.3.10 → 7.3.11 and checks `SUBLEVEL = 11`; the version gates in `scripts/analyze-tulip.sh` and `.github/workflows/bughunt-qemu.yml` expect `7.3.11-sdm660+`.
 - **Patch 0042 retired**: both SLIMbus fixes it carried (`eff2a564` DMA teardown leak, `c7230296` messaging `txn_lock`) are part of stable 7.3.10. The series is now 42 numbered patches: 0001–0041 plus 0043.
+- **Build policy:** kernel artifacts only are built in GitHub Actions. Android ROM/userspace images are not to be built locally or in GitHub Actions; the SDK QEMU mode below is historical evidence only.
 - On a fresh `7932d6f4` checkout `scripts/prepare-kernel.sh` applies the whole series; all four DTBs regenerate byte-identical to committed `dtbs/`; `tests/test-tulip-memory.py`, `tests/test-tulip-product.py`, `tests/test-stage-firmware.sh`, `tests/test-boot-diagnostics.sh`, `tests/test-tulip-vendor-dtb.py` and `scripts/check-tulip-storage.sh` pass; `make -s kernelrelease` reports `7.3.11-sdm660+`.
 - CI on `f1484f6`: GCC run `51643734371` and Neutron run `51643734501` both **SUCCESS**. Neutron artifacts verified: `sha256sum -c` 11/11 OK, four DTBs byte-identical to `dtbs/`, `scripts/check-tulip-modules.py` 99 modules OK, `scripts/verify-bootimg.py` PASS ×3; built defconfig keeps the config parity gates.
+- Current kernel-only rebuilds on `b85edab`: GCC workflow `52945371610` and Neutron workflow `52945371639` both completed successfully. No Android userspace or ROM image was built by these workflows.
 - CI history: v24-testing (`eec0dc2`, runs 51584397839 / 51584405394); **v25-testing** (`f1484f6`, runs 51643734371 / 51643734501) published as a GitHub pre-release with 12 assets.
 - Repo default branch: `main` merges `mainline-android-port` (including the docs-only handoff commits) so the GitHub landing page shows the current source and docs, while keeping the earlier report commits `6161ddc` / `c3f1464`.
 
@@ -43,7 +45,9 @@ Linux **7.3.11-sdm660+** for Xiaomi Redmi Note 6 Pro (Snapdragon 636), branch `m
 
 [Latest Shenchao serial diagnostic](handoff/tulip-7.3.8/b863606/README.md) · [Neutron build](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49075197195) · [57 passing checks on the same kernel](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49152377259). The QEMU guest used a virtual board and test init. The packed Qualcomm diagnostic keeps the handset eMMC read-only and cannot validate a normal writable Android boot.
 
-[QSEECom kernel tests](handoff/tulip-7.3.8/8972c2e/README.md) passed nine ARM64 checks for buffer ownership, listener registration, reply routing, interruption and teardown. The [same workflow](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/49204556783) passed all 57 Neutron checks. Only the isolated guest includes the new kernel code. The phone still lacks the legacy device interface and secure transport. This series adds no replacement handset image.
+[QSEECom kernel tests](handoff/tulip-7.3.8/8972c2e/README.md) historically passed nine isolated ARM64 guest checks for buffer ownership and listener state. The default-off candidate in patches `0021`, `0024` and `0025` passed host/ARM32/ARM64 ABI, Neutron object, full `vmlinux` link and symbol checks in [gated run `52829552851`](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/52829552851). That is compile/ABI evidence only. **The production SCM-to-listener event/response bridge is not implemented:** the synchronous Keymaster call returns `-EPROTO` on blocked/incomplete and retains its buffer, but does not route the listener ID/session to `/dev/qseecom` or continue the original call from the userspace response. Cold trusted-app/common-library loading and modified-descriptor requests are also fail-closed. `CONFIG_TULIP_QSEECOM` remains off.
+
+The Android SDK second-stage QEMU run [52829815521](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/52829815521) is **failed** and historical (no further Android image workflows may be dispatched under the build boundary). Its debug kernel built and physical/logical/mixed first-stage mounts passed. SDK second stage entered with policy enforcing and acknowledged coldboot, but `kdevtmpfs` then emitted **92 AVC denials** (`kernel` writing `device` root); service manager readiness, Zygote and `sys.boot_completed` remained false. See `handoff/tulip-2026-12-31/ANDROID-QEMU-RESULT.md` and `out-qemu/second-stage-result.txt` in CI artifact `qemu-bughunt`. This is QEMU policy/boot diagnostic, not Tulip hardware evidence.
 
 The [previous security and storage review](handoff/tulip-7.3.8/16ad5fe/README.md) covers the 32-bit and 64-bit Xiaomi QSEECom request tests and encrypted crash-file writes on a temporary F2FS snapshot.
 

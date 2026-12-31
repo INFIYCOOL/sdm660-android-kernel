@@ -5,6 +5,11 @@ https://github.com/INFIYCOOL/sdm660-android-kernel · active branch
 `mainline-android-port` · default branch `main` (docs merged from
 `mainline-android-port`).
 
+Update: 31 December 2026. Per the current repository rule, only kernel
+artifacts may be built in GitHub Actions; do not build Android ROM/userspace
+images locally or in Actions. The historical Android SDK QEMU result and
+current QSEE listener limitation are recorded below.
+
 **Nothing here has been validated to boot to the Android homescreen on the
 handset in this cycle. No image is a verified daily driver.** Percentages below
 are rough planning estimates, not measurements.
@@ -36,6 +41,32 @@ are rough planning estimates, not measurements.
   prepare applies cleanly (also on a repeat run), all four DTBs regenerate
   byte-identical to `dtbs/`, memory/product/stage-firmware/boot-diagnostics/
   vendor-dtb/storage checks pass, `make -s kernelrelease` is `7.3.11-sdm660+`.
+- **QSEECom candidate (compile/ABI checked, still blocked at runtime)**: patches
+  `0021`/`0024`/`0025` and the default-off misc device are staged in the active
+  source. On `b85edab`, [CI run `52829552851`](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/52829552851)
+  passed the Xiaomi ABI checks on host, ARM32 and ARM64; staged-source comparison;
+  normal config-off gate; Neutron SCM/driver object compile; full AArch64 `vmlinux`
+  link; and linked `tulip_ioctl`/`tulip_km_version` symbol checks. This does not
+  validate SCM behavior or the handset. Cold trusted-app/common-library loading
+  and modified-descriptor requests remain `-EOPNOTSUPP`. The production
+  SCM-to-listener transaction exchange is **not implemented**: the synchronous
+  Keymaster path returns `-EPROTO` on `INCOMPLETE`/blocked and pins its command
+  buffer, but does not route `(listener ID, session, command buffer)` to
+  `/dev/qseecom` or resume that same call after the listener response. A
+  lifetime-safe parked SCM transaction, response-copy/cache sync, continue and
+  confirmed-completion path are still needed before Keymaster/Gatekeeper can work.
+  `CONFIG_TULIP_QSEECOM` remains off in the shipped defconfig.
+- **Android SDK QEMU result (historical; no more Android image builds):** run
+  `52829815521` built the debug kernel and passed its basic QEMU and physical,
+  logical and mixed first-stage mount checks. The SDK second-stage guest entered
+  second stage, loaded enforcing SELinux and acknowledged coldboot, then failed
+  the no-AVC gate with 92 repeated `kdevtmpfs` writes denied at the devtmpfs
+  root (`kernel` → `device:dir write`). Service manager readiness, Zygote and
+  `sys.boot_completed` stayed false. Full artifact summary is linked from the
+  [run](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/52829815521).
+- Kernel-only CI refresh on `b85edab`: GCC run `52945371610` and Neutron run
+  `52945371639` both **SUCCESS**. No Android image workflow was dispatched after
+  the build-boundary rule was added.
 - **Handset boot state (last capture, older than current release):** reached
   Android second-stage init, mounted five logical volumes and metadata, then
   stalled at `vdc keymaster earlyBootEnded`; Keymaster and Gatekeeper aborted
