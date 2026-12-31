@@ -17,16 +17,30 @@ do not ask first. Stable promotion is a separate, explicit decision by the maint
 - Only non-prereleases become "Latest" on GitHub, so a beta will not displace the
   current stable release. That is intended.
 
-## Builds
+## Build boundary
+
+- Build **kernel artifacts only** in GitHub Actions. Do not compile a kernel on
+  the workstation.
+- Do not build an Android ROM or Android userspace image locally or in GitHub
+  Actions. This also forbids dispatching Android SDK first-/second-stage modes
+  in `bughunt-qemu.yml`; those modes assemble and boot Android userspace images.
+  Existing CI results may be analyzed and documented.
+- Do not change or weaken an enforcing SELinux test to make it pass without
+  resolving the denial in the tested policy/configuration. Preserve and report
+  the exact AVC.
+- Preserve personal files and data. Cleanup may target only clearly identified,
+  regenerable artifacts created under this repository's `out/` directory.
+
+## Kernel builds
 
 | Path | Command |
 |---|---|
-| GCC (fast iteration) | `.github/workflows/build-kernel.yml`, or `scripts/02-build-kernel.sh` |
-| Neutron Clang (release) | `.github/workflows/build-kernel-neutron.yml`, or `scripts/setup-neutron-clang.sh` then `scripts/build-kernel-clang.sh` |
+| GCC | `.github/workflows/build-kernel.yml` (GitHub Actions only) |
+| Neutron Clang (release) | `.github/workflows/build-kernel-neutron.yml` (GitHub Actions only) |
 
 Both use the same sources, `patches/[0-9][0-9][0-9][0-9]-*.patch` and
-`configs/sdm660_android_defconfig`. Never build clang in the GCC tree — use a fresh
-clone (`KDIR=.../linux-clang`).
+`configs/sdm660_android_defconfig`. The gated QSEECom workflow may compile/link
+kernel objects and `vmlinux`; it is not an Android ROM build.
 
 Host deps the kit does not install: `zstd`, `kmod` (depmod), `flex`, `bison`, `bc`,
 `dtc`, `cpio`, `mkbootimg` (or the `scripts/pack-bootimg.py` fallback).

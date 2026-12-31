@@ -6,6 +6,11 @@ Backup directory: `/home/infiycool-013/Projects/Codex/backup-tulip-team-2026-12-
 
 Nothing here has booted to the Android homescreen on a handset in this cycle. No image is a verified daily driver. Hardware validation requires the phone and a fresh serial capture.
 
+**Build boundary update (31 December 2026):** kernel artifacts only may be
+built in GitHub Actions. Do not build an Android ROM or Android userspace image
+locally or in Actions. Historical Android SDK QEMU results may be analyzed and
+documented; do not dispatch its Android first-/second-stage image modes.
+
 ## What is published
 
 - **v25-testing** (pre-release, latest): Linux `7.3.11-sdm660+`, commit `f1484f6`
@@ -89,6 +94,24 @@ Nothing here has booted to the Android homescreen on a handset in this cycle. No
   partial log) so the next boot check can continue.
 
 ## Current blocker
+
+The active source now contains a default-off QSEECom candidate (patches
+`0021`/`0024`/`0025`). Gated [CI run `52829552851`](https://github.com/INFIYCOOL/sdm660-android-kernel/actions/runs/52829552851)
+passed the pinned ABI tests on host, ARM32 and ARM64, the Neutron SCM/driver
+object build and full AArch64 `vmlinux` link. The normal defconfig remains off.
+Cold trusted-app/common-library loading and modified-descriptor requests still
+fail closed, and secure-world mapping/cache/clock behavior has not been verified
+on the handset. The production SCM-to-listener transaction exchange is **not
+implemented**: `INCOMPLETE`/listener ID is not routed to `/dev/qseecom`, and the
+synchronous Keymaster path returns `-EPROTO` with a pinned pending buffer rather
+than resuming the call after listener response. This is compile/link evidence,
+not a working Keymaster path.
+
+Historical SDK QEMU run `52829815521` passed debug-kernel build and first-stage
+mounts, then failed the enforcing/no-AVC gate after 92 `kdevtmpfs` denials on
+the device root; service manager, Zygote and boot-completed were not reached.
+Per the repository build boundary, do not build Android ROM/userspace images
+locally or in GitHub Actions; existing CI results can be analyzed only.
 
 The last handset capture reached Android second-stage init and stalled at
 `vdc keymaster earlyBootEnded`; Keymaster and Gatekeeper aborted 43 times each.
