@@ -159,16 +159,34 @@ static inline int tulip_map_post(struct tulip_listener_map *m)
 		return -ENODEV;
 	if (m->in_flight)
 		return -EBUSY;
-	ret = dma_buf_begin_cpu_access(m->owner->slot.buf, DMA_BIDIRECTIONAL);
+	ret = tulip_listener_post(m->owner);
 	if (ret)
 		return ret;
-	m->cpu_access = true;
-	ret = tulip_listener_post(m->owner);
+	m->in_flight = true;
+	return 0;
+}
+
+/* The app-send SCM return tells us TZ has filled the listener window. Begin
+ * CPU access only after that event, before receive returns to userspace.
+ */
+static inline int tulip_map_begin_cpu(struct tulip_listener_map *m)
+{
+	int ret;
+
+	if (m->state != TULIP_MAP_ACTIVE || !m->in_flight || m->cpu_access)
+		return -EINVAL;
+	ret = dma_buf_begin_cpu_access(m->owner->slot.buf, DMA_BIDIRECTIONAL);
 	if (ret) {
-		tulip_map_end_cpu(m);
+		tulip_listener_cancel(m->owner);
+		m->state = TULIP_MAP_DRAINING;
 		return ret;
 	}
-	m->in_flight = true;
+	m->cpu_access = true;
+	if (atomic_read(&m->owner->state) == TULIP_STOPPED) {
+		ret = tulip_map_end_cpu(m);
+		m->state = TULIP_MAP_DRAINING;
+		return ret ?: -ENODEV;
+	}
 	return 0;
 }
 

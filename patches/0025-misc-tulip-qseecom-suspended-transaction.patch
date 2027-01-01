@@ -1,121 +1,370 @@
 diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
-index 0505e6d..b8098b4 100644
+index fdfce54..015f706 100644
 --- a/drivers/firmware/qcom/qcom_scm.c
 +++ b/drivers/firmware/qcom/qcom_scm.c
-@@ -2359,9 +2359,19 @@ static void qcom_scm_qseecom_free(void *data)
+@@ -22,2 +22,3 @@
+ #include <linux/kstrtox.h>
++#include <linux/mutex.h>
+ #include <linux/module.h>
+@@ -33,2 +34,3 @@
+ #include <linux/types.h>
++#include <linux/wait.h>
  
+@@ -2360,6 +2362,37 @@ static void qcom_scm_qseecom_free(void *data)
  #ifdef CONFIG_TULIP_QSEECOM
- /* A suspended transaction may still own its buffer. Keep at most one
+-/* A suspended transaction may still own its buffer. Keep at most one
 - * allocation pinned and prevent further Tulip sends until a reset.
-+ * allocation pinned and prevent further Tulip sends until it completes.
-+ * The listener response resumes it; the buffer is freed only after the
-+ * secure world confirms the transaction finished.
-  */
+- */
 -static void *tulip_pending;
++/* One app-send owns the secure buffer until its listener roundtrip ends. */
 +struct tulip_pending_state {
 +	u8 *buf;
 +	size_t len;
-+	u32 session;
 +	u32 listener;
-+	u32 app_id;
++	struct completion done;
++	int result;
++	bool ready;
++	bool claimed;
++	bool delivered;
++	bool responding;
++	bool released;
++	bool canceled;
 +};
 +
 +static struct tulip_pending_state tulip_pending;
- 
- static int tulip_km_version(u32 app_id, const void *request, size_t size, void *reply)
- {
-@@ -2405,7 +2415,7 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
- 	if (memcmp(request, record, size))
- 		return -EOPNOTSUPP;
- 	mutex_lock(&qcom_scm_qseecom_call_lock);
--	if (tulip_pending) {
-+	if (tulip_pending.buf) {
- 		ret = -ESHUTDOWN;
- 		goto out;
- 	}
-@@ -2445,11 +2455,22 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
- 		ret = -EIO;
- 		goto free;
- 	}
--	if (res.result != QSEECOM_RESULT_SUCCESS) {
--		tulip_pending = buf;
-+	if (res.result == QSEECOM_RESULT_BLOCKED_ON_LISTENER ||
-+	    res.result == QSEECOM_RESULT_INCOMPLETE) {
-+		/* TZ still owns the buffer until the listener responds and the
-+		 * blocked request is continued. Never free it here.
-+		 */
-+		tulip_pending = (struct tulip_pending_state){
-+			.buf = buf, .len = len, .session = res.resp_type,
-+			.listener = res.data, .app_id = app_id,
-+		};
- 		ret = -EPROTO;
- 		goto out;
- 	}
-+	if (res.result != QSEECOM_RESULT_SUCCESS) {
-+		ret = -EPROTO;
-+		goto free;
-+	}
- 	if (!memchr_inv(buf + size, 0xff, len - size)) {
- 		ret = -EPROTO;
- 		goto free;
-@@ -2523,12 +2544,58 @@ static int tulip_listener_deregister(u32 id)
- 	return tulip_listener_scm(0x02, QCOM_SCM_ARGS(1, QCOM_SCM_VAL), id, 0, 0);
- }
- 
-+/* Resume the suspended transaction, if this listener owns it. The reply
-+ * handler has recorded the listener's response; TZ now finishes the
-+ * original send. Only a confirmed SUCCESS means TZ no longer owns the
-+ * buffer. Any failure keeps it pinned (fail closed) for a later reset.
-+ */
-+static int tulip_pending_resume(u32 listener)
-+{
-+	struct qcom_scm_qseecom_resp res = {};
-+	struct qcom_scm_desc desc = {
-+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
-+		.svc = QSEECOM_TZ_SVC_LISTENER,
-+		.cmd = 0x07, /* continue blocked request, smcinvoke */
-+		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
-+	};
-+	int ret;
++static DEFINE_MUTEX(tulip_pending_lock);
++static DEFINE_MUTEX(tulip_send_lock);
++static DECLARE_WAIT_QUEUE_HEAD(tulip_pending_wait);
++static bool tulip_pending_poisoned;
 +
++static void tulip_pending_poison(u8 *buf, size_t len, u32 listener, int result)
++{
++	mutex_lock(&tulip_pending_lock);
++	if (!tulip_pending.buf) {
++		tulip_pending = (struct tulip_pending_state){
++			.buf = buf, .len = len, .listener = listener,
++			.result = result, .canceled = true,
++		};
++		init_completion(&tulip_pending.done);
++	}
++	tulip_pending_poisoned = true;
++	mutex_unlock(&tulip_pending_lock);
++	wake_up_all(&tulip_pending_wait);
++}
+ 
+@@ -2392,2 +2425,3 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 	};
++	struct tulip_pending_state *pending;
+ 	phys_addr_t pa;
+@@ -2406,7 +2440,11 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 		return -EOPNOTSUPP;
+-	mutex_lock(&qcom_scm_qseecom_call_lock);
+-	if (tulip_pending) {
+-		ret = -ESHUTDOWN;
+-		goto out;
++	mutex_lock(&tulip_send_lock);
++	mutex_lock(&tulip_pending_lock);
++	if (tulip_pending.buf || tulip_pending_poisoned) {
++		mutex_unlock(&tulip_pending_lock);
++		mutex_unlock(&tulip_send_lock);
++		return -ESHUTDOWN;
+ 	}
++	mutex_unlock(&tulip_pending_lock);
 +	mutex_lock(&qcom_scm_qseecom_call_lock);
-+	if (!tulip_pending.buf || tulip_pending.listener != listener) {
+ 	/* Only an explicit zero permits the legacy five-argument form. */
+@@ -2441,4 +2479,8 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 	dma_rmb();
+-	if (ret)
+-		goto free;
++	if (ret) {
 +		mutex_unlock(&qcom_scm_qseecom_call_lock);
++		tulip_pending_poison(buf, len, res.data, -EPROTO);
++		mutex_unlock(&tulip_send_lock);
++		return -EPROTO;
++	}
+ 	if (res.result == QSEECOM_RESULT_FAILURE) {
+@@ -2447,6 +2489,51 @@ static int tulip_km_version(u32 app_id, const void *request, size_t size, void *
+ 	}
++	if (res.result == QSEECOM_RESULT_INCOMPLETE && res.data &&
++	    res.data <= U32_MAX) {
++		mutex_unlock(&qcom_scm_qseecom_call_lock);
++		mutex_lock(&tulip_pending_lock);
++		if (tulip_pending.buf || tulip_pending_poisoned) {
++			mutex_unlock(&tulip_pending_lock);
++			tulip_pending_poison(buf, len, res.data, -EPROTO);
++			mutex_unlock(&tulip_send_lock);
++			return -EPROTO;
++		}
++		tulip_pending = (struct tulip_pending_state){
++			.buf = buf, .len = len, .listener = res.data,
++			.result = -EINPROGRESS, .ready = true,
++		};
++		init_completion(&tulip_pending.done);
++		pending = &tulip_pending;
++		mutex_unlock(&tulip_pending_lock);
++		wake_up_all(&tulip_pending_wait);
++		wait_for_completion(&pending->done);
++		mutex_lock(&tulip_pending_lock);
++		ret = pending->result;
++		if (!pending->released) {
++			tulip_pending_poisoned = true;
++			mutex_unlock(&tulip_pending_lock);
++			mutex_unlock(&tulip_send_lock);
++			return ret ?: -EPROTO;
++		}
++		mutex_unlock(&tulip_pending_lock);
++		if (!ret) {
++			dma_rmb();
++			if (!memchr_inv(buf + size, 0xff, len - size))
++				ret = -EPROTO;
++			else
++				memcpy(reply, buf + size, len - size);
++		}
++		mutex_lock(&tulip_pending_lock);
++		*pending = (struct tulip_pending_state){};
++		tulip_pending_poisoned = false;
++		mutex_unlock(&tulip_pending_lock);
++		memzero_explicit(buf, len);
++		qcom_tzmem_free(buf);
++		mutex_unlock(&tulip_send_lock);
++		return ret;
++	}
+ 	if (res.result != QSEECOM_RESULT_SUCCESS) {
+-		tulip_pending = buf;
+-		ret = -EPROTO;
+-		goto out;
++		mutex_unlock(&qcom_scm_qseecom_call_lock);
++		tulip_pending_poison(buf, len, res.data, -EPROTO);
++		mutex_unlock(&tulip_send_lock);
++		return -EPROTO;
+ 	}
+@@ -2462,2 +2549,3 @@ out:
+ 	mutex_unlock(&qcom_scm_qseecom_call_lock);
++	mutex_unlock(&tulip_send_lock);
+ 	return ret > 0 ? -EIO : ret;
+@@ -2533,6 +2621,27 @@ static int tulip_listener_response(u32 id, u32 status,
+ 		return -EINVAL;
++	mutex_lock(&tulip_pending_lock);
++	if (!tulip_pending.buf || tulip_pending.listener != id ||
++	    !tulip_pending.delivered || tulip_pending.responding ||
++	    tulip_pending.canceled) {
++		mutex_unlock(&tulip_pending_lock);
++		return -ESTALE;
++	}
++	tulip_pending.delivered = false;
++	tulip_pending.responding = true;
++	mutex_unlock(&tulip_pending_lock);
+ 	ret = tulip_listener_scm_raw(0x03,
+ 		QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL), id, status, 0, &res);
+-	if (ret)
++	if (ret) {
++		mutex_lock(&tulip_pending_lock);
++		if (tulip_pending.buf && tulip_pending.listener == id) {
++			tulip_pending.responding = false;
++			tulip_pending.canceled = true;
++			tulip_pending_poisoned = true;
++			tulip_pending.result = -EPROTO;
++			complete(&tulip_pending.done);
++		}
++		mutex_unlock(&tulip_pending_lock);
++		wake_up_all(&tulip_pending_wait);
+ 		return ret;
++	}
+ 	*result = (struct qcom_scm_tulip_listener_result){
+@@ -2542,2 +2651,108 @@ static int tulip_listener_response(u32 id, u32 status,
+ 	};
++	mutex_lock(&tulip_pending_lock);
++	if (!tulip_pending.buf || tulip_pending.listener != id ||
++	    !tulip_pending.responding) {
++		mutex_unlock(&tulip_pending_lock);
++		return -ESTALE;
++	}
++	tulip_pending.responding = false;
++	if (tulip_pending.canceled) {
++		if (res.result == QSEECOM_RESULT_INCOMPLETE && res.data &&
++		    res.data <= U32_MAX && res.data != id) {
++			tulip_pending.listener = res.data;
++			tulip_pending.ready = false;
++			tulip_pending.canceled = false;
++			tulip_pending_poisoned = false;
++			mutex_unlock(&tulip_pending_lock);
++			return 0;
++		}
++		tulip_pending.result = -ECANCELED;
++		if (res.result == QSEECOM_RESULT_SUCCESS ||
++		    res.result == QSEECOM_RESULT_FAILURE)
++			tulip_pending.released = true;
++		else
++			tulip_pending_poisoned = true;
++		complete(&tulip_pending.done);
++		mutex_unlock(&tulip_pending_lock);
++		wake_up_all(&tulip_pending_wait);
++		return -ECANCELED;
++	}
++	if (res.result == QSEECOM_RESULT_INCOMPLETE && res.data &&
++	    res.data <= U32_MAX) {
++		tulip_pending.listener = res.data;
++		tulip_pending.ready = false;
++		mutex_unlock(&tulip_pending_lock);
 +		return 0;
 +	}
-+	desc.args[0] = tulip_pending.session;
-+	ret = __qcom_scm_qseecom_call(&desc, &res);
-+	if (ret == -EOPNOTSUPP) {
-+		desc.cmd = 0x04; /* legacy continue uses the app ID */
-+		desc.args[0] = tulip_pending.app_id;
-+		ret = __qcom_scm_qseecom_call(&desc, &res);
-+	}
-+	if (!ret && res.result == QSEECOM_RESULT_SUCCESS) {
-+		memzero_explicit(tulip_pending.buf, tulip_pending.len);
-+		qcom_tzmem_free(tulip_pending.buf);
-+		tulip_pending = (struct tulip_pending_state){};
++	if (res.result == QSEECOM_RESULT_SUCCESS) {
++		tulip_pending.result = 0;
++		tulip_pending.released = true;
++	} else if (res.result == QSEECOM_RESULT_FAILURE) {
++		tulip_pending.result = -EIO;
++		tulip_pending.released = true;
 +	} else {
-+		/* Still blocked or unconfirmed: retain the buffer. */
-+		dev_warn(__scm->dev, "tulip: suspended transaction not released (%d)\n",
-+			 ret ? ret : (int)res.result);
++		tulip_pending.result = -EPROTO;
++		tulip_pending.canceled = true;
++		tulip_pending_poisoned = true;
 +	}
-+	mutex_unlock(&qcom_scm_qseecom_call_lock);
-+	return 0;
++	ret = tulip_pending.result;
++	complete(&tulip_pending.done);
++	mutex_unlock(&tulip_pending_lock);
++	wake_up_all(&tulip_pending_wait);
++	return ret == -EPROTO ? ret : 0;
 +}
 +
- static int tulip_listener_response(u32 id, u32 status)
- {
++static int tulip_listener_wait(u32 id, atomic_t *state, int ready,
++			       int claimed, int idle, int stopped)
++{
 +	int ret;
 +
- 	if (!id)
- 		return -EINVAL;
--	return tulip_listener_scm(0x03, QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
--				  id, status, 0);
-+	ret = tulip_listener_scm(0x03, QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
-+				 id, status, 0);
++	if (!id || !state)
++		return -EINVAL;
++	ret = wait_event_interruptible(tulip_pending_wait,
++		atomic_read(state) == stopped ||
++		atomic_read(state) == claimed ||
++		atomic_read(state) == idle ||
++		(READ_ONCE(tulip_pending.buf) &&
++		 READ_ONCE(tulip_pending.listener) != id) ||
++		(READ_ONCE(tulip_pending.buf) &&
++		 READ_ONCE(tulip_pending.listener) == id &&
++		 READ_ONCE(tulip_pending.delivered)) ||
++		(READ_ONCE(tulip_pending.buf) &&
++		 READ_ONCE(tulip_pending.listener) == id &&
++		 READ_ONCE(tulip_pending.ready) && atomic_read(state) == ready) ||
++		(READ_ONCE(tulip_pending.buf) &&
++		 READ_ONCE(tulip_pending.listener) == id &&
++		 READ_ONCE(tulip_pending.canceled)));
 +	if (ret)
 +		return ret;
-+	return tulip_pending_resume(id);
- }
++	if (atomic_read(state) == stopped)
++		return -ECANCELED;
++	if (atomic_read(state) == claimed)
++		return -EBUSY;
++	if (atomic_read(state) == idle)
++		return QCOM_SCM_TULIP_LISTENER_REPOST;
++	if (READ_ONCE(tulip_pending.buf) &&
++	    READ_ONCE(tulip_pending.listener) != id)
++		return -EAGAIN;
++	if (READ_ONCE(tulip_pending.buf) &&
++	    READ_ONCE(tulip_pending.listener) == id &&
++	    READ_ONCE(tulip_pending.delivered))
++		return -EBUSY;
++
++	mutex_lock(&tulip_pending_lock);
++	if (!tulip_pending.buf || tulip_pending.listener != id ||
++	    !tulip_pending.ready || tulip_pending.delivered ||
++	    tulip_pending.canceled) {
++		mutex_unlock(&tulip_pending_lock);
++		return -ECANCELED;
++	}
++	if (atomic_cmpxchg(state, ready, claimed) != ready) {
++		mutex_unlock(&tulip_pending_lock);
++		return -EBUSY;
++	}
++	tulip_pending.ready = false;
++	tulip_pending.claimed = true;
++	mutex_unlock(&tulip_pending_lock);
++	wake_up_all(&tulip_pending_wait);
+ 	return 0;
+@@ -2545,2 +2760,57 @@ static int tulip_listener_response(u32 id, u32 status,
  
- static int tulip_continue_blocked(u32 id)
++static int tulip_listener_deliver(u32 id, atomic_t *state,
++				  int claimed, int delivered, int stopped)
++{
++	int ret = 0;
++
++	mutex_lock(&tulip_pending_lock);
++	if (atomic_read(state) == stopped)
++		ret = -ECANCELED;
++	else if (!tulip_pending.buf || tulip_pending.listener != id ||
++		 !tulip_pending.claimed || tulip_pending.delivered)
++		ret = -ESTALE;
++	else if (atomic_cmpxchg(state, claimed, delivered) != claimed)
++		ret = -ECANCELED;
++	else {
++		tulip_pending.claimed = false;
++		tulip_pending.delivered = true;
++	}
++	mutex_unlock(&tulip_pending_lock);
++	wake_up_all(&tulip_pending_wait);
++	return ret;
++}
++
++static int tulip_listener_rearm(u32 id)
++{
++	int ret = 0;
++
++	mutex_lock(&tulip_pending_lock);
++	if (!tulip_pending.buf || tulip_pending.listener != id ||
++	    tulip_pending.ready || tulip_pending.claimed || tulip_pending.delivered ||
++	    tulip_pending.responding || tulip_pending.canceled)
++		ret = -ESTALE;
++	else
++		tulip_pending.ready = true;
++	mutex_unlock(&tulip_pending_lock);
++	if (!ret)
++		wake_up_all(&tulip_pending_wait);
++	return ret;
++}
++
++static void tulip_listener_cancel(u32 id)
++{
++	mutex_lock(&tulip_pending_lock);
++	if (tulip_pending.buf && tulip_pending.listener == id) {
++		tulip_pending.canceled = true;
++		tulip_pending.ready = false;
++		tulip_pending_poisoned = true;
++		if (!tulip_pending.responding) {
++			tulip_pending.result = -ECANCELED;
++			complete(&tulip_pending.done);
++		}
++	}
++	mutex_unlock(&tulip_pending_lock);
++	wake_up_all(&tulip_pending_wait);
++}
++
+ static const struct qcom_scm_tulip_ops tulip_ops = {
+@@ -2550,2 +2820,6 @@ static const struct qcom_scm_tulip_ops tulip_ops = {
+ 	.listener_response = tulip_listener_response,
++	.listener_wait = tulip_listener_wait,
++	.listener_deliver = tulip_listener_deliver,
++	.listener_rearm = tulip_listener_rearm,
++	.listener_cancel = tulip_listener_cancel,
+ };
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index 7068ae8..729ee01 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -7,2 +7,4 @@
+ 
++#include <linux/atomic.h>
++#include <linux/errno.h>
+ #include <linux/err.h>
+@@ -181,2 +182,4 @@ struct qcom_scm_tulip_listener_result {
+ #define QCOM_SCM_TULIP_RESULT_FAILURE		0xffffffffULL
++#define QCOM_SCM_TULIP_LISTENER_REPOST		-EINPROGRESS
++
+ 
+@@ -190,2 +193,8 @@ struct qcom_scm_tulip_ops {
+ 				 struct qcom_scm_tulip_listener_result *result);
++	int (*listener_wait)(u32 id, atomic_t *state, int ready,
++			     int claimed, int idle, int stopped);
++	int (*listener_deliver)(u32 id, atomic_t *state, int claimed,
++				int delivered, int stopped);
++	int (*listener_rearm)(u32 id);
++	void (*listener_cancel)(u32 id);
+ };

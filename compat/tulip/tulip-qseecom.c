@@ -239,7 +239,7 @@ static int tulip_listener_register(struct tulip_qsee_file *ctx, unsigned int cmd
 		/* A lost response keeps the registration pinned: TZ may have
 		 * accepted it. Only a definitive rejection rolls it back.
 		 */
-		if (ret == -ETIMEDOUT || ret == -EINTR)
+		if (ret != -EREMOTEIO)
 			return ret;
 		tulip_map_registered(m, false);
 		return ret;
@@ -255,37 +255,97 @@ static int tulip_listener_receive(struct tulip_qsee_file *ctx)
 	struct tulip_listener_map *m = &ctx->map;
 	int ret;
 
-	ret = tulip_map_post(m);
+	for (;;) {
+		if (m->in_flight) {
+			ret = ctx->dev->ops.listener_wait(m->owner->id,
+						  &m->owner->state, TULIP_READY,
+						  TULIP_CLAIMED, TULIP_IDLE,
+						  TULIP_STOPPED);
+			if (ret != QCOM_SCM_TULIP_LISTENER_REPOST)
+				break;
+			if (m->in_flight) {
+				ret = tulip_map_complete(m);
+				if (ret)
+					return ret;
+			}
+		}
+		ret = tulip_map_post(m);
+		if (ret)
+			return ret;
+	}
 	if (ret)
 		return ret;
-	ret = tulip_listener_wait(m->owner, false);
+	ret = tulip_map_begin_cpu(m);
 	if (ret)
-		return ret;
-	return 0;
+		ctx->dev->ops.listener_cancel(m->owner->id);
+	else
+		ret = ctx->dev->ops.listener_deliver(m->owner->id,
+						     &m->owner->state,
+						     TULIP_CLAIMED,
+						     TULIP_DELIVERED,
+						     TULIP_STOPPED);
+	if (ret)
+		ctx->dev->ops.listener_cancel(m->owner->id);
+	return ret;
 }
 
 static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 {
 	struct tulip_listener_map *m = &ctx->map;
+	struct qcom_scm_tulip_listener_result result = { .result = U64_MAX };
+	struct tulip_listener *target;
 	u32 id;
 	int ret;
 
 	if (!m->owner || !m->in_flight)
 		return -EINVAL;
 	id = m->owner->id;
-	ret = tulip_listener_reply(m->owner);
-	if (ret)
-		return ret;
+	if (atomic_read(&m->owner->state) == TULIP_DELIVERED) {
+		ret = tulip_listener_reply(m->owner);
+		if (ret)
+			return ret;
+	} else if (atomic_read(&m->owner->state) != TULIP_REPLIED) {
+		return -EBUSY;
+	}
 	ret = tulip_map_take_reply(m);
-	if (ret)
+	if (ret) {
+		if (ret != -ERESTARTSYS)
+			ctx->dev->ops.listener_cancel(id);
 		return ret;
-	ret = ctx->dev->ops.listener_response(id, 0);
+	}
+	ret = ctx->dev->ops.listener_response(id, 0, &result);
 	if (ret) {
 		/* TZ did not record the reply: suppress resume and drain. */
 		m->state = TULIP_MAP_DRAINING;
+		if (result.result == QCOM_SCM_TULIP_RESULT_SUCCESS ||
+		    result.result == QCOM_SCM_TULIP_RESULT_FAILURE)
+			tulip_map_complete(m);
 		return ret;
 	}
-	return tulip_map_complete(m);
+	if (result.result == QCOM_SCM_TULIP_RESULT_INCOMPLETE && result.data) {
+		ret = tulip_map_complete(m);
+		if (ret && ret != -ENODEV)
+			return ret;
+		target = tulip_listener_get(&ctx->dev->listeners, result.data);
+		if (!target) {
+			ctx->dev->ops.listener_cancel(result.data);
+			return ret ?: -ENODEV;
+		}
+		tulip_listener_put(target);
+		{
+			int rearm = ctx->dev->ops.listener_rearm(result.data);
+
+			if (rearm)
+				ctx->dev->ops.listener_cancel(result.data);
+			return ret ?: rearm;
+		}
+	}
+	ret = tulip_map_complete(m);
+	if (ret)
+		return ret;
+	if (result.result == QCOM_SCM_TULIP_RESULT_SUCCESS)
+		return 0;
+	return result.result == QCOM_SCM_TULIP_RESULT_FAILURE ? -EIO : -EPROTO;
 }
 
 static int tulip_listener_unregister(struct tulip_qsee_file *ctx)
@@ -297,6 +357,7 @@ static int tulip_listener_unregister(struct tulip_qsee_file *ctx)
 	if (!m->owner)
 		return -EINVAL;
 	id = m->owner->id;
+	ctx->dev->ops.listener_cancel(id);
 	ret = tulip_map_stop(m);
 	if (ret)
 		return ret;
@@ -341,6 +402,7 @@ static bool tulip_listener_release(struct tulip_qsee_file *ctx)
 	}
 	if (m->state == TULIP_MAP_RETIRED)
 		return true;
+	ctx->dev->ops.listener_cancel(m->owner->id);
 	tulip_listener_cancel(m->owner);
 	/* Outstanding DMA, an unanswered request or an unconfirmed
 	 * registration all mean TZ may still use the dropped window.
@@ -695,7 +757,11 @@ static int tulip_probe(struct platform_device *pdev)
 	struct tulip_qsee_device *dev;
 	int ret;
 
-	if (!ops || !ops->version || !pdev->dev.parent ||
+	if (!ops || !ops->version || !ops->listener_register ||
+	    !ops->listener_deregister || !ops->listener_response ||
+	    !ops->listener_wait || !ops->listener_deliver ||
+	    !ops->listener_rearm || !ops->listener_cancel ||
+	    !pdev->dev.parent ||
 	    !of_machine_is_compatible("xiaomi,tulip") ||
 	    !of_machine_is_compatible("qcom,sdm636") || !qcom_scm_is_available())
 		return -ENODEV;
