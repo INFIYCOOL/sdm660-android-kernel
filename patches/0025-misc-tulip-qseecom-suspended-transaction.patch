@@ -1,5 +1,5 @@
 diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
-index fdfce54..015f706 100644
+index fdfce54..f690fbf 100644
 --- a/drivers/firmware/qcom/qcom_scm.c
 +++ b/drivers/firmware/qcom/qcom_scm.c
 @@ -22,2 +22,3 @@
@@ -171,7 +171,7 @@ index fdfce54..015f706 100644
  		return ret;
 +	}
  	*result = (struct qcom_scm_tulip_listener_result){
-@@ -2542,2 +2651,108 @@ static int tulip_listener_response(u32 id, u32 status,
+@@ -2542,2 +2651,103 @@ static int tulip_listener_response(u32 id, u32 status,
  	};
 +	mutex_lock(&tulip_pending_lock);
 +	if (!tulip_pending.buf || tulip_pending.listener != id ||
@@ -238,8 +238,6 @@ index fdfce54..015f706 100644
 +		atomic_read(state) == claimed ||
 +		atomic_read(state) == idle ||
 +		(READ_ONCE(tulip_pending.buf) &&
-+		 READ_ONCE(tulip_pending.listener) != id) ||
-+		(READ_ONCE(tulip_pending.buf) &&
 +		 READ_ONCE(tulip_pending.listener) == id &&
 +		 READ_ONCE(tulip_pending.delivered)) ||
 +		(READ_ONCE(tulip_pending.buf) &&
@@ -256,9 +254,6 @@ index fdfce54..015f706 100644
 +		return -EBUSY;
 +	if (atomic_read(state) == idle)
 +		return QCOM_SCM_TULIP_LISTENER_REPOST;
-+	if (READ_ONCE(tulip_pending.buf) &&
-+	    READ_ONCE(tulip_pending.listener) != id)
-+		return -EAGAIN;
 +	if (READ_ONCE(tulip_pending.buf) &&
 +	    READ_ONCE(tulip_pending.listener) == id &&
 +	    READ_ONCE(tulip_pending.delivered))
@@ -280,7 +275,7 @@ index fdfce54..015f706 100644
 +	mutex_unlock(&tulip_pending_lock);
 +	wake_up_all(&tulip_pending_wait);
  	return 0;
-@@ -2545,2 +2760,57 @@ static int tulip_listener_response(u32 id, u32 status,
+@@ -2545,2 +2755,57 @@ static int tulip_listener_response(u32 id, u32 status,
  
 +static int tulip_listener_deliver(u32 id, atomic_t *state,
 +				  int claimed, int delivered, int stopped)
@@ -338,33 +333,10 @@ index fdfce54..015f706 100644
 +}
 +
  static const struct qcom_scm_tulip_ops tulip_ops = {
-@@ -2550,2 +2820,6 @@ static const struct qcom_scm_tulip_ops tulip_ops = {
+@@ -2550,2 +2815,6 @@ static const struct qcom_scm_tulip_ops tulip_ops = {
  	.listener_response = tulip_listener_response,
 +	.listener_wait = tulip_listener_wait,
 +	.listener_deliver = tulip_listener_deliver,
 +	.listener_rearm = tulip_listener_rearm,
 +	.listener_cancel = tulip_listener_cancel,
- };
-diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
-index 7068ae8..729ee01 100644
---- a/include/linux/firmware/qcom/qcom_scm.h
-+++ b/include/linux/firmware/qcom/qcom_scm.h
-@@ -7,2 +7,4 @@
- 
-+#include <linux/atomic.h>
-+#include <linux/errno.h>
- #include <linux/err.h>
-@@ -181,2 +182,4 @@ struct qcom_scm_tulip_listener_result {
- #define QCOM_SCM_TULIP_RESULT_FAILURE		0xffffffffULL
-+#define QCOM_SCM_TULIP_LISTENER_REPOST		-EINPROGRESS
-+
- 
-@@ -190,2 +193,8 @@ struct qcom_scm_tulip_ops {
- 				 struct qcom_scm_tulip_listener_result *result);
-+	int (*listener_wait)(u32 id, atomic_t *state, int ready,
-+			     int claimed, int idle, int stopped);
-+	int (*listener_deliver)(u32 id, atomic_t *state, int claimed,
-+				int delivered, int stopped);
-+	int (*listener_rearm)(u32 id);
-+	void (*listener_cancel)(u32 id);
  };
