@@ -54,6 +54,7 @@ struct tulip_buffer {
 struct tulip_qsee_file {
 	struct tulip_qsee_device *dev;
 	struct mutex lock;
+	struct mutex listener_lock;
 	/* The ID is stable while referenced. Recheck this file's exact name. */
 	struct tulip_resident *resident;
 	char name[sizeof_field(struct tulip_qsee_query, name)];
@@ -108,6 +109,7 @@ static int tulip_open(struct inode *inode, struct file *file)
 	mutex_unlock(&dev->lock);
 	ctx->dev = dev;
 	mutex_init(&ctx->lock);
+	mutex_init(&ctx->listener_lock);
 	file->private_data = ctx;
 	return nonseekable_open(inode, file);
 }
@@ -206,9 +208,8 @@ static bool tulip_keymaster(const char *name)
 	return !strcmp(name, "keymaster") || !strcmp(name, "keymaster64");
 }
 
-/* Listener ioctls run without ctx->lock: receive blocks until TZ delivers,
- * and the same file must be able to respond while it waits. The atomic
- * listener state machine serializes the transitions instead.
+/* Blocking listener operations bypass ctx->lock. listener_lock serializes
+ * short map transitions; the atomic state carries events across waiters.
  */
 static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
 				void __user *arg);
@@ -222,13 +223,18 @@ static int tulip_listener_register(struct tulip_qsee_file *ctx, unsigned int cmd
 	phys_addr_t pa;
 	int ret;
 
-	if (m->state != TULIP_MAP_EMPTY)
-		return -EBUSY;
 	if (copy_from_user(&in, arg, _IOC_SIZE(cmd)))
 		return -EFAULT;
+	mutex_lock(&ctx->listener_lock);
+	if (m->state != TULIP_MAP_EMPTY) {
+		mutex_unlock(&ctx->listener_lock);
+		return -EBUSY;
+	}
 	ret = tulip_map_prepare(m, &dev->listeners, dev->scm, cmd, &in);
-	if (ret)
+	if (ret) {
+		mutex_unlock(&ctx->listener_lock);
 		return ret;
+	}
 	ret = tulip_map_begin_register(m);
 	if (ret)
 		goto stop;
@@ -239,53 +245,91 @@ static int tulip_listener_register(struct tulip_qsee_file *ctx, unsigned int cmd
 		/* A lost response keeps the registration pinned: TZ may have
 		 * accepted it. Only a definitive rejection rolls it back.
 		 */
-		if (ret != -EREMOTEIO)
+		if (ret != -EREMOTEIO) {
+			mutex_unlock(&ctx->listener_lock);
 			return ret;
+		}
 		tulip_map_registered(m, false);
+		mutex_unlock(&ctx->listener_lock);
 		return ret;
 	}
-	return tulip_map_registered(m, true);
+	ret = tulip_map_registered(m, true);
+	mutex_unlock(&ctx->listener_lock);
+	return ret;
 stop:
 	tulip_map_stop(m);
+	mutex_unlock(&ctx->listener_lock);
 	return ret;
 }
 
 static int tulip_listener_receive(struct tulip_qsee_file *ctx)
 {
 	struct tulip_listener_map *m = &ctx->map;
+	struct tulip_listener *owner;
 	int ret;
 
 	for (;;) {
-		if (m->in_flight) {
-			ret = ctx->dev->ops.listener_wait(m->owner->id,
-						  &m->owner->state, TULIP_READY,
-						  TULIP_CLAIMED, TULIP_IDLE,
-						  TULIP_STOPPED);
-			if (ret != QCOM_SCM_TULIP_LISTENER_REPOST)
-				break;
-			if (m->in_flight) {
-				ret = tulip_map_complete(m);
-				if (ret)
-					return ret;
-			}
+		mutex_lock(&ctx->listener_lock);
+		owner = m->owner;
+		if (!owner) {
+			mutex_unlock(&ctx->listener_lock);
+			return -ENODEV;
 		}
-		ret = tulip_map_post(m);
-		if (ret)
-			return ret;
+		if (!m->in_flight) {
+			ret = tulip_map_post(m);
+			mutex_unlock(&ctx->listener_lock);
+			if (ret)
+				return ret;
+			continue;
+		}
+		owner = tulip_listener_get(&ctx->dev->listeners, owner->id);
+		if (!owner) {
+			mutex_unlock(&ctx->listener_lock);
+			return -ENODEV;
+		}
+		mutex_unlock(&ctx->listener_lock);
+		ret = ctx->dev->ops.listener_wait(owner->id, &owner->state,
+						  TULIP_READY, TULIP_CLAIMED,
+						  TULIP_IDLE, TULIP_STOPPED);
+		if (ret == -EBUSY) {
+			tulip_listener_put(owner);
+			continue;
+		}
+		if (ret != QCOM_SCM_TULIP_LISTENER_REPOST)
+			break;
+		mutex_lock(&ctx->listener_lock);
+		if (m->owner != owner)
+			ret = -ENODEV;
+		else
+			ret = tulip_map_post(m);
+		mutex_unlock(&ctx->listener_lock);
+		if (!ret) {
+			tulip_listener_put(owner);
+			continue;
+		}
+		break;
 	}
-	if (ret)
+	if (ret) {
+		tulip_listener_put(owner);
 		return ret;
-	ret = tulip_map_begin_cpu(m);
-	if (ret)
-		ctx->dev->ops.listener_cancel(m->owner->id);
+	}
+	mutex_lock(&ctx->listener_lock);
+	if (m->owner != owner)
+		ret = -ENODEV;
 	else
-		ret = ctx->dev->ops.listener_deliver(m->owner->id,
-						     &m->owner->state,
+		ret = tulip_map_begin_cpu(m);
+	if (ret)
+		ctx->dev->ops.listener_cancel(owner->id);
+	else
+		ret = ctx->dev->ops.listener_deliver(owner->id,
+						     &owner->state,
 						     TULIP_CLAIMED,
 						     TULIP_DELIVERED,
 						     TULIP_STOPPED);
 	if (ret)
-		ctx->dev->ops.listener_cancel(m->owner->id);
+		ctx->dev->ops.listener_cancel(owner->id);
+	mutex_unlock(&ctx->listener_lock);
+	tulip_listener_put(owner);
 	return ret;
 }
 
@@ -293,37 +337,62 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 {
 	struct tulip_listener_map *m = &ctx->map;
 	struct qcom_scm_tulip_listener_result result = { .result = U64_MAX };
-	struct tulip_listener *target;
+	struct tulip_listener *owner, *target;
 	u32 id;
 	int ret;
 
-	if (!m->owner || !m->in_flight)
+	mutex_lock(&ctx->listener_lock);
+	if (!m->owner || !m->in_flight) {
+		mutex_unlock(&ctx->listener_lock);
 		return -EINVAL;
+	}
 	id = m->owner->id;
-	if (atomic_read(&m->owner->state) == TULIP_DELIVERED) {
-		ret = tulip_listener_reply(m->owner);
-		if (ret)
+	owner = tulip_listener_get(&ctx->dev->listeners, id);
+	if (!owner) {
+		mutex_unlock(&ctx->listener_lock);
+		return -ENODEV;
+	}
+	if (atomic_read(&owner->state) == TULIP_DELIVERED) {
+		ret = tulip_listener_reply(owner);
+		if (ret) {
+			mutex_unlock(&ctx->listener_lock);
+			tulip_listener_put(owner);
 			return ret;
-	} else if (atomic_read(&m->owner->state) != TULIP_REPLIED) {
+		}
+	} else if (atomic_read(&owner->state) != TULIP_REPLIED) {
+		mutex_unlock(&ctx->listener_lock);
+		tulip_listener_put(owner);
 		return -EBUSY;
 	}
+	mutex_unlock(&ctx->listener_lock);
 	ret = tulip_map_take_reply(m);
 	if (ret) {
 		if (ret != -ERESTARTSYS)
 			ctx->dev->ops.listener_cancel(id);
+		tulip_listener_put(owner);
 		return ret;
 	}
 	ret = ctx->dev->ops.listener_response(id, 0, &result);
+	mutex_lock(&ctx->listener_lock);
 	if (ret) {
 		/* TZ did not record the reply: suppress resume and drain. */
 		m->state = TULIP_MAP_DRAINING;
 		if (result.result == QCOM_SCM_TULIP_RESULT_SUCCESS ||
-		    result.result == QCOM_SCM_TULIP_RESULT_FAILURE)
+		    result.result == QCOM_SCM_TULIP_RESULT_FAILURE) {
 			tulip_map_complete(m);
+			mutex_unlock(&ctx->listener_lock);
+			ctx->dev->ops.listener_wake();
+		} else {
+			mutex_unlock(&ctx->listener_lock);
+		}
+		tulip_listener_put(owner);
 		return ret;
 	}
 	if (result.result == QCOM_SCM_TULIP_RESULT_INCOMPLETE && result.data) {
 		ret = tulip_map_complete(m);
+		mutex_unlock(&ctx->listener_lock);
+		ctx->dev->ops.listener_wake();
+		tulip_listener_put(owner);
 		if (ret && ret != -ENODEV)
 			return ret;
 		target = tulip_listener_get(&ctx->dev->listeners, result.data);
@@ -341,6 +410,9 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 		}
 	}
 	ret = tulip_map_complete(m);
+	mutex_unlock(&ctx->listener_lock);
+	ctx->dev->ops.listener_wake();
+	tulip_listener_put(owner);
 	if (ret)
 		return ret;
 	if (result.result == QCOM_SCM_TULIP_RESULT_SUCCESS)
@@ -354,17 +426,27 @@ static int tulip_listener_unregister(struct tulip_qsee_file *ctx)
 	u32 id;
 	int ret;
 
-	if (!m->owner)
+	mutex_lock(&ctx->listener_lock);
+	if (!m->owner) {
+		mutex_unlock(&ctx->listener_lock);
 		return -EINVAL;
+	}
 	id = m->owner->id;
 	ctx->dev->ops.listener_cancel(id);
 	ret = tulip_map_stop(m);
-	if (ret)
+	if (ret) {
+		mutex_unlock(&ctx->listener_lock);
 		return ret;
-	if (m->state == TULIP_MAP_RETIRED)
+	}
+	if (m->state == TULIP_MAP_EMPTY) {
+		mutex_unlock(&ctx->listener_lock);
 		return 0;
+	}
 	ret = ctx->dev->ops.listener_deregister(id);
-	return tulip_map_deregistered(m, ret);
+	if (!ret || ret == -EREMOTEIO)
+		ret = tulip_map_deregistered(m, ret);
+	mutex_unlock(&ctx->listener_lock);
+	return ret;
 }
 
 static int tulip_listener_ioctl(struct tulip_qsee_file *ctx, unsigned int cmd,
@@ -400,8 +482,6 @@ static bool tulip_listener_release(struct tulip_qsee_file *ctx)
 		tulip_map_stop(m);
 		return true;
 	}
-	if (m->state == TULIP_MAP_RETIRED)
-		return true;
 	ctx->dev->ops.listener_cancel(m->owner->id);
 	tulip_listener_cancel(m->owner);
 	/* Outstanding DMA, an unanswered request or an unconfirmed
@@ -761,6 +841,7 @@ static int tulip_probe(struct platform_device *pdev)
 	    !ops->listener_deregister || !ops->listener_response ||
 	    !ops->listener_wait || !ops->listener_deliver ||
 	    !ops->listener_rearm || !ops->listener_cancel ||
+	    !ops->listener_wake ||
 	    !pdev->dev.parent ||
 	    !of_machine_is_compatible("xiaomi,tulip") ||
 	    !of_machine_is_compatible("qcom,sdm636") || !qcom_scm_is_available())

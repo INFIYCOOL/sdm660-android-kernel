@@ -7,13 +7,12 @@
 #include <linux/sizes.h>
 #include "qseecom-listener.h"
 
-/* One transport worker owns these transitions. The worker holds a reference
- * to its device and registry until retirement. Other threads may cancel the
- * listener at any point. Cancellation alone never unmaps the transport.
+/* listener_lock serializes map transitions. The registry and each waiting
+ * ioctl hold listener references; cancellation never unmaps a live transport.
  */
 enum tulip_map_state {
 	TULIP_MAP_EMPTY, TULIP_MAP_LOCAL, TULIP_MAP_REGISTERING,
-	TULIP_MAP_ACTIVE, TULIP_MAP_DRAINING, TULIP_MAP_RETIRED,
+	TULIP_MAP_ACTIVE, TULIP_MAP_DRAINING,
 };
 
 struct tulip_listener_map {
@@ -40,7 +39,7 @@ static inline void tulip_map_release(struct tulip_listener_map *m)
 		dma_buf_detach(l->slot.buf, m->attachment);
 	tulip_listener_remove(m->registry, l);
 	tulip_listener_put(l);
-	*m = (struct tulip_listener_map){ .state = TULIP_MAP_RETIRED };
+	*m = (struct tulip_listener_map){ .state = TULIP_MAP_EMPTY };
 }
 
 static inline int tulip_map_prepare(struct tulip_listener_map *m, struct xarray *registry,
