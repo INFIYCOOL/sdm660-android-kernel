@@ -304,6 +304,10 @@ static int tulip_listener_receive(struct tulip_qsee_file *ctx)
 		else
 			ret = tulip_map_post(m);
 		mutex_unlock(&ctx->listener_lock);
+		if (ret == -EBUSY) {
+			tulip_listener_put(owner);
+			continue;
+		}
 		if (!ret) {
 			tulip_listener_put(owner);
 			continue;
