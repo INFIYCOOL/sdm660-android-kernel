@@ -61,6 +61,7 @@ struct tulip_qsee_file {
 	struct tulip_buffer *shared;
 	/* Set after a successful register; receive/respond/unregister use it. */
 	struct tulip_listener_map map;
+	bool responding;
 	bool version_read;
 };
 
@@ -342,6 +343,10 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 	int ret;
 
 	mutex_lock(&ctx->listener_lock);
+	if (ctx->responding) {
+		mutex_unlock(&ctx->listener_lock);
+		return -EBUSY;
+	}
 	if (!m->owner || !m->in_flight) {
 		mutex_unlock(&ctx->listener_lock);
 		return -EINVAL;
@@ -364,9 +369,13 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 		tulip_listener_put(owner);
 		return -EBUSY;
 	}
+	ctx->responding = true;
 	mutex_unlock(&ctx->listener_lock);
 	ret = tulip_map_take_reply(m);
 	if (ret) {
+		mutex_lock(&ctx->listener_lock);
+		ctx->responding = false;
+		mutex_unlock(&ctx->listener_lock);
 		if (ret != -ERESTARTSYS)
 			ctx->dev->ops.listener_cancel(id);
 		tulip_listener_put(owner);
@@ -377,6 +386,7 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 	if (ret) {
 		/* TZ did not record the reply: suppress resume and drain. */
 		m->state = TULIP_MAP_DRAINING;
+		ctx->responding = false;
 		if (result.result == QCOM_SCM_TULIP_RESULT_SUCCESS ||
 		    result.result == QCOM_SCM_TULIP_RESULT_FAILURE) {
 			tulip_map_complete(m);
@@ -390,6 +400,7 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 	}
 	if (result.result == QCOM_SCM_TULIP_RESULT_INCOMPLETE && result.data) {
 		ret = tulip_map_complete(m);
+		ctx->responding = false;
 		mutex_unlock(&ctx->listener_lock);
 		ctx->dev->ops.listener_wake();
 		tulip_listener_put(owner);
@@ -410,6 +421,7 @@ static int tulip_listener_respond(struct tulip_qsee_file *ctx)
 		}
 	}
 	ret = tulip_map_complete(m);
+	ctx->responding = false;
 	mutex_unlock(&ctx->listener_lock);
 	ctx->dev->ops.listener_wake();
 	tulip_listener_put(owner);
